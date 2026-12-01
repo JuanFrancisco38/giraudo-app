@@ -2448,24 +2448,36 @@ async function procesarNovIngreso(rodeoId, fecha) {
   const caravanasRaw = document.getElementById('ing-caravanas').value.trim();
   const caravanas = caravanasRaw ? caravanasRaw.split(',').map(s => s.trim()).filter(Boolean) : [];
 
-  let ok = true;
   const n = caravanas.length || cantidad;
+  const renspa_id = document.getElementById('ing-renspa')?.value || null;
+
+  // Crear novedad primero para tener el id
+  const desc = `${n} ${categoria.toLowerCase()}${n !== 1 ? 's' : ''}${procedencia ? ' de ' + procedencia : ''}${caravanasRaw ? ' · caravanas: ' + caravanasRaw : ''}`;
+  const novRes = await sb('POST', 'novedades_ganaderas', {
+    rodeo_id: rodeoId, fecha, tipo: 'Ingreso', cantidad: n, descripcion: desc, detalle: {}
+  });
+  if (!novRes?.[0]) { toast('❌ Error al crear novedad', 'var(--rojo)'); return; }
+  const novedadId = novRes[0].id;
+
+  const animales_detalle = [];
+  let ok = true;
   for (let i = 0; i < n; i++) {
     const carElec = caravanas[i] || null;
     if (_confirmarCaravanaDuplicada(carElec, 'electrónica', null)) continue;
-    const renspa_id = document.getElementById('ing-renspa')?.value || null;
     const r = await sb('POST', 'animales_rodeo', {
       rodeo_id: rodeoId, fecha_nacimiento: null,
       caravana_electronica: carElec, sexo, categoria, raza: raza || null, activo: true,
-      renspa_id: renspa_id || null
+      renspa_id: renspa_id || null, novedad_id: novedadId
     });
-    if (!r) ok = false;
+    if (r?.[0]) animales_detalle.push({ id: r[0].id, procedencia: procedencia || null });
+    else ok = false;
   }
 
-  const desc = `${n} ${categoria.toLowerCase()}${n !== 1 ? 's' : ''}${procedencia ? ' de ' + procedencia : ''}${caravanasRaw ? ' · caravanas: ' + caravanasRaw : ''}`;
-  await sb('POST', 'novedades_ganaderas', {
-    rodeo_id: rodeoId, fecha, tipo: 'Ingreso', cantidad: n, descripcion: desc
-  });
+  if (animales_detalle.length) {
+    await sb('PATCH', 'novedades_ganaderas',
+      { cantidad: animales_detalle.length, detalle: { animales: animales_detalle } },
+      `?id=eq.${novedadId}`);
+  }
 
   if (ok) {
     toast(`✅ ${n} animal${n !== 1 ? 'es' : ''} ingresado${n !== 1 ? 's' : ''}`);
@@ -2717,14 +2729,17 @@ async function procesarNovTraslado(rodeoId, fecha) {
   const animalesAfectados = getAnimalesPorSelector('sel-traslado', rodeoId);
   if (!animalesAfectados.length) { toast('No se encontraron animales', 'var(--tierra)'); return; }
 
+  const destino = rodeos.find(r => r.id === destinoId);
+  const animales_detalle = animalesAfectados.map(a => ({ id: a.id, rodeo_origen_id: rodeoId, rodeo_destino_id: destinoId }));
+
   for (const a of animalesAfectados) {
     await sb('PATCH', 'animales_rodeo', { rodeo_id: destinoId }, `?id=eq.${a.id}`);
   }
 
-  const destino = rodeos.find(r => r.id === destinoId);
   const desc = `${animalesAfectados.length} animal${animalesAfectados.length !== 1 ? 'es' : ''} → ${destino?.nombre || destinoId} · ${getCaravanaResumen(animalesAfectados)}`;
   await sb('POST', 'novedades_ganaderas', {
-    rodeo_id: rodeoId, fecha, tipo: 'Traslado', cantidad: animalesAfectados.length, descripcion: desc
+    rodeo_id: rodeoId, fecha, tipo: 'Traslado', cantidad: animalesAfectados.length, descripcion: desc,
+    detalle: { animales: animales_detalle }
   });
 
   toast(`✅ ${animalesAfectados.length} animal${animalesAfectados.length !== 1 ? 'es' : ''} trasladado${animalesAfectados.length !== 1 ? 's' : ''}`);
@@ -2744,6 +2759,14 @@ async function procesarNovCambioCategoria(rodeoId, fecha) {
   const patch = { categoria: nuevaCat };
   if (destinoId) patch.rodeo_id = destinoId;
 
+  const animales_detalle = animalesAfectados.map(a => ({
+    id: a.id,
+    categoria_anterior: a.categoria || null,
+    categoria_nueva: nuevaCat,
+    rodeo_anterior_id: rodeoId,
+    rodeo_destino_id: destinoId || null
+  }));
+
   for (const a of animalesAfectados) {
     await sb('PATCH', 'animales_rodeo', patch, `?id=eq.${a.id}`);
   }
@@ -2751,7 +2774,8 @@ async function procesarNovCambioCategoria(rodeoId, fecha) {
   const destino = destinoId ? rodeos.find(r => r.id === destinoId) : null;
   const desc = `${animalesAfectados.length} animal${animalesAfectados.length !== 1 ? 'es' : ''} → ${nuevaCat}${destino ? ' · rodeo: ' + destino.nombre : ''} · ${getCaravanaResumen(animalesAfectados)}`;
   await sb('POST', 'novedades_ganaderas', {
-    rodeo_id: rodeoId, fecha, tipo: 'Cambio de categoría', cantidad: animalesAfectados.length, descripcion: desc
+    rodeo_id: rodeoId, fecha, tipo: 'Cambio de categoría', cantidad: animalesAfectados.length, descripcion: desc,
+    detalle: { animales: animales_detalle }
   });
 
   toast(`✅ Categoría actualizada para ${animalesAfectados.length} animal${animalesAfectados.length !== 1 ? 'es' : ''}`);
@@ -2892,6 +2916,22 @@ async function borrarNovedadManga(id) {
       if (c.servicio_id) await sb('PATCH', 'servicios_animal',
         { fecha_cierre: null, motivo_cierre: null },
         `?id=eq.${c.servicio_id}`);
+    }
+  } else if (nov?.tipo === 'Traslado' && nov.detalle?.animales?.length) {
+    // Undo traslado: volver cada animal a su rodeo origen
+    for (const a of nov.detalle.animales) {
+      if (a.id && a.rodeo_origen_id) {
+        await sb('PATCH', 'animales_rodeo', { rodeo_id: a.rodeo_origen_id }, `?id=eq.${a.id}`);
+      }
+    }
+  } else if (nov?.tipo === 'Cambio de categoría' && nov.detalle?.animales?.length) {
+    // Undo cambio de categoría: restaurar categoría y rodeo anterior
+    for (const a of nov.detalle.animales) {
+      if (!a.id) continue;
+      const patch = {};
+      if (a.categoria_anterior) patch.categoria = a.categoria_anterior;
+      if (a.rodeo_anterior_id) patch.rodeo_id = a.rodeo_anterior_id;
+      if (Object.keys(patch).length) await sb('PATCH', 'animales_rodeo', patch, `?id=eq.${a.id}`);
     }
   } else {
     // Comportamiento general: confirmar si hay servicios con tacto/parto ya cargado (A5)
