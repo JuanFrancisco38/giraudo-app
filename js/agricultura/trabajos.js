@@ -280,6 +280,46 @@ const MTR_TIPO_A_TARIFA_LABEL = {
   recoleccion_rollos:'Enrollado'
 };
 
+// ── BLOQUE RASTRILLADO ────────────────────────────────────────────────────────
+// Devuelve opciones <option> de máquinas con tipo_labor_asociado = 'rastrillado'
+function _mtrRastrilloMaqOpts() {
+  const rastrillos = maquinariaModalCache.filter(m => m.tipo_labor_asociado === 'rastrillado');
+  if (!rastrillos.length) return '<option value="">— Sin especificar —</option>';
+  return '<option value="">— Sin especificar —</option>' +
+    rastrillos.map(m => `<option value="${m.id}">${m.nombre}</option>`).join('');
+}
+
+function _mtrRastrilloMostrar() {
+  const wrap = document.getElementById('mtr-wrap-rastrillado');
+  if (!wrap) return;
+  wrap.style.display = '';
+  // Opciones de máquinas (actualiza sin rerender el bloque completo)
+  const selMaq = document.getElementById('mtr-rastrillo-maquina');
+  if (selMaq && !selMaq.dataset.cargado) {
+    selMaq.innerHTML = _mtrRastrilloMaqOpts();
+    // Preseleccionar si hay una sola máquina rastrillo
+    const rastrillos = maquinariaModalCache.filter(m => m.tipo_labor_asociado === 'rastrillado');
+    if (rastrillos.length === 1) selMaq.value = rastrillos[0].id;
+    selMaq.dataset.cargado = '1';
+  }
+  // Preseleccionar operario igual al del enrollado si no fue tocado a mano
+  mtrRastrilloSeguirOperario();
+}
+
+function mtrRastrilloSeguirOperario() {
+  const selOp = document.getElementById('mtr-rastrillo-operario');
+  if (!selOp || selOp.dataset.tocado) return;
+  const opEnrollado = document.getElementById('mtr-operario-id')?.value || '';
+  selOp.value = opEnrollado;
+}
+
+// Cuando el operario del enrollado cambia, seguir si el rastrillado no fue tocado
+function _mtrEnrolladoOperarioChange() {
+  mtrRastrilloSeguirOperario();
+  mtrEjecutorChange();
+}
+// ── FIN BLOQUE RASTRILLADO ────────────────────────────────────────────────────
+
 function mtrSeleccionarTipo(tipo) {
   _mtrTipo = tipo;
   document.querySelectorAll('.mtr-tipo-btn').forEach(b => {
@@ -298,6 +338,13 @@ function mtrSeleccionarTipo(tipo) {
   if (esInsumos && !document.querySelector('#mtr-insumos-list .insumo-row')) agregarFilaInsumoModal();
   const labelEl = document.getElementById('mtr-tarifa-unidad');
   if (labelEl) labelEl.textContent = esRollos ? 'rollo' : 'ha';
+
+  // Mostrar/ocultar bloque rastrillado (solo enrollado, no recoleccion_rollos)
+  const wrapRast = document.getElementById('mtr-wrap-rastrillado');
+  if (wrapRast) {
+    if (tipo === 'enrollado') _mtrRastrilloMostrar();
+    else wrapRast.style.display = 'none';
+  }
 
   // Precargar tarifa unificada desde tarifas_trabajos
   const tarifaHaEl = document.getElementById('mtr-tarifa-ha');
@@ -540,6 +587,31 @@ function mtrEjecutorChange() {
   if (val === 'propio' && _mtrTipo) actualizarSelectMaquinaria(_mtrTipo);
   mtrActualizarNotaTarifa();
   mtrOnTarifaChange(); // recalcula costo contratista si corresponde
+
+  // Adaptar panel interno del bloque rastrillado según ejecutor
+  const panProp  = document.getElementById('mtr-rastrillado-panel-propio');
+  const panOpera = document.getElementById('mtr-rastrillado-panel-operario');
+  const panCont  = document.getElementById('mtr-rastrillado-panel-cont');
+  const txtCheck = document.getElementById('mtr-rastrillado-check-txt');
+  if (panProp && panOpera && panCont) {
+    if (val === 'contratista') {
+      panProp.style.display  = 'none';
+      panOpera.style.display = 'none';
+      panCont.style.display  = '';
+      if (txtCheck) txtCheck.textContent = 'También registrar el rastrillado (mismo lote, mismas hectáreas, misma fecha, mismo contratista)';
+    } else {
+      panProp.style.display  = '';
+      panOpera.style.display = '';
+      panCont.style.display  = 'none';
+      if (txtCheck) txtCheck.textContent = 'También registrar el rastrillado (mismo lote, mismas hectáreas, misma fecha)';
+    }
+  }
+}
+
+function mtrRastrilladoCheckChange() {
+  const checked = document.getElementById('mtr-rastrillado-check')?.checked;
+  const detalle = document.getElementById('mtr-rastrillado-detalle');
+  if (detalle) detalle.style.display = checked ? 'grid' : 'none';
 }
 
 function mtrRecalcInsumos() {
@@ -703,7 +775,7 @@ async function abrirModalTrabajo() {
             <div class="form-group" style="margin:0"><label>Maquinaria</label>
               <select id="mtr-herramienta" style="width:100%">${maqOpts}</select></div>
             <div class="form-group" style="margin:0"><label>Operario</label>
-              <select id="mtr-operario-id" style="width:100%"><option value="">— Sin especificar —</option>${empOpts}</select></div>
+              <select id="mtr-operario-id" style="width:100%" onchange="mtrRastrilloSeguirOperario()"><option value="">— Sin especificar —</option>${empOpts}</select></div>
           </div>
           <div id="mtr-panel-contratista" style="display:none;grid-template-columns:1fr 1fr;gap:10px">
             <div class="form-group" style="margin:0"><label>Contratista</label>
@@ -711,6 +783,31 @@ async function abrirModalTrabajo() {
               <datalist id="mtr-partes-list">${partesOpts}</datalist></div>
             <div class="form-group" style="margin:0"><label>Costo $</label>
               <input type="number" id="mtr-contratista-costo" placeholder="0" style="width:100%"></div>
+          </div>
+        </div>
+
+        <div id="mtr-wrap-rastrillado" style="display:none;margin-bottom:14px;background:#f8f4f0;border:1px solid #d4b896;border-radius:8px;padding:12px">
+          <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#7a4a1a;letter-spacing:.5px;margin-bottom:10px">〰️ Rastrillado</div>
+          <label id="mtr-rastrillado-check-label" style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:13px;font-weight:500;margin-bottom:10px">
+            <input type="checkbox" id="mtr-rastrillado-check" checked onchange="mtrRastrilladoCheckChange()">
+            <span id="mtr-rastrillado-check-txt">También registrar el rastrillado (mismo lote, mismas hectáreas, misma fecha)</span>
+          </label>
+          <div id="mtr-rastrillado-detalle" style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+            <!-- Panel maquinaria propia (se muestra/oculta según ejecutor) -->
+            <div id="mtr-rastrillado-panel-propio">
+              <div class="form-group" style="margin:0"><label>Rastrillo</label>
+                <select id="mtr-rastrillo-maquina" style="width:100%"><option value="">— Sin especificar —</option></select>
+              </div>
+            </div>
+            <div id="mtr-rastrillado-panel-operario">
+              <div class="form-group" style="margin:0"><label>Operario rastrillo</label>
+                <select id="mtr-rastrillo-operario" style="width:100%" onchange="this.dataset.tocado='1'"><option value="">— Sin especificar —</option>${empOpts}</select>
+              </div>
+            </div>
+            <!-- Panel contratista (oculto por defecto) -->
+            <div id="mtr-rastrillado-panel-cont" style="display:none;grid-column:1/-1">
+              <span style="font-size:12px;color:#888">El rastrillado se registra con el mismo contratista. El costo del contratista se carga solo en el enrollado.</span>
+            </div>
           </div>
         </div>
 
@@ -851,7 +948,37 @@ async function editarTrabajo(id) {
     }
   }
 
-  // 7. Insumos
+  // 7. Rastrillado vinculado (solo enrollado)
+  if (t.tipo_labor === 'enrollado') {
+    const rastrillado = trabajosTodos.find(x => x.trabajo_origen_id === t.id);
+    const checkEl = document.getElementById('mtr-rastrillado-check');
+    if (checkEl) {
+      checkEl.checked = !!rastrillado;
+      mtrRastrilladoCheckChange();
+    }
+    if (rastrillado) {
+      // Máquina rastrillo
+      const rastMaq = rastrillado.trabajo_maquinaria?.[0]?.maquinaria?.nombre;
+      if (rastMaq) {
+        const selMaq = document.getElementById('mtr-rastrillo-maquina');
+        if (selMaq) {
+          const match = maquinariaModalCache.find(m => m.nombre === rastMaq);
+          if (match) selMaq.value = match.id;
+        }
+      }
+      // Operario rastrillo
+      const rastOp = rastrillado.trabajo_maquinaria?.[0]?.empleados?.nombre;
+      if (rastOp) {
+        const selOp = document.getElementById('mtr-rastrillo-operario');
+        if (selOp) {
+          [...selOp.options].forEach(o => { if (o.text === rastOp) selOp.value = o.value; });
+          selOp.dataset.tocado = '1';
+        }
+      }
+    }
+  }
+
+  // 8. Insumos
   const insumos = t.trabajo_insumos || [];
   if (insumos.length && ['siembra','pulverizacion','fertilizacion'].includes(t.tipo_labor)) {
     const lista = document.getElementById('mtr-insumos-list');
@@ -957,6 +1084,52 @@ async function guardarTrabajoModal() {
       await sb('PATCH', 'trabajos_agricolas', { fecha, tipo_labor: _mtrTipo, hectareas: has, cultivo, campania }, `?id=eq.${tExist.origen_id}`);
     }
 
+    // Sincronizar rastrillado vinculado (solo enrollado)
+    if (_mtrTipo === 'enrollado') {
+      const rastrillado = trabajosTodos.find(x => x.trabajo_origen_id === tid);
+      const casillaTildada = document.getElementById('mtr-rastrillado-check')?.checked;
+
+      if (casillaTildada && rastrillado) {
+        // Actualizar rastrillado existente
+        await sb('PATCH', 'trabajos', { fecha, lote_id: loteId, hectareas: has, cultivo, campania }, `?id=eq.${rastrillado.id}`);
+        // Actualizar maquinaria del rastrillado
+        await sb('DELETE', 'trabajo_maquinaria',  null, `?trabajo_id=eq.${rastrillado.id}`);
+        await sb('DELETE', 'trabajo_contratista', null, `?trabajo_id=eq.${rastrillado.id}`);
+        const rastMaqId = document.getElementById('mtr-rastrillo-maquina')?.value  || null;
+        const rastOpId  = document.getElementById('mtr-rastrillo-operario')?.value || null;
+        if (ejecutor === 'propio' && (rastMaqId || rastOpId)) {
+          await sb('POST', 'trabajo_maquinaria', { trabajo_id: rastrillado.id, maquina_id: rastMaqId || undefined, operario_id: rastOpId || undefined, tarifa_gasoil: null, precio_gasoil_ars: null, cobro_total_pesos: null });
+        } else if (ejecutor === 'contratista' && contratistaNombre) {
+          const contIdRast = await resolverParteId(contratistaNombre);
+          if (contIdRast) await sb('POST', 'trabajo_contratista', { trabajo_id: rastrillado.id, contratista_id: contIdRast, costo: null });
+        }
+        if (rastrillado.origen_id) {
+          await sb('PATCH', 'trabajos_agricolas', { fecha, hectareas: has, cultivo, campania }, `?id=eq.${rastrillado.origen_id}`);
+        }
+      } else if (casillaTildada && !rastrillado) {
+        // Crear rastrillado nuevo
+        const rastTarifaRow = (tarifasTrabajos || []).find(r => r.tipo === 'Rastrillo');
+        const rRes = await sb('POST', 'trabajos', { fecha, tipo_labor: 'rastrillado', lote_id: loteId, hectareas: has, tarifa_ha: rastTarifaRow?.tarifa_ha || null, cultivo, campania, cantidad_rollos: null, rendimiento: null, trabajo_origen_id: tid });
+        if (rRes?.[0]) {
+          const rid = rRes[0].id;
+          const rastMaqId = document.getElementById('mtr-rastrillo-maquina')?.value  || null;
+          const rastOpId  = document.getElementById('mtr-rastrillo-operario')?.value || null;
+          if (ejecutor === 'propio' && (rastMaqId || rastOpId)) {
+            await sb('POST', 'trabajo_maquinaria', { trabajo_id: rid, maquina_id: rastMaqId || undefined, operario_id: rastOpId || undefined, tarifa_gasoil: null, precio_gasoil_ars: null, cobro_total_pesos: null });
+          } else if (ejecutor === 'contratista' && contratistaNombre) {
+            const contIdRast2 = await resolverParteId(contratistaNombre);
+            if (contIdRast2) await sb('POST', 'trabajo_contratista', { trabajo_id: rid, contratista_id: contIdRast2, costo: null });
+          }
+          const loteObj = _mtrLotes.find(l => l.id === loteId);
+          await sb('POST', 'trabajos_agricolas', { tipo: 'Rastrillo', fecha, campo: loteObj?.campo || '', lote: loteObj?.lote || '', hectareas: has, cultivo, campania, maquina_id: ejecutor === 'propio' ? (document.getElementById('mtr-rastrillo-maquina')?.value || null) : null, contratista: ejecutor === 'contratista' ? (contratistaNombre || 'Propio') : 'Propio', cliente: null, tarifa_cobrada: null, precio_gasoil_ars: null, total_pesos: null });
+        }
+      } else if (!casillaTildada && rastrillado) {
+        // Borrar rastrillado vinculado
+        if (rastrillado.origen_id) await sb('DELETE', 'trabajos_agricolas', null, `?id=eq.${rastrillado.origen_id}`);
+        await sb('DELETE', 'trabajos', null, `?id=eq.${rastrillado.id}`);
+      }
+    }
+
     toast('✅ Trabajo actualizado');
     _mtrEditandoId = null;
     cerrarModalTrabajo();
@@ -1059,10 +1232,55 @@ async function guardarTrabajoModal() {
     } else {
       await sb('POST', 'trabajos_agricolas', legBase);
     }
+
+    // 6. Rastrillado automático (solo enrollado con casilla tildada)
+    if (_mtrTipo === 'enrollado' && document.getElementById('mtr-rastrillado-check')?.checked) {
+      const rastMaqId  = document.getElementById('mtr-rastrillo-maquina')?.value  || null;
+      const rastOpId   = document.getElementById('mtr-rastrillo-operario')?.value || null;
+      // Tarifa rastrillo desde tarifas_trabajos
+      const rastTarifaRow = (tarifasTrabajos || []).find(r => r.tipo === 'Rastrillo');
+      const rastTarifaHa  = rastTarifaRow?.tarifa_ha || null;
+
+      const rRes = await sb('POST', 'trabajos', {
+        fecha, tipo_labor: 'rastrillado', lote_id: entry.loteId,
+        hectareas: entry.has, tarifa_ha: rastTarifaHa, cultivo, campania,
+        cantidad_rollos: null, rendimiento: null,
+        trabajo_origen_id: tid,
+      });
+      if (rRes?.[0]) {
+        const rid = rRes[0].id;
+        if (ejecutor === 'propio' && (rastMaqId || rastOpId)) {
+          await sb('POST', 'trabajo_maquinaria', {
+            trabajo_id: rid,
+            maquina_id: rastMaqId || undefined,
+            operario_id: rastOpId || undefined,
+            tarifa_gasoil: null, precio_gasoil_ars: null, cobro_total_pesos: null,
+          });
+        } else if (ejecutor === 'contratista' && contId) {
+          await sb('POST', 'trabajo_contratista', { trabajo_id: rid, contratista_id: contId, costo: null });
+        }
+        // Espejo legacy del rastrillado
+        await sb('POST', 'trabajos_agricolas', {
+          tipo: 'Rastrillo',
+          fecha, campo: entryLote?.campo || '', lote: entryLote?.lote || '',
+          hectareas: entry.has, cultivo, campania,
+          maquina_id: ejecutor === 'propio' ? (rastMaqId || null) : null,
+          contratista: ejecutor === 'contratista' ? (contratistaNombre || 'Propio') : 'Propio',
+          cliente: esTercero ? entryLote?.partes?.nombre : null,
+          tarifa_cobrada: null, precio_gasoil_ars: null, total_pesos: null,
+        });
+      }
+    }
   }
 
+  // Toast diferenciado
   const cantidad = lotesAGuardar.length;
-  toast(`✅ ${cantidad === 1 ? 'Trabajo guardado' : cantidad + ' trabajos guardados'}`);
+  const conRast = _mtrTipo === 'enrollado' && document.getElementById('mtr-rastrillado-check')?.checked;
+  if (conRast) {
+    toast(`✅ ${cantidad === 1 ? 'Enrollado y rastrillado guardados' : cantidad + ' enrollados y rastrillados guardados'}`);
+  } else {
+    toast(`✅ ${cantidad === 1 ? 'Trabajo guardado' : cantidad + ' trabajos guardados'}`);
+  }
   cerrarModalTrabajo();
   cargarTrabajos();
 }
@@ -1278,7 +1496,7 @@ async function resolverParteId(nombre) {
 
 async function cargarTrabajos() {
   const [rows] = await Promise.all([
-    sb('GET', 'trabajos', '', '?select=id,fecha,tipo_labor,hectareas,tarifa_ha,cultivo,campania,cantidad_rollos,rendimiento,origen_id,lotes(campo,lote,partes(nombre)),trabajo_insumos(*),trabajo_contratista(costo,partes(nombre)),trabajo_maquinaria(tarifa_gasoil,cobro_total_pesos,maquinaria(nombre),empleados(nombre))&order=fecha.desc'),
+    sb('GET', 'trabajos', '', '?select=id,fecha,tipo_labor,hectareas,tarifa_ha,cultivo,campania,cantidad_rollos,rendimiento,origen_id,trabajo_origen_id,lotes(campo,lote,partes(nombre)),trabajo_insumos(*),trabajo_contratista(costo,partes(nombre)),trabajo_maquinaria(tarifa_gasoil,cobro_total_pesos,maquinaria(nombre),empleados(nombre))&order=fecha.desc'),
     cargarDatosCostosInsumos()
   ]);
   trabajosTodos = rows || [];
@@ -1306,8 +1524,11 @@ function _celda(t, key) {
   switch(key) {
     case 'fecha':
       return `<span style="font-size:13px">${t.fecha ? fmtFecha(t.fecha) : '—'}</span>`;
-    case 'tipo_labor':
-      return `<span style="font-size:13px">${TIPO_LABEL_TRAB[tl] || tl || '—'}</span>`;
+    case 'tipo_labor': {
+      const labelTl = TIPO_LABEL_TRAB[tl] || tl || '—';
+      const hint = t.trabajo_origen_id ? ' <span style="font-size:10px;color:#aaa">· con enrollado</span>' : '';
+      return `<span style="font-size:13px">${labelTl}${hint}</span>`;
+    }
     case 'propietario':
       return `<span style="font-size:13px">${t.lotes?.partes?.nombre || '—'}</span>`;
     case 'campo':
@@ -1611,11 +1832,24 @@ async function editarCampoTrabajo(id, campo, valor) {
 }
 
 async function borrarTrabajo(id) {
-  if (!confirm('¿Borrar este trabajo? Esta acción no se puede deshacer.')) return;
   const t = trabajosTodos.find(x => x.id === id);
-  // Borrar de tabla nueva (cascade a insumos/contratista)
+  // Detectar si tiene rastrillado vinculado
+  const tieneRastrillado = trabajosTodos.some(x => x.trabajo_origen_id === id);
+  const msg = tieneRastrillado
+    ? '¿Borrar este enrollado? Se borra también el rastrillado vinculado. Esta acción no se puede deshacer.'
+    : '¿Borrar este trabajo? Esta acción no se puede deshacer.';
+  if (!confirm(msg)) return;
+
+  // Si el enrollado tiene rastrillado, borrar su espejo legacy (el cascade de la DB borra el rastrillado de trabajos)
+  if (tieneRastrillado) {
+    const rastrillado = trabajosTodos.find(x => x.trabajo_origen_id === id);
+    if (rastrillado?.origen_id) {
+      await sb('DELETE', 'trabajos_agricolas', null, `?id=eq.${rastrillado.origen_id}`);
+    }
+  }
+  // Borrar de tabla nueva (cascade a insumos/contratista y al rastrillado vinculado por on delete cascade)
   await sb('DELETE', 'trabajos', null, `?id=eq.${id}`);
-  // Borrar de tabla vieja por origen_id
+  // Borrar espejo legacy del enrollado
   if (t?.origen_id) await sb('DELETE', 'trabajos_agricolas', null, `?id=eq.${t.origen_id}`);
   toast('🗑️ Trabajo borrado');
   cargarTrabajos();
