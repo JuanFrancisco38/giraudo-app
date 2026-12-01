@@ -389,23 +389,114 @@ function tieneVidaReproductiva(a) {
   return serviciosAnimal.some(s => s.animal_id === a.id);
 }
 
-// ── Resumen de parición (tarjetas de rodeo y resumen del PDF) ─────────────────
-// Devuelve { servidas, parieron, faltan, lactando } para un set de vacas.
-// Si campActivaId es null, usa ventana de 425 días.
-function resumenParicion(vacas, campActivaId) {
-  let servidas = 0, parieron = 0, faltan = 0, lactando = 0;
+// ── Resumen de parición por dos grupos (tarjetas de rodeo y PDF) ──────────────
+//
+// Devuelve { paricion, servicio }:
+//   paricion: { nombre, vacas, parieron, faltan, vencidas, lactando } | null
+//   servicio: { nombre, vacas, preniadas, esperanTacto, vacias }     | null
+//
+// Si hay campaña activa con fecha_inicio_servicio:
+//   corte = fecha_inicio_servicio de la campaña activa
+//   Grupo Parición = ciclos con fechaServicio en [corte − 425d, corte)
+//   Grupo Servicio = ciclos con fechaServicio >= corte
+// Si no hay campaña activa → un solo grupo "Parición" con ventana 425 días.
+//
+// Por vaca: se usa el ciclo más nuevo dentro del grupo (repetidora no suma doble).
+function resumenParicion(vacas, rodeoId) {
+  const campActiva = campanias.find(c => c.rodeo_id === rodeoId && c.activa && c.fecha_inicio_servicio);
+  const hoy = new Date(); hoy.setHours(0,0,0,0);
+
+  if (!campActiva) {
+    // Comportamiento previo: un solo renglón, ventana 425 días
+    let servidas = 0, parieron = 0, faltan = 0, vencidas = 0, lactando = 0;
+    for (const vaca of vacas) {
+      const ciclosVaca = ciclosDeAnimal(vaca.id);
+      const enVentana = ciclosVaca.filter(c =>
+        c.fechaServicio && (hoy - fechaLocal(c.fechaServicio)) / 86400000 <= 425
+      );
+      if (!enVentana.length) continue;
+      const ciclo = enVentana[enVentana.length - 1]; // más nuevo
+      servidas++;
+      if (ciclo.estado === 'parto') parieron++;
+      if (ciclo.enGestacion) {
+        faltan++;
+        if (ciclo.fpp && hoy > ciclo.fpp) vencidas++;
+      }
+      if (criasLactantes(vaca).length > 0) lactando++;
+    }
+    if (!servidas) return { paricion: null, servicio: null };
+    return {
+      paricion: { nombre: null, vacas: servidas, parieron, faltan, vencidas, lactando },
+      servicio: null,
+    };
+  }
+
+  const corte = fechaLocal(campActiva.fecha_inicio_servicio);
+  const corteMs = corte.getTime();
+  const ventanaMs = 425 * 86400000;
+
+  // Acumuladores Parición (campaña anterior al corte)
+  let pVacas = 0, pParieron = 0, pFaltan = 0, pVencidas = 0, pLactando = 0;
+  let pNombreCamp = null;
+  // Acumuladores Servicio (campaña activa >= corte)
+  let sVacas = 0, sPrenadas = 0, sEsperan = 0, sVacias = 0;
+
   for (const vaca of vacas) {
     const ciclosVaca = ciclosDeAnimal(vaca.id);
-    for (const ciclo of ciclosVaca) {
-      const ok = campActivaId
-        ? ciclo.campaniaId === campActivaId
-        : (ciclo.fechaServicio && (new Date() - new Date(ciclo.fechaServicio)) / 86400000 <= 425);
-      if (!ok) continue;
-      servidas++;
-      if (ciclo.estado === 'parto')   parieron++;
-      if (ciclo.enGestacion && ciclo.estado !== 'pendiente') faltan++;
+
+    // Grupo Parición: ciclos cuya fechaServicio está en [corte − 425d, corte)
+    const ciclosPar = ciclosVaca.filter(c => {
+      if (!c.fechaServicio) return false;
+      const ms = fechaLocal(c.fechaServicio).getTime();
+      return ms >= (corteMs - ventanaMs) && ms < corteMs;
+    });
+    if (ciclosPar.length) {
+      const ciclo = ciclosPar[ciclosPar.length - 1]; // más nuevo del grupo
+      pVacas++;
+      if (ciclo.estado === 'parto') pParieron++;
+      if (ciclo.enGestacion) {
+        pFaltan++;
+        if (ciclo.fpp && hoy > ciclo.fpp) pVencidas++;
+      }
+      if (criasLactantes(vaca).length > 0) pLactando++;
+      // Nombre de campaña: tomamos el primero que encontremos
+      if (!pNombreCamp && ciclo.campaniaId) {
+        const camp = campanias.find(c => c.id === ciclo.campaniaId);
+        if (camp?.nombre) pNombreCamp = camp.nombre;
+      }
     }
-    if (criasLactantes(vaca).length > 0) lactando++;
+
+    // Grupo Servicio: ciclos cuya fechaServicio >= corte
+    const ciclosSrv = ciclosVaca.filter(c => {
+      if (!c.fechaServicio) return false;
+      return fechaLocal(c.fechaServicio).getTime() >= corteMs;
+    });
+    if (ciclosSrv.length) {
+      const ciclo = ciclosSrv[ciclosSrv.length - 1];
+      sVacas++;
+      if (ciclo.resultado === 'Preñada' && ciclo.enGestacion) sPrenadas++;
+      else if (ciclo.estado === 'pendiente')                   sEsperan++;
+      else if (ciclo.estado === 'vacia' || ciclo.resultado === 'Repetidora') sVacias++;
+      else if (ciclo.estado === 'parto') pParieron++; // parió + nuevo ciclo servicio: cuenta en ambos lados
+    }
   }
-  return { servidas, parieron, faltan, lactando };
+
+  const paricion = pVacas > 0 ? {
+    nombre: pNombreCamp || campActiva.nombre?.replace(/[^0-9/]/g, '') || 'Campaña anterior',
+    vacas: pVacas, parieron: pParieron, faltan: pFaltan, vencidas: pVencidas, lactando: pLactando,
+  } : null;
+
+  const servicio = sVacas > 0 ? {
+    nombre: campActiva.nombre || null,
+    vacas: sVacas, preniadas: sPrenadas, esperanTacto: sEsperan, vacias: sVacias,
+  } : null;
+
+  return { paricion, servicio };
+}
+
+// Alias para código que llama a la firma antigua resumenParicion(vacas, campActivaId)
+// Se mantiene por si queda algún llamado con el id directo (no debería quedar ninguno).
+function _resumenParicionLegacy(vacas, campActivaId) {
+  const camp = campActivaId ? campanias.find(c => c.id === campActivaId) : null;
+  return resumenParicion(vacas, camp?.rodeo_id || null);
 }

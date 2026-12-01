@@ -225,16 +225,23 @@ function _abrirPdfAnimales(rodeo, rodeoId, cabecera, filas, animales, camposSele
   const catHtml = Object.entries(cats).sort((a,b)=>b[1]-a[1])
     .map(([k,v]) => `<span style="margin-right:12px"><strong>${v}</strong> ${k}</span>`).join('');
 
-  // Parición por ciclos — usa la misma lógica que las tarjetas de rodeo
-  const rodeoDelReporte = rodeos?.find(r => r.id === rodeoId);
-  const campActivaPdf = campanias?.find(c => c.rodeo_id === rodeoId && c.activa);
+  // Parición por ciclos — dos grupos: campaña anterior (parición) + activa (servicio)
   const vacasPdf = animales.filter(a => a.categoria === 'Vaca' || a.categoria === 'Vaquillona');
-  const { servidas: servidasPdf, parieron, faltan, lactando } = resumenParicion(vacasPdf, campActivaPdf?.id || null);
+  const { paricion: parPdf, servicio: srvPdf } = resumenParicion(vacasPdf, rodeoId);
   let paricionHtml = '';
-  if (servidasPdf > 0) {
-    paricionHtml = `<div style="margin-top:8px;font-size:13px">
-      🐄 Parición: <strong style="color:#1a7a3a">${parieron} parieron</strong> · <strong style="color:#7a5a00">${faltan} en gestación</strong>${lactando ? ` · 🐣 <strong style="color:#1a5f8a">${lactando} al pie</strong>` : ''}
-    </div>`;
+  {
+    const lineas = [];
+    if (parPdf) {
+      const nomP = parPdf.nombre ? `Parición ${parPdf.nombre}` : 'Parición';
+      lineas.push(`🐄 ${nomP}: <strong style="color:#1a7a3a">${parPdf.parieron} parieron</strong>${parPdf.faltan ? ` · <strong style="color:#7a5a00">${parPdf.faltan} faltan parir${parPdf.vencidas ? ` (${parPdf.vencidas} venc.)` : ''}</strong>` : ''}${parPdf.lactando ? ` · 🐣 <strong style="color:#1a5f8a">${parPdf.lactando} al pie</strong>` : ''}`);
+    }
+    if (srvPdf) {
+      const nomS = srvPdf.nombre ? `Servicio ${srvPdf.nombre}` : 'Servicio';
+      lineas.push(`${nomS}: <strong>${srvPdf.vacas} servidas</strong>${srvPdf.preniadas ? ` · <strong style="color:#1a7a3a">${srvPdf.preniadas} preñadas</strong>` : ''}${srvPdf.esperanTacto ? ` · <strong style="color:#7a5a00">${srvPdf.esperanTacto} esperan tacto</strong>` : ''}${srvPdf.vacias ? ` · ${srvPdf.vacias} vacías` : ''}`);
+    }
+    if (lineas.length) {
+      paricionHtml = `<div style="margin-top:8px;font-size:13px;line-height:1.8">${lineas.join('<br>')}</div>`;
+    }
   }
 
   const tablaCols = cabecera.map(h => `<th style="background:#8B1A2F;color:#fff;padding:7px 10px;font-size:12px;text-align:left;white-space:nowrap">${h}</th>`).join('');

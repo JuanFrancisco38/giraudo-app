@@ -361,17 +361,34 @@ function renderRodeosManga() {
            </div>`
         : '';
 
-      // Renglón de parición — por ciclos, campaña activa del rodeo
+      // Renglones de parición — dos grupos: campaña anterior (parición) + activa (servicio)
       const vacasRodeo = animalesDelRodeo.filter(a => esVaca(a) || a.categoria === 'Vaquillona');
-      const campActivaRodeo = campanias.find(c => c.rodeo_id === r.id && c.activa);
       let paricionHtml = '';
       {
-        const { servidas, parieron, faltan, lactando } = resumenParicion(vacasRodeo, campActivaRodeo?.id || null);
-        if (servidas > 0) {
-          paricionHtml = `<div style="font-size:12px;margin-top:6px;color:var(--texto-suave);border-top:1px solid var(--gris-borde);padding-top:6px;display:flex;flex-wrap:wrap;gap:8px">
-            <span>🐄 <strong style="color:#1a7a3a">${parieron}</strong> parieron</span>
-            <span>· <strong style="color:#7a5a00">${faltan}</strong> faltan parir</span>
-            ${lactando ? `<span>· 🐣 <strong style="color:#1a5f8a">${lactando}</strong> al pie</span>` : ''}
+        const { paricion, servicio } = resumenParicion(vacasRodeo, r.id);
+        const lineas = [];
+        if (paricion) {
+          const nomP = paricion.nombre ? `Parición ${paricion.nombre}: ` : 'Parición: ';
+          lineas.push(`<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+            <span style="font-weight:600;color:var(--texto-suave)">${nomP}</span>
+            <span>🐄 <strong style="color:#1a7a3a">${paricion.parieron}</strong> parieron</span>
+            ${paricion.faltan ? `<span>· <strong style="color:#7a5a00">${paricion.faltan}</strong> ${paricion.faltan === 1 ? 'falta parir' : 'faltan parir'}${paricion.vencidas ? ` (${paricion.vencidas} vencidas)` : ''}</strong></span>` : ''}
+            ${paricion.lactando ? `<span>· 🐣 <strong style="color:#1a5f8a">${paricion.lactando}</strong> al pie</span>` : ''}
+          </div>`);
+        }
+        if (servicio) {
+          const nomS = servicio.nombre ? `Servicio ${servicio.nombre}: ` : 'Servicio: ';
+          lineas.push(`<div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center">
+            <span style="font-weight:600;color:var(--texto-suave)">${nomS}</span>
+            <span><strong>${servicio.vacas}</strong> servidas</span>
+            ${servicio.preniadas ? `<span>· <strong style="color:#1a7a3a">${servicio.preniadas}</strong> preñadas</span>` : ''}
+            ${servicio.esperanTacto ? `<span>· <strong style="color:#7a5a00">${servicio.esperanTacto}</strong> esperan tacto</span>` : ''}
+            ${servicio.vacias ? `<span>· <strong style="color:#999">${servicio.vacias}</strong> vacías</span>` : ''}
+          </div>`);
+        }
+        if (lineas.length) {
+          paricionHtml = `<div style="font-size:12px;margin-top:6px;color:var(--texto-suave);border-top:1px solid var(--gris-borde);padding-top:6px;display:flex;flex-direction:column;gap:4px">
+            ${lineas.join('')}
           </div>`;
         }
       }
