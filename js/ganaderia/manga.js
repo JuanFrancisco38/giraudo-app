@@ -1672,7 +1672,7 @@ function getCaravanaResumen(animales) {
   return animales.map(a => caravanaDisplay(a)).join(', ');
 }
 
-function renderListaTactoNov(rodeoId) {
+function renderListaTactoNov(rodeoId, mostrarTodas) {
   const lista = document.getElementById('nov-tacto-lista');
   if (!lista) return;
   const hembras = animalesRodeo.filter(a => a.rodeo_id === rodeoId && tieneVidaReproductiva(a));
@@ -1681,7 +1681,26 @@ function renderListaTactoNov(rodeoId) {
     return;
   }
 
-  const rows = hembras.map(a => {
+  // Clasificar por prioridad
+  const conServicio = [], sinServicio = [];
+  for (const a of hembras) {
+    const ciclos = ciclosDeAnimal(a.id);
+    const cicloGest = ciclos.slice().reverse().find(c => c.enGestacion);
+    if (cicloGest) conServicio.push(a);
+    else sinServicio.push(a);
+  }
+  const nEsperan = conServicio.length;
+  // Si no se pasó mostrarTodas, leer el checkbox; sino usar el valor
+  let mostrarTodasVal;
+  if (mostrarTodas !== undefined) {
+    mostrarTodasVal = mostrarTodas;
+  } else {
+    const chk = document.getElementById('tacto-mostrar-todas');
+    mostrarTodasVal = chk ? chk.checked : (nEsperan === 0);
+  }
+  const hembrasVis = mostrarTodasVal ? hembras : conServicio;
+
+  const rows = hembrasVis.map(a => {
     const ciclos = ciclosDeAnimal(a.id);
     const ult = ciclos.length ? ciclos[ciclos.length - 1] : null;
 
@@ -1758,7 +1777,21 @@ function renderListaTactoNov(rodeoId) {
     </tr>`;
   }).join('');
 
-  lista.innerHTML = `<div class="table-wrap"><table>
+  const sinServicioCount = sinServicio.length;
+  const checkboxId = 'tacto-mostrar-todas';
+  const checkedAttr = mostrarTodasVal ? 'checked' : '';
+  const labelSin = sinServicioCount === 1 ? '1 animal sin servicio / en lactancia' : `${sinServicioCount} animales sin servicio / en lactancia`;
+
+  lista.innerHTML = `
+    <div style="margin-bottom:8px;display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+      <span style="font-size:13px;color:var(--texto-suave)"><strong>${nEsperan}</strong> ${nEsperan === 1 ? 'vaca espera' : 'vacas esperan'} tacto</span>
+      ${sinServicioCount > 0 ? `<label style="font-size:12px;color:var(--texto-suave);cursor:pointer;display:flex;align-items:center;gap:5px">
+        <input type="checkbox" id="${checkboxId}" ${checkedAttr}
+          onchange="renderListaTactoNov(document.getElementById('nov-rodeo-main').value, this.checked)">
+        Mostrar también ${labelSin}
+      </label>` : ''}
+    </div>
+    <div class="table-wrap"><table>
     <thead><tr><th>Caravana</th><th>Categoría</th><th>Ciclo abierto</th><th>Resultado</th></tr></thead>
     <tbody>${rows}</tbody>
   </table></div>`;
