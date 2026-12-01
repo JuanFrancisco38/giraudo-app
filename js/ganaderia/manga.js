@@ -1791,16 +1791,27 @@ function renderListaTactoNov(rodeoId, mostrarTodas) {
         Mostrar también ${labelSin}
       </label>` : ''}
     </div>
+    <div style="margin-bottom:8px;display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+      <span style="font-size:12px;color:var(--texto-suave)">Poner todas en:</span>
+      <button type="button" style="font-size:12px;padding:3px 10px;cursor:pointer"
+        onclick="_tactoPonerTodas('')">— Sin cambio</button>
+      <button type="button" style="font-size:12px;padding:3px 10px;cursor:pointer"
+        onclick="_tactoPonerTodas('Preñada')">Preñada</button>
+      <button type="button" style="font-size:12px;padding:3px 10px;cursor:pointer"
+        onclick="_tactoPonerTodas('Vacía')">Vacía</button>
+    </div>
     <div class="table-wrap"><table>
     <thead><tr><th>Caravana</th><th>Categoría</th><th>Ciclo abierto</th><th>Resultado</th></tr></thead>
     <tbody>${rows}</tbody>
-  </table></div>`;
+  </table></div>
+  <div id="tacto-contador-pie" style="margin-top:8px;font-size:12px;color:var(--texto-suave)"></div>`;
 }
 
 function _onChangeTactoResultado(sel) {
   const animalId = sel.dataset.animalId;
   const mesesInput = document.querySelector(`.tacto-meses-nov[data-animal-id="${animalId}"]`);
   if (mesesInput) mesesInput.style.display = sel.value === '_toro_suelto' ? '' : 'none';
+  _tactoActualizarContador();
 }
 
 function _toggleFechaTacto(animalId) {
@@ -1815,6 +1826,30 @@ function _toggleFechaTacto(animalId) {
     const fechaCab = document.getElementById('nov-fecha-main')?.value;
     if (fechaCab) input.value = fechaCab;
   }
+}
+
+function _tactoPonerTodas(valor) {
+  document.querySelectorAll('.tacto-resultado-nov').forEach(sel => {
+    sel.value = valor;
+    _onChangeTactoResultado(sel);
+  });
+  _tactoActualizarContador();
+}
+
+function _tactoActualizarContador() {
+  const pie = document.getElementById('tacto-contador-pie');
+  if (!pie) return;
+  let prenadas = 0, vacias = 0, sinCambio = 0;
+  document.querySelectorAll('.tacto-resultado-nov').forEach(sel => {
+    if (sel.value === 'Preñada' || sel.value === '_toro_suelto') prenadas++;
+    else if (sel.value === 'Vacía') vacias++;
+    else sinCambio++;
+  });
+  const partes = [];
+  if (prenadas) partes.push(`<strong>${prenadas}</strong> preñada${prenadas !== 1 ? 's' : ''}`);
+  if (vacias) partes.push(`<strong>${vacias}</strong> vacía${vacias !== 1 ? 's' : ''}`);
+  if (sinCambio) partes.push(`<strong>${sinCambio}</strong> sin cambio`);
+  pie.innerHTML = partes.join(' · ');
 }
 
 // Valida las filas del tacto sin tocar la DB. Retorna null si hay errores duros (ya marcados en UI),
