@@ -70,9 +70,62 @@ function agregarFilaInsumoModal() {
 }
 
 function getTotalHectareas() {
+  const principal = parseFloat(document.getElementById('mtr-has')?.value) || 0;
   const filas = [...document.querySelectorAll('#mtr-lotes-list .lote-row')];
-  const fromList = filas.reduce((s, f) => s + (parseFloat(f.querySelector('.lot-has').value) || 0), 0);
-  return fromList || parseFloat(document.getElementById('mtr-has')?.value) || 0;
+  const adicionales = filas.reduce((s, f) => s + (parseFloat(f.querySelector('.lot-has').value) || 0), 0);
+  return principal + adicionales;
+}
+
+// Función pura de reparto proporcional. Exportable y testeable en Node.
+function repartirPorHectareas(total, hectareas) {
+  if (!total || !hectareas.length) return hectareas.map(() => 0);
+  const hasTot = hectareas.reduce((s, h) => s + h, 0);
+  if (!hasTot) throw new Error('hectáreas totales son 0');
+  let acum = 0;
+  return hectareas.map((h, i) => {
+    if (i === hectareas.length - 1) return Math.round(total - acum);
+    const parte = Math.round(total * h / hasTot);
+    acum += parte;
+    return parte;
+  });
+}
+
+// Dispara todos los cálculos que dependen de las hectáreas totales
+function mtrRecalcTotales() {
+  recalcularTodosInsumos();
+  mtrCalcRindeHa();
+  mtrOnTarifaChange();
+  mtrCalcCobro();
+  mtrCalcFactura();
+  mtrActualizarLineaReparto();
+}
+
+// Línea de reparto bajo Rinde/ha cuando hay varios lotes
+function mtrActualizarLineaReparto() {
+  const el = document.getElementById('mtr-reparto-info');
+  if (!el) return;
+  const rendTotal = parseFloat(document.getElementById('mtr-rendimiento')?.value) || 0;
+  if (!rendTotal) { el.textContent = ''; return; }
+
+  const principal = parseFloat(document.getElementById('mtr-has')?.value) || 0;
+  const adicFils  = [...document.querySelectorAll('#mtr-lotes-list .lote-row')];
+  if (!adicFils.length) { el.textContent = ''; return; }
+
+  const hasTot = getTotalHectareas();
+  if (!hasTot) { el.textContent = ''; return; }
+
+  // Armar lista: lote principal + adicionales
+  const lotesId   = [document.getElementById('mtr-lote-id')?.value, ...adicFils.map(f => f.querySelector('.lot-id')?.value)];
+  const hectareas = [principal, ...adicFils.map(f => parseFloat(f.querySelector('.lot-has')?.value) || 0)];
+  const repartos  = repartirPorHectareas(rendTotal, hectareas);
+
+  const partes = lotesId.map((lid, i) => {
+    const lote = _mtrLotes.find(l => l.id === lid);
+    const nombre = lote ? lote.lote : (i === 0 ? 'principal' : `lote ${i+1}`);
+    return `${nombre} (${hectareas[i]} ha) ${fmtNum(repartos[i])} kg`;
+  }).filter((_, i) => hectareas[i] > 0);
+
+  el.textContent = `Se reparte por ha: ${partes.join(' · ')}`;
 }
 
 function recalcularTodosInsumos() {
@@ -168,8 +221,8 @@ function filaLoteModalHTML() {
   return `<div class="lote-row" style="display:grid;grid-template-columns:1fr 1fr auto;gap:6px;margin-bottom:6px;align-items:flex-end">
     <div style="display:flex;flex-direction:column;gap:3px"><label style="font-size:11px;color:#555;font-weight:600">Lote adicional</label>
       <select class="lot-id" onchange="mtrLoteAdicionalChange(this)" style="border:1px solid #ccc;border-radius:5px;padding:5px 7px;font-size:13px">${optsLote}</select></div>
-    <div style="display:flex;flex-direction:column;gap:3px"><label style="font-size:11px;color:#555;font-weight:600">Hectáreas</label><input type="number" class="lot-has" placeholder="Ej: 78" style="border:1px solid #ccc;border-radius:5px;padding:5px 7px;font-size:13px" oninput="recalcularTodosInsumos()"></div>
-    <button type="button" onclick="this.closest('.lote-row').remove();recalcularTodosInsumos()" style="padding:5px 8px;border:1px solid #ccc;background:#fff;border-radius:5px;cursor:pointer;font-size:14px;color:#999;align-self:flex-end">🗑️</button>
+    <div style="display:flex;flex-direction:column;gap:3px"><label style="font-size:11px;color:#555;font-weight:600">Hectáreas</label><input type="number" class="lot-has" placeholder="Ej: 78" style="border:1px solid #ccc;border-radius:5px;padding:5px 7px;font-size:13px" oninput="mtrRecalcTotales()"></div>
+    <button type="button" onclick="this.closest('.lote-row').remove();mtrRecalcTotales()" style="padding:5px 8px;border:1px solid #ccc;background:#fff;border-radius:5px;cursor:pointer;font-size:14px;color:#999;align-self:flex-end">🗑️</button>
   </div>`;
 }
 
@@ -179,8 +232,8 @@ function mtrLoteAdicionalChange(sel) {
   const hasInput = row.querySelector('.lot-has');
   if (hasInput && !hasInput.value && lote?.hectareas) {
     hasInput.value = lote.hectareas;
-    recalcularTodosInsumos();
   }
+  mtrRecalcTotales();
 }
 
 function agregarFilaLoteModal() {
@@ -418,7 +471,7 @@ function mtrActualizarNotaTarifa() {
 
 function mtrOnTarifaChange() {
   const tarifa = parseFloat(document.getElementById('mtr-tarifa-ha')?.value) || 0;
-  const has    = parseFloat(document.getElementById('mtr-has')?.value)       || 0;
+  const has    = getTotalHectareas();
   const total  = tarifa && has ? Math.round(tarifa * has) : null;
   const totalEl = document.getElementById('mtr-tarifa-total');
   if (totalEl) totalEl.value = total ?? '';
@@ -453,10 +506,9 @@ function mtrLoteChange() {
   const hasEl = document.getElementById('mtr-has');
   if (hasEl && !hasEl.value && _mtrLoteSeleccionado?.hectareas) {
     hasEl.value = _mtrLoteSeleccionado.hectareas;
-    mtrRecalcInsumos();
   }
   mtrMostrarCobro();
-  mtrCalcCobro();
+  mtrRecalcTotales();
 }
 
 function mtrCampoChange(campo) {
@@ -539,7 +591,7 @@ function mtrCalcCobro() {
   const esRollos = ['enrollado','recoleccion_rollos'].includes(_mtrTipo);
   const qty = esRollos
     ? parseFloat(document.getElementById('mtr-rollos')?.value) || 0
-    : parseFloat(document.getElementById('mtr-has')?.value) || 0;
+    : getTotalHectareas();
   const el = document.getElementById('mtr-cobro-lts');
   if (el) el.value = tarifa && qty ? (tarifa * qty).toFixed(1) : '';
   mtrCalcCobroPesos();
@@ -554,7 +606,7 @@ function mtrCalcCobroPesos() {
 
 function mtrCalcFactura() {
   const tarifa   = parseFloat(document.getElementById('mtr-tarifa-ha')?.value)    || 0;
-  const has      = parseFloat(document.getElementById('mtr-has')?.value)           || 0;
+  const has      = getTotalHectareas();
   const ivaPct   = parseFloat(document.getElementById('mtr-fact-iva-pct')?.value) || 0;
   const tc       = parseFloat(document.getElementById('mtr-fact-tc')?.value)      || 0;
 
@@ -573,9 +625,10 @@ function mtrCalcFactura() {
 
 function mtrCalcRindeHa() {
   const total = parseFloat(document.getElementById('mtr-rendimiento')?.value) || 0;
-  const has   = parseFloat(document.getElementById('mtr-has')?.value) || 0;
+  const has   = getTotalHectareas();
   const el    = document.getElementById('mtr-rinde-ha');
   if (el) el.value = total && has ? fmtNum(Math.round(total / has)) + ' kg/ha' : '';
+  mtrActualizarLineaReparto();
 }
 
 function mtrEjecutorChange() {
@@ -615,13 +668,7 @@ function mtrRastrilladoCheckChange() {
 }
 
 function mtrRecalcInsumos() {
-  document.querySelectorAll('#mtr-insumos-list .insumo-row').forEach(row => {
-    const d = row.querySelector('.ins-dosis');
-    if (d?.value) calcConsumoInsumo(d);
-  });
-  mtrCalcCobro();
-  mtrCalcFactura();
-  mtrOnTarifaChange();
+  mtrRecalcTotales();
 }
 
 async function abrirModalTrabajo() {
@@ -710,7 +757,7 @@ async function abrirModalTrabajo() {
               oninput="mtrEstabInput(this)" onfocus="mtrEstabInput(this)" onblur="setTimeout(cerrarSugerencias,150)"
               style="width:100%"></div>
           <div class="form-group" style="margin:0"><label>Hectáreas trabajadas</label>
-            <input type="number" id="mtr-has" placeholder="Ej: 78" oninput="mtrRecalcInsumos()"></div>
+            <input type="number" id="mtr-has" placeholder="Ej: 78" oninput="mtrRecalcTotales()"></div>
           <div class="form-group" style="margin:0"><label>Lote</label>
             <select id="mtr-lote-id" onchange="mtrLoteChange()" style="width:100%">
               <option value="">— Elegir lote —</option>
@@ -736,10 +783,11 @@ async function abrirModalTrabajo() {
           <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#8B1A2F;letter-spacing:.5px;margin-bottom:8px">4. Producción cosechada</div>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;max-width:420px">
             <div class="form-group" style="margin:0"><label>Total cosechado (kg)</label>
-              <input type="number" id="mtr-rendimiento" placeholder="Ej: 195000" oninput="mtrCalcRindeHa()"></div>
+              <input type="number" id="mtr-rendimiento" placeholder="Ej: 195000" oninput="mtrCalcRindeHa();mtrActualizarLineaReparto()"></div>
             <div class="form-group" style="margin:0"><label>Rinde/ha (auto)</label>
               <input type="text" id="mtr-rinde-ha" readonly style="background:#f5f5f5" placeholder="—"></div>
           </div>
+          <div id="mtr-reparto-info" style="font-size:11px;color:#888;margin-top:5px"></div>
         </div>
 
         <div id="mtr-wrap-insumos" style="display:none;margin-bottom:16px">
@@ -1153,6 +1201,37 @@ async function guardarTrabajoModal() {
 
   if (!lotesAGuardar.length) { toast('Elegí al menos un lote', 'var(--tierra)'); return; }
 
+  // Validar que todos los lotes tengan hectáreas cuando hay más de uno
+  if (lotesAGuardar.length > 1) {
+    const sinHas = lotesAGuardar.some(l => !l.has || l.has <= 0);
+    if (sinHas) { toast('Completá las hectáreas de cada lote antes de guardar', 'var(--tierra)'); return; }
+  }
+
+  // ── Reparto proporcional por hectáreas ────────────────────────
+  const hasTotales = lotesAGuardar.reduce((s, l) => s + (l.has || 0), 0);
+  const hectareasPorLote = lotesAGuardar.map(l => l.has || 0);
+
+  // Reparte un monto total entre los lotes según sus hectáreas (enteros, el último absorbe resto)
+  const repartir = (total) => {
+    if (!total || lotesAGuardar.length === 1) return lotesAGuardar.map(() => total);
+    return repartirPorHectareas(total, hectareasPorLote);
+  };
+
+  // Para cobro gasoil (lts/ha × has_lote): calcular por lote directamente
+  const cobroLtsPorLote = lotesAGuardar.map(l => {
+    if (!tarifaLts) return null;
+    const esRollos = ['enrollado','recoleccion_rollos'].includes(_mtrTipo);
+    if (esRollos) return null; // se reparte del total de rollos
+    return Math.round(tarifaLts * (l.has || 0) * 10) / 10;
+  });
+  const cobroRollosPorLote = repartir(parseFloat(document.getElementById('mtr-cobro-lts')?.value) || 0);
+
+  const rendimientoPorLote  = repartir(rendimiento || 0);
+  const rollosPorLote       = repartir(cantRollos  || 0);
+  const costContratistaPorLote = repartir(contratistaCosto || 0);
+  const cobroPesosPorLote   = repartir(cobroPesos  || 0);
+  // ──────────────────────────────────────────────────────────────
+
   // Resolver contratista una sola vez si aplica
   let contId = null;
   if (ejecutor === 'contratista' && contratistaNombre) {
@@ -1166,14 +1245,23 @@ async function guardarTrabajoModal() {
     recoleccion_rollos:'Enrollado', picado:'Picado'
   };
 
-  for (const entry of lotesAGuardar) {
+  for (let ei = 0; ei < lotesAGuardar.length; ei++) {
+    const entry = lotesAGuardar[ei];
     const entryLote = _mtrLotes.find(l => l.id === entry.loteId);
+
+    // Valores prorrateados de este lote
+    const entryRend    = rendimientoPorLote[ei]        || null;
+    const entryRollos  = rollosPorLote[ei]             || null;
+    const entryCostCont= costContratistaPorLote[ei]    || null;
+    const entryPesos   = cobroPesosPorLote[ei]         || null;
+    const esRollosT    = ['enrollado','recoleccion_rollos'].includes(_mtrTipo);
+    const entryCobroLts = esRollosT ? (cobroRollosPorLote[ei] || null) : (cobroLtsPorLote[ei] || null);
 
     // 1. Insertar TRABAJOS
     const tRes = await sb('POST', 'trabajos', {
       fecha, tipo_labor: _mtrTipo, lote_id: entry.loteId,
       hectareas: entry.has, tarifa_ha: tarifaHa || null, cultivo, campania,
-      cantidad_rollos: cantRollos, rendimiento
+      cantidad_rollos: entryRollos, rendimiento: entryRend,
     });
     if (!tRes?.[0]) { toast('❌ Error al guardar (lote ' + (entryLote?.lote || entry.loteId) + ')', 'var(--rojo)'); continue; }
     const tid = tRes[0].id;
@@ -1186,31 +1274,43 @@ async function guardarTrabajoModal() {
         operario_id:  operarioId || undefined,
         tarifa_gasoil:      esTercero ? tarifaLts    : null,
         precio_gasoil_ars:  esTercero ? precioGasoil : null,
-        cobro_total_pesos:  esTercero ? cobroPesos   : null,
+        cobro_total_pesos:  esTercero ? entryPesos   : null,
       });
     } else if (contId) {
-      await sb('POST', 'trabajo_contratista', { trabajo_id: tid, contratista_id: contId, costo: contratistaCosto });
+      await sb('POST', 'trabajo_contratista', { trabajo_id: tid, contratista_id: contId, costo: entryCostCont });
     }
 
-    // 3. Factura a tercero (cosecha/siembra)
+    // 3. Factura a tercero (cosecha/siembra) — subtotal = tarifa × has_lote
     if (esTercero && MTR_TIPO_FACTURA.has(_mtrTipo) && factTarifa) {
+      const entrySubtotal  = factTarifa * (entry.has || 0);
+      const entryIvaMonto  = entrySubtotal * (factIvaPct || 0) / 100;
+      const entryTotal     = entrySubtotal + entryIvaMonto;
+      const entryTotalUsd  = factTc > 0 ? entryTotal / factTc : 0;
       await sb('POST', 'trabajo_factura', {
         trabajo_id: tid,
-        tarifa_ha: factTarifa, subtotal: factSubtotal,
-        iva_pct: factIvaPct, iva_monto: factIvaMonto,
-        total: factTotal, tipo_cambio: factTc, total_usd: factTotalUsd,
+        tarifa_ha: factTarifa, subtotal: Math.round(entrySubtotal),
+        iva_pct: factIvaPct, iva_monto: Math.round(entryIvaMonto),
+        total: Math.round(entryTotal), tipo_cambio: factTc,
+        total_usd: entryTotalUsd ? parseFloat(entryTotalUsd.toFixed(2)) : null,
       });
     }
 
-    // 4. Insumos — se replican para cada lote
+    // 4. Insumos — cantidad y costo proporcionales a las has del lote
     for (const ins of insumos) {
+      // Recalcular consumo para las hectáreas de este lote usando la dosis
+      const dosis   = parseNumeroDeTexto(ins.dosis) || 0;
+      const unidad  = (ins.dosis.match(/[a-zA-Z]+/) || [''])[0];
+      const cant    = dosis && entry.has ? dosis * entry.has : null;
+      const cantStr = cant ? `${cant} ${unidad}`.trim() : (ins.cantidad || null);
+      const costoEntry = ins.precio_unit && cant ? Math.round(ins.precio_unit * cant) : (ins.costo_total ? repartir(ins.costo_total)[ei] : null);
       await sb('POST', 'trabajo_insumos', {
         trabajo_id: tid, insumo: ins.insumo,
-        cantidad: ins.cantidad, costo_total: ins.costo_total
+        cantidad: cantStr, costo_total: costoEntry || null,
       });
     }
 
     // 5. Dual-write a trabajos_agricolas (legacy)
+    const entryCobroLeg = esRollosT ? entryCobroLts : (tarifaLts ? tarifaLts * (entry.has || 0) : null);
     const legBase = {
       tipo: TIPO_INV[_mtrTipo] || _mtrTipo,
       fecha, campo: entryLote?.campo || '', lote: entryLote?.lote || '',
@@ -1218,15 +1318,19 @@ async function guardarTrabajoModal() {
       maquina_id: maquinaId || null,
       contratista: ejecutor === 'contratista' ? (contratistaNombre || 'Propio') : 'Propio',
       cliente: esTercero ? entryLote?.partes?.nombre : null,
-      tarifa_cobrada:    esTercero ? cobroLts    : null,
-      precio_gasoil_ars: esTercero ? precioGasoil: null,
-      total_pesos:       esTercero ? cobroPesos  : null,
+      tarifa_cobrada:    esTercero ? entryCobroLeg : null,
+      precio_gasoil_ars: esTercero ? precioGasoil  : null,
+      total_pesos:       esTercero ? entryPesos    : null,
     };
     if (insumos.length) {
       for (const ins of insumos) {
+        const dosis  = parseNumeroDeTexto(ins.dosis) || 0;
+        const unidad = (ins.dosis.match(/[a-zA-Z]+/) || [''])[0];
+        const cant   = dosis && entry.has ? dosis * entry.has : null;
+        const cantStr= cant ? `${cant} ${unidad}`.trim() : (ins.cantidad || null);
         await sb('POST', 'trabajos_agricolas', {
           ...legBase, descripcion: ins.insumo, dosis: ins.dosis,
-          consumo_total: ins.cantidad, precio_unitario: ins.precio_unit
+          consumo_total: cantStr, precio_unitario: ins.precio_unit
         });
       }
     } else {
@@ -1237,7 +1341,6 @@ async function guardarTrabajoModal() {
     if (_mtrTipo === 'enrollado' && document.getElementById('mtr-rastrillado-check')?.checked) {
       const rastMaqId  = document.getElementById('mtr-rastrillo-maquina')?.value  || null;
       const rastOpId   = document.getElementById('mtr-rastrillo-operario')?.value || null;
-      // Tarifa rastrillo desde tarifas_trabajos
       const rastTarifaRow = (tarifasTrabajos || []).find(r => r.tipo === 'Rastrillo');
       const rastTarifaHa  = rastTarifaRow?.tarifa_ha || null;
 
@@ -1259,7 +1362,6 @@ async function guardarTrabajoModal() {
         } else if (ejecutor === 'contratista' && contId) {
           await sb('POST', 'trabajo_contratista', { trabajo_id: rid, contratista_id: contId, costo: null });
         }
-        // Espejo legacy del rastrillado
         await sb('POST', 'trabajos_agricolas', {
           tipo: 'Rastrillo',
           fecha, campo: entryLote?.campo || '', lote: entryLote?.lote || '',
