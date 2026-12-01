@@ -774,14 +774,13 @@ function renderTabNovedades(novedades) {
       <tbody>${novedades.map(n => {
         const ico = ICONOS_NOV[n.tipo] || '📝';
         const det = n.subtipo ? `<span class="badge badge-gray" style="font-size:11px">${n.subtipo}</span> ` : '';
-        const tieneInforme = n.tipo === 'Trabajo de manga' || n.tipo === 'Pesada';
         return `<tr>
           <td>${fmtFecha(n.fecha)}</td>
           <td>${ico} <strong>${n.tipo || '—'}</strong></td>
           <td>${det}${n.descripcion || '—'}</td>
           <td>${n.cantidad ?? '—'}</td>
           <td style="white-space:nowrap">
-            ${tieneInforme ? `<button class="btn btn-secondary" style="padding:2px 8px;font-size:11px" onclick="abrirModalInforme('${n.id}')">📄</button>` : ''}
+            <button class="btn btn-secondary" style="padding:2px 8px;font-size:11px" onclick="abrirModalInforme('${n.id}')">📄</button>
             <button class="btn btn-secondary" style="padding:2px 8px;font-size:11px" onclick="verEditarNovedad('${n.id}')">✏️</button>
             <button class="btn btn-danger" style="padding:2px 8px;font-size:11px" onclick="borrarNovedadManga('${n.id}')">🗑️</button>
           </td>
@@ -1067,14 +1066,13 @@ function renderVistaGlobal() {
       <tbody>${pag.map(n => {
         const ico = ICONOS_NOV[n.tipo] || '📝';
         const det = n.subtipo ? `<span class="badge badge-gray" style="font-size:11px">${n.subtipo}</span> ` : '';
-        const tieneInforme2 = n.tipo === 'Trabajo de manga' || n.tipo === 'Pesada';
         return `<tr>
           <td>${fmtFecha(n.fecha)}</td><td>${getNombre(n.rodeo_id)}</td>
           <td>${ico} ${n.tipo || '—'}</td>
           <td>${det}${n.descripcion || '—'}</td>
           <td>${n.cantidad ?? '—'}</td>
           <td style="white-space:nowrap">
-            ${tieneInforme2 ? `<button class="btn btn-secondary" style="padding:2px 8px;font-size:11px" onclick="abrirModalInforme('${n.id}')">📄</button>` : ''}
+            <button class="btn btn-secondary" style="padding:2px 8px;font-size:11px" onclick="abrirModalInforme('${n.id}')">📄</button>
             <button class="btn btn-secondary" style="padding:2px 8px;font-size:11px" onclick="verEditarNovedad('${n.id}')">✏️</button>
             <button class="btn btn-danger" style="padding:2px 8px;font-size:11px" onclick="borrarNovedadManga('${n.id}')">🗑️</button>
           </td>
