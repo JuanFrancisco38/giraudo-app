@@ -1747,13 +1747,19 @@ function renderListaTactoNov(rodeoId) {
           <option value="8">8 meses</option>
           <option value="9">9 meses</option>
         </select>
+        <div style="margin-top:4px">
+          <span class="tacto-fecha-toggle" data-animal-id="${a.id}"
+            style="font-size:11px;color:var(--cielo);cursor:pointer;text-decoration:underline"
+            onclick="_toggleFechaTacto('${a.id}')">otra fecha</span>
+          <input type="date" class="tacto-fecha-nov" data-animal-id="${a.id}"
+            style="font-size:12px;padding:3px 6px;display:none;margin-left:4px">
+        </div>
       </td>
-      <td><input type="date" class="tacto-fecha-nov" data-animal-id="${a.id}" style="font-size:13px;padding:4px 8px"></td>
     </tr>`;
   }).join('');
 
   lista.innerHTML = `<div class="table-wrap"><table>
-    <thead><tr><th>Caravana</th><th>Categoría</th><th>Ciclo abierto</th><th>Resultado</th><th>Fecha tacto</th></tr></thead>
+    <thead><tr><th>Caravana</th><th>Categoría</th><th>Ciclo abierto</th><th>Resultado</th></tr></thead>
     <tbody>${rows}</tbody>
   </table></div>`;
 }
@@ -1762,6 +1768,20 @@ function _onChangeTactoResultado(sel) {
   const animalId = sel.dataset.animalId;
   const mesesInput = document.querySelector(`.tacto-meses-nov[data-animal-id="${animalId}"]`);
   if (mesesInput) mesesInput.style.display = sel.value === '_toro_suelto' ? '' : 'none';
+}
+
+function _toggleFechaTacto(animalId) {
+  const input = document.querySelector(`.tacto-fecha-nov[data-animal-id="${animalId}"]`);
+  const toggle = document.querySelector(`.tacto-fecha-toggle[data-animal-id="${animalId}"]`);
+  if (!input) return;
+  const visible = input.style.display !== 'none';
+  input.style.display = visible ? 'none' : '';
+  if (toggle) toggle.style.display = visible ? '' : 'none';
+  if (!visible && !input.value) {
+    // Pre-llenar con la fecha de cabecera
+    const fechaCab = document.getElementById('nov-fecha-main')?.value;
+    if (fechaCab) input.value = fechaCab;
+  }
 }
 
 // Valida las filas del tacto sin tocar la DB. Retorna null si hay errores duros (ya marcados en UI),
@@ -1820,8 +1840,8 @@ function _marcarErroresTactoUI(errors) {
     msgEl.className = 'tacto-error-msg';
     msgEl.style.cssText = 'font-size:11px;color:#c0392b;margin-top:3px;font-weight:600';
     msgEl.textContent = '⚠ ' + mensaje;
-    const fechaCell = tr.querySelector('.tacto-fecha-nov')?.closest('td');
-    if (fechaCell) fechaCell.appendChild(msgEl);
+    const resultCell = tr.querySelector('.tacto-resultado-nov')?.closest('td');
+    if (resultCell) resultCell.appendChild(msgEl);
   }
 }
 
