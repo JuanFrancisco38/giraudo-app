@@ -135,9 +135,9 @@ function abrirModalInforme(novedadId) {
 
   const wrap = document.createElement('div');
   wrap.id = 'modal-informe-wrap';
-  wrap.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:9999;display:flex;align-items:center;justify-content:center';
+  wrap.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.55);z-index:9999;display:flex;align-items:center;justify-content:center';
   wrap.innerHTML = `
-    <div style="background:var(--fondo);border-radius:12px;padding:24px;min-width:320px;max-width:480px;width:90%;box-shadow:0 8px 32px rgba(0,0,0,.25);max-height:90vh;overflow-y:auto">
+    <div style="background:var(--blanco);border:1px solid var(--gris-borde);border-radius:12px;padding:24px;min-width:320px;max-width:480px;width:90%;box-shadow:0 8px 32px rgba(0,0,0,.25);max-height:90vh;overflow-y:auto">
       <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
         <strong style="font-size:15px">📄 Informe del trabajo</strong>
         <button onclick="document.getElementById('modal-informe-wrap').remove()"
