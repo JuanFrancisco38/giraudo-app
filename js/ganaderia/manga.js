@@ -1774,6 +1774,11 @@ function renderListaTactoNov(rodeoId, mostrarTodas) {
             style="font-size:12px;padding:3px 6px;display:none;margin-left:4px">
         </div>
       </td>
+      <td>
+        <input type="text" class="tacto-obs-nov" data-animal-id="${a.id}"
+          placeholder="opcional"
+          style="font-size:12px;padding:3px 6px;width:140px;box-sizing:border-box">
+      </td>
     </tr>`;
   }).join('');
 
@@ -1801,7 +1806,7 @@ function renderListaTactoNov(rodeoId, mostrarTodas) {
         onclick="_tactoPonerTodas('Vacía')">Vacía</button>
     </div>
     <div class="table-wrap"><table>
-    <thead><tr><th>Caravana</th><th>Categoría</th><th>Ciclo abierto</th><th>Resultado</th></tr></thead>
+    <thead><tr><th>Caravana</th><th>Categoría</th><th>Ciclo abierto</th><th>Resultado</th><th>Observación</th></tr></thead>
     <tbody>${rows}</tbody>
   </table></div>
   <div id="tacto-contador-pie" style="margin-top:8px;font-size:12px;color:var(--texto-suave)"></div>`;
@@ -1862,11 +1867,15 @@ function _prevalidarTactoNov(fechaCabecera) {
 
   for (const sel of filas) {
     const resultado = sel.value;
-    if (!resultado) continue;
-    if (resultado === '_confirmar_parto') continue; // solo confirma fecha_parto, sin validaciones adicionales
-    const srvId = sel.dataset.srvId;
     const animalId = sel.dataset.animalId;
     const animal = animalesRodeo.find(a => a.id === animalId);
+    const obs = document.querySelector(`.tacto-obs-nov[data-animal-id="${animalId}"]`)?.value.trim() || '';
+    if (!resultado) {
+      if (obs) { erroresDuros.push({ animalId, mensaje: 'tiene observación pero sin resultado' }); }
+      continue;
+    }
+    if (resultado === '_confirmar_parto') continue; // solo confirma fecha_parto, sin validaciones adicionales
+    const srvId = sel.dataset.srvId;
     const fechaTacto = document.querySelector(`.tacto-fecha-nov[data-animal-id="${animalId}"]`)?.value || fechaCabecera;
 
     if (fechaTacto && fechaLocal(fechaTacto) > hoy) {
@@ -1928,6 +1937,7 @@ async function guardarTactoNov(cabecera, novedadId = null) {
     const animalId = sel.dataset.animalId;
     const animal = animalesRodeo.find(a => a.id === animalId);
     const fechaTacto = document.querySelector(`.tacto-fecha-nov[data-animal-id="${animalId}"]`)?.value || cabecera.fecha;
+    const obsNueva = document.querySelector(`.tacto-obs-nov[data-animal-id="${animalId}"]`)?.value.trim() || '';
 
     if (resultado === '_confirmar_parto') {
       const lactSrvId = sel.dataset.lactSrvId;
@@ -1957,6 +1967,7 @@ async function guardarTactoNov(cabecera, novedadId = null) {
         animal_id: animalId, fecha: fEstStr, metodo: 'Toro suelto',
         resultado: 'Preñada', fecha_tacto: fechaTacto,
         meses_gestacion_tacto: meses, novedad_id: novedadId,
+        ...(obsNueva ? { observaciones: obsNueva } : {}),
         ...(campaniaId ? { campania_id: campaniaId } : {})
       });
       if (r?.[0]) {
@@ -1965,9 +1976,13 @@ async function guardarTactoNov(cabecera, novedadId = null) {
       } else erroresRed.push(`#${caravanaDisplay(animal)} — error al crear servicio`);
     } else if (srvId) {
       const srv = serviciosAnimal.find(s => s.id === srvId);
-      const r = await sb('PATCH', 'servicios_animal',
-        { resultado, fecha_tacto: fechaTacto },
-        `?id=eq.${srvId}`);
+      const obsExistente = srv?.observaciones || '';
+      const obsFinal = obsExistente && obsNueva
+        ? obsExistente + ' | ' + obsNueva
+        : (obsNueva || obsExistente || undefined);
+      const patchData = { resultado, fecha_tacto: fechaTacto };
+      if (obsFinal !== undefined) patchData.observaciones = obsFinal;
+      const r = await sb('PATCH', 'servicios_animal', patchData, `?id=eq.${srvId}`);
       if (r) {
         detalles.push({
           servicio_id: srvId, creado: false,
