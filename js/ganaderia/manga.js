@@ -1479,12 +1479,22 @@ function onChangeSubtipoNovedad() {
   const subtipo = document.getElementById('nov-subtipo')?.value;
   const esTacto = subtipo === 'Tacto / Preñez';
   const esInseminacion = subtipo === 'Inseminación (IATF)' || subtipo === 'Servicio';
+  const esTactoOIns = esTacto || esInseminacion;
   const pp = document.getElementById('nov-panel-productos');
   const pt = document.getElementById('nov-panel-tacto');
   const pi = document.getElementById('nov-panel-inseminacion');
-  if (pp) pp.style.display = (esTacto || esInseminacion) ? 'none' : '';
+  if (pp) pp.style.display = esTactoOIns ? 'none' : '';
   if (pt) pt.style.display = esTacto ? '' : 'none';
   if (pi) pi.style.display = esInseminacion ? '' : 'none';
+  // Ocultar campos redundantes para tacto e inseminación
+  const fgCant = document.getElementById('nov-fg-cant-trab');
+  const fgSel  = document.getElementById('nov-fg-sel-trab');
+  if (fgCant) fgCant.style.display = esTactoOIns ? 'none' : '';
+  if (fgSel)  fgSel.style.display  = esTactoOIns ? 'none' : '';
+  // En tacto: cambiar la etiqueta del campo fecha a "Fecha del tacto"
+  const labelFecha = document.querySelector('label[for="nov-fecha-main"]') ||
+    document.querySelector('#nov-fecha-main')?.closest('.form-group')?.querySelector('label');
+  if (labelFecha) labelFecha.textContent = esTacto ? 'Fecha del tacto' : 'Fecha';
   const rodeoId = document.getElementById('nov-rodeo-main')?.value;
   if (esTacto && rodeoId) renderListaTactoNov(rodeoId);
   if (esInseminacion && rodeoId) renderListaInseminacion(rodeoId, subtipo);
