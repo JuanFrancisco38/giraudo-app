@@ -1971,7 +1971,12 @@ async function guardarTactoNov(cabecera, novedadId = null) {
         ...(campaniaId ? { campania_id: campaniaId } : {})
       });
       if (r?.[0]) {
-        detalles.push({ servicio_id: r[0].id, creado: true, resultado_anterior: null, fecha_tacto_anterior: null });
+        detalles.push({
+          servicio_id: r[0].id, animal_id: animalId, creado: true,
+          resultado_anterior: null, fecha_tacto_anterior: null,
+          resultado_nuevo: 'Preñada', fecha_tacto_nueva: fechaTacto,
+          observacion: obsNueva || null, meses: document.querySelector(`.tacto-meses-nov[data-animal-id="${animalId}"]`)?.value ? parseInt(document.querySelector(`.tacto-meses-nov[data-animal-id="${animalId}"]`).value) : null
+        });
         actualizados++;
       } else erroresRed.push(`#${caravanaDisplay(animal)} — error al crear servicio`);
     } else if (srvId) {
@@ -1985,9 +1990,11 @@ async function guardarTactoNov(cabecera, novedadId = null) {
       const r = await sb('PATCH', 'servicios_animal', patchData, `?id=eq.${srvId}`);
       if (r) {
         detalles.push({
-          servicio_id: srvId, creado: false,
+          servicio_id: srvId, animal_id: animalId, creado: false,
           resultado_anterior: srv?.resultado || 'Pendiente',
-          fecha_tacto_anterior: srv?.fecha_tacto || null
+          fecha_tacto_anterior: srv?.fecha_tacto || null,
+          resultado_nuevo: resultado, fecha_tacto_nueva: fechaTacto,
+          observacion: obsNueva || null, meses: null
         });
         actualizados++;
       } else erroresRed.push(`#${caravanaDisplay(animal)} — error al guardar`);
@@ -2131,9 +2138,10 @@ async function procesarNovPesada(rodeoId, fecha) {
   });
 
   // Guardar pesadas individuales
+  const novedadId = novRes?.[0]?.id || null;
   let ok = 0;
   for (const r of registros) {
-    const res = await sb('POST', 'pesadas_animal', r);
+    const res = await sb('POST', 'pesadas_animal', { ...r, ...(novedadId ? { novedad_id: novedadId } : {}) });
     if (res) { pesadasAnimal.push(...(Array.isArray(res) ? res : [res])); ok++; }
   }
 
