@@ -2212,10 +2212,16 @@ async function procesarNovTrabajoManga(rodeoId, fecha) {
   // Si no se especificó cantidad, calcularla automáticamente
   let cantFinal = cant;
   if (!cantFinal) {
-    let animalesDelRodeo = animalesRodeo.filter(a => a.rodeo_id === rodeoId);
-    if (caravanasFiltro.length) animalesDelRodeo = animalesDelRodeo.filter(a =>
-      caravanasFiltro.includes(a.caravana_interna) || caravanasFiltro.includes(a.caravana_electronica));
-    cantFinal = animalesDelRodeo.length || null;
+    // Para inseminación: contar exactamente los checkboxes marcados
+    const checksIns = document.querySelectorAll('.ins-check:checked');
+    if (checksIns.length) {
+      cantFinal = checksIns.length;
+    } else {
+      let animalesDelRodeo = animalesRodeo.filter(a => a.rodeo_id === rodeoId);
+      if (caravanasFiltro.length) animalesDelRodeo = animalesDelRodeo.filter(a =>
+        caravanasFiltro.includes(a.caravana_interna) || caravanasFiltro.includes(a.caravana_electronica));
+      cantFinal = animalesDelRodeo.length || null;
+    }
   }
 
   const cabecera = { fecha, rodeo_id: rodeoId, tipo: subtipo, veterinario, cantidad_animales: cantFinal, campania, observaciones,
