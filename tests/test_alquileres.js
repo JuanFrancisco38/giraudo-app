@@ -1,7 +1,7 @@
 // Tests de cálculos de alquileres
 // Ejecutar: node tests/test_alquileres.js
 const { kgCuota, mesCuota, mesIndice, campania, totalCuota, netoCuota, generarCuotas,
-  estadoCuota, faltantes } =
+  estadoCuota, faltantes, importeEnLetras } =
   require('../js/contabilidad/alquileres_calc.js');
 
 let passed = 0, failed = 0;
@@ -93,6 +93,32 @@ assert('contrato paga sin requiere_factura no incluye factura',
 assert('contrato paga con requiere_factura incluye factura',
   faltantes({sentido:'paga', requiere_factura:true, requiere_retencion:false}, {indice:1, fecha_pago:null}, [])
     .includes('factura'), true);
+
+console.log('\n── importeEnLetras ──');
+assert('27216919.55', importeEnLetras(27216919.55),
+  'veintisiete millones doscientos dieciséis mil novecientos diecinueve con 55/100');
+assert('28952025.05', importeEnLetras(28952025.05),
+  'veintiocho millones novecientos cincuenta y dos mil veinticinco con 05/100');
+assert('1000000', importeEnLetras(1000000),
+  'un millón con 00/100');
+assert('2000000', importeEnLetras(2000000),
+  'dos millones con 00/100');
+assert('1001', importeEnLetras(1001),
+  'mil uno con 00/100');
+assert('21000', importeEnLetras(21000),
+  'veintiún mil con 00/100');
+assert('21', importeEnLetras(21),
+  'veintiuno con 00/100');
+assert('100', importeEnLetras(100),
+  'cien con 00/100');
+assert('101', importeEnLetras(101),
+  'ciento uno con 00/100');
+assert('0.5', importeEnLetras(0.5),
+  'cero con 50/100');
+assert('1500000.99', importeEnLetras(1500000.99),
+  'un millón quinientos mil con 99/100');
+assert('2066216.46', importeEnLetras(2066216.46),
+  'dos millones sesenta y seis mil doscientos dieciséis con 46/100');
 
 console.log(`\n${passed} pasados · ${failed} fallidos`);
 if (failed) process.exit(1);

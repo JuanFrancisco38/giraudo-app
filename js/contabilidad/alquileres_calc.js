@@ -128,8 +128,64 @@ function faltantes(contrato, cuota, documentos) {
   return result;
 }
 
+// ── importeEnLetras ───────────────────────────────────────────────────────────
+const _IE_TENS = ['','diez','veinte','treinta','cuarenta','cincuenta',
+                  'sesenta','setenta','ochenta','noventa'];
+const _IE_HUNS = ['','ciento','doscientos','trescientos','cuatrocientos',
+                  'quinientos','seiscientos','setecientos','ochocientos','novecientos'];
+
+function _ieU(n, antes) {
+  const u = ['','uno','dos','tres','cuatro','cinco','seis','siete','ocho','nueve'][n];
+  return (antes && n === 1) ? 'un' : u;
+}
+
+function _ie99(n, antes) {
+  if (n <= 9)  return _ieU(n, antes);
+  if (n <= 19) return ['diez','once','doce','trece','catorce','quince',
+    'dieciséis','diecisiete','dieciocho','diecinueve'][n - 10];
+  if (n <= 29) {
+    if (n === 20) return 'veinte';
+    if (n === 21) return antes ? 'veinti\xfan' : 'veintiuno';
+    return ['','','veintidós','veintitrés','veinticuatro','veinticinco',
+      'veintiséis','veintisiete','veintiocho','veintinueve'][n - 20];
+  }
+  const dec = _IE_TENS[Math.floor(n / 10)];
+  const u = n % 10;
+  return u === 0 ? dec : dec + ' y ' + _ieU(u, antes);
+}
+
+function _ie999(n, antes) {
+  if (n < 100) return _ie99(n, antes);
+  const c = Math.floor(n / 100), r = n % 100;
+  const cStr = c === 1 ? (r === 0 ? 'cien' : 'ciento') : _IE_HUNS[c];
+  return r === 0 ? cStr : cStr + ' ' + _ie99(r, antes);
+}
+
+function _ieN(n, antes) {
+  if (n >= 1000000) {
+    const mill = Math.floor(n / 1000000), r = n % 1000000;
+    const millStr = mill === 1 ? 'un millón' : _ie999(mill, true) + ' millones';
+    return r === 0 ? millStr : millStr + ' ' + _ieN(r, antes);
+  }
+  if (n >= 1000) {
+    const miles = Math.floor(n / 1000), r = n % 1000;
+    const milesStr = miles === 1 ? 'mil' : _ie999(miles, true) + ' mil';
+    return r === 0 ? milesStr : milesStr + ' ' + _ie999(r, antes);
+  }
+  return _ie999(n, antes);
+}
+
+function importeEnLetras(n) {
+  const rounded = Math.round(n * 100) / 100;
+  const entera  = Math.floor(rounded);
+  const cents   = Math.round(rounded * 100) - entera * 100;
+  const entStr  = entera === 0 ? 'cero' : _ieN(entera, false);
+  return entStr + ' con ' + String(cents).padStart(2, '0') + '/100';
+}
+
 // ── Export (node o browser) ───────────────────────────────────────────────────
 if (typeof module !== 'undefined') {
   module.exports = { kgCuota, mesCuota, mesIndice, campania, totalCuota, netoCuota,
-    generarCuotas, sumarMeses, fmtPesos, CUIT_GIRAUDO_SH, estadoCuota, faltantes };
+    generarCuotas, sumarMeses, fmtPesos, CUIT_GIRAUDO_SH, estadoCuota, faltantes,
+    importeEnLetras };
 }

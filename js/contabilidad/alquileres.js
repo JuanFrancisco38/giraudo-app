@@ -756,8 +756,11 @@ function _alqRenderFicha() {
 
   // Cabecera + datos
   let html = `
-  <div style="margin-bottom:16px">
+  <div style="margin-bottom:16px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
     <button class="btn-sm" onclick="alqVolverDesFicha()">← Volver</button>
+    <span style="flex:1"></span>
+    <button id="alq-btn-gen-previa" class="btn-sm btn-outline" onclick="alqGenerarLiquidacion('previa')">Generar liquidación previa</button>
+    <button id="alq-btn-gen-final"  class="btn-sm btn-outline" onclick="alqGenerarLiquidacion('final')">Generar liquidación final</button>
   </div>
   <div class="card" style="padding:16px 20px;margin-bottom:16px">
     <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:8px">
@@ -1259,4 +1262,564 @@ function _alqFmtMes(mesStr) {
 
 function _esc(s) {
   return (s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// FASE C — PDF de liquidación
+// ══════════════════════════════════════════════════════════════════════════════
+
+const _JSPDF_URL  = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
+const _PDFLIB_URL = 'https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js';
+const CUIT_FJG    = '20-16226904-7'; // Francisco J. Giraudo
+
+function _alqCargarLib(url) {
+  return new Promise((resolve, reject) => {
+    if (document.querySelector('script[src="' + url + '"]')) { resolve(); return; }
+    const s = document.createElement('script');
+    s.src = url;
+    s.onload  = resolve;
+    s.onerror = () => reject(new Error('No se pudo cargar ' + url));
+    document.head.appendChild(s);
+  });
+}
+
+async function _alqImgADataUrl(url) {
+  const resp = await fetch(url);
+  if (!resp.ok) throw new Error('HTTP ' + resp.status);
+  const blob = await resp.blob();
+  return new Promise((resolve, reject) => {
+    const r = new FileReader();
+    r.onload  = () => resolve(r.result);
+    r.onerror = reject;
+    r.readAsDataURL(blob);
+  });
+}
+
+async function _alqGetImgDims(dataUrl) {
+  return new Promise(resolve => {
+    const img = new Image();
+    img.onload  = () => resolve({ w: img.naturalWidth, h: img.naturalHeight });
+    img.onerror = () => resolve({ w: 800, h: 600 });
+    img.src     = dataUrl;
+  });
+}
+
+function _alqSlug(s) {
+  return (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .replace(/[^a-zA-Z0-9]/g, '_').replace(/_+/g, '_').replace(/^_|_$/g, '');
+}
+
+// ── Entrada: validar, reunir datos y orquestar ─────────────────────────────────
+async function alqGenerarLiquidacion(tipoLiq) {
+  const { contrato, cuota, docs, indiceObj } = _alqFicha;
+  const esPaga = contrato.sentido === 'paga';
+
+  // Validar índice
+  const indiceRef = cuota.indice != null ? cuota.indice : (indiceObj ? indiceObj.promedio : null);
+  if (indiceRef == null) {
+    toast('Cargá primero el índice de ' + _alqFmtMes(cuota.mes_indice), 'var(--rojo)');
+    return;
+  }
+
+  // Validar FINAL
+  if (tipoLiq === 'final') {
+    const faltaFact = contrato.requiere_factura !== false
+      && !docs.some(d => d.tipo === 'factura' || d.tipo === 'factura_emitida');
+    const faltaRet  = contrato.requiere_retencion && !docs.some(d => d.tipo === 'retencion');
+    if (faltaFact || faltaRet) {
+      const msgs = [];
+      if (faltaFact) msgs.push('la factura');
+      if (faltaRet)  msgs.push('el certificado de retención');
+      toast('Falta cargar ' + msgs.join(' y '), 'var(--rojo)');
+      return;
+    }
+  }
+
+  const tipoDoc = tipoLiq === 'previa' ? 'liq_previa' : 'liq_final';
+  const yaExiste = docs.find(d => d.tipo === tipoDoc);
+  if (yaExiste && !confirm('¿Reemplazar la liquidación ya generada?')) return;
+
+  const btn = document.getElementById('alq-btn-gen-' + tipoLiq);
+  if (btn) { btn.disabled = true; btn.textContent = 'Generando...'; }
+
+  try {
+    // Congelar índice/total en PREVIA si aún no estaban
+    if (tipoLiq === 'previa' && cuota.indice == null) {
+      const indice = indiceObj.promedio;
+      const total  = totalCuota(cuota.kg, indice);
+      const neto   = netoCuota(total, cuota.retencion);
+      await sb('PATCH', 'alquiler_cuotas', { indice, total, neto }, '?id=eq.' + cuota.id);
+      _alqFicha.cuota = { ..._alqFicha.cuota, indice, total, neto };
+    }
+    const cuotaFinal = _alqFicha.cuota;
+
+    // Cuotas de la misma campaña
+    const todasCuotas = await sb('GET', 'alquiler_cuotas', '', '?contrato_id=eq.' + contrato.id + '&order=numero.asc') || [];
+    const campAct = campania(cuotaFinal.mes);
+    const cuotasCampania = todasCuotas.filter(c => campania(c.mes) === campAct);
+
+    const docFactura   = tipoLiq === 'final'
+      ? (docs.find(d => d.tipo === 'factura') || docs.find(d => d.tipo === 'factura_emitida')) : null;
+    const docRetencion = tipoLiq === 'final' ? docs.find(d => d.tipo === 'retencion') : null;
+
+    const hoyObj  = new Date();
+    const fechaHoy = hoyObj.getFullYear() + '-'
+      + String(hoyObj.getMonth() + 1).padStart(2, '0') + '-'
+      + String(hoyObj.getDate()).padStart(2, '0');
+
+    // Captura del índice
+    let capturaDataUrl = null, capturaW = 0, capturaH = 0, capturaPdf = false;
+    if (indiceObj && indiceObj.captura_url) {
+      const ext = (indiceObj.captura_url.split('?')[0].split('.').pop() || '').toLowerCase();
+      if (ext === 'pdf') {
+        capturaPdf = true;
+      } else {
+        try {
+          capturaDataUrl = await _alqImgADataUrl(indiceObj.captura_url);
+          const dims = await _alqGetImgDims(capturaDataUrl);
+          capturaW = dims.w; capturaH = dims.h;
+        } catch(e) { toast('No se pudo descargar la captura del índice'); }
+      }
+    }
+
+    const parte = _alqPartes.find(p => p.id === contrato.parte_id);
+    const datos = { tipoLiq, contrato, cuota: cuotaFinal, parte, indiceObj,
+      docFactura, docRetencion, cuotasCampania, fechaHoy,
+      capturaDataUrl, capturaW, capturaH, capturaPdf };
+
+    // Cargar jsPDF (siempre)
+    await _alqCargarLib(_JSPDF_URL);
+    const necesitaPdfLib = capturaPdf || (docRetencion && docRetencion.archivo_url);
+    if (necesitaPdfLib) await _alqCargarLib(_PDFLIB_URL);
+
+    // Generar PDF
+    const { jsPDF } = window.jspdf;
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    _alqArmarCuerpo(doc, datos);
+    const cuerpoAB = doc.output('arraybuffer');
+
+    let blobFinal;
+    if (necesitaPdfLib) {
+      blobFinal = await _alqAgregarPaginas(cuerpoAB, datos);
+    } else {
+      blobFinal = new Blob([cuerpoAB], { type: 'application/pdf' });
+    }
+
+    // Subir y registrar
+    const slug     = _alqSlug(contrato.nombre);
+    const mesStr   = cuotaFinal.mes.slice(0, 7);
+    const fileName = 'Liquidacion_' + tipoLiq + '_' + slug + '_' + mesStr + '.pdf';
+    const fileObj  = new File([blobFinal], fileName, { type: 'application/pdf' });
+    const archivo_url = await subirArchivo(fileObj, 'alquileres/' + contrato.id + '/' + cuotaFinal.id);
+    if (!archivo_url) throw new Error('Error al subir el archivo');
+
+    const docData = { cuota_id: cuotaFinal.id, tipo: tipoDoc, archivo_url, nombre: fileName, fecha: fechaHoy, monto: null };
+    if (yaExiste) {
+      await sb('PATCH', 'alquiler_documentos', docData, '?id=eq.' + yaExiste.id);
+    } else {
+      const r = await sb('POST', 'alquiler_documentos', docData);
+      if (!r || !r[0]) throw new Error('Error al registrar el documento');
+    }
+
+    toast('Liquidación ' + tipoLiq + ' generada');
+    _alqFicha.docs = await sb('GET', 'alquiler_documentos', '', '?cuota_id=eq.' + cuotaFinal.id + '&order=created_at.asc') || [];
+    _alqFicha.indiceObj = _alqIndices.find(x => x.mes === _alqFicha.cuota.mes_indice) || null;
+    _alqRenderFicha();
+
+  } catch(e) {
+    toast('Error al generar: ' + e.message, 'var(--rojo)');
+    if (btn) { btn.disabled = false; btn.textContent = tipoLiq === 'previa' ? 'Generar liquidación previa' : 'Generar liquidación final'; }
+  }
+}
+
+// ── PDF: agregar páginas adicionales con pdf-lib ───────────────────────────────
+async function _alqAgregarPaginas(cuerpoAB, datos) {
+  const { PDFDocument } = window.PDFLib;
+  const pdfDoc = await PDFDocument.load(cuerpoAB);
+
+  // Captura del índice en PDF
+  if (datos.capturaPdf && datos.indiceObj && datos.indiceObj.captura_url) {
+    try {
+      const r = await fetch(datos.indiceObj.captura_url);
+      if (r.ok) {
+        const ab  = await r.arrayBuffer();
+        const src = await PDFDocument.load(ab);
+        const pgs = await pdfDoc.copyPages(src, src.getPageIndices());
+        pgs.forEach(p => pdfDoc.addPage(p));
+      }
+    } catch(e) { toast('No se pudo adjuntar la captura PDF del índice'); }
+  }
+
+  // Certificado de retención
+  if (datos.docRetencion && datos.docRetencion.archivo_url) {
+    const url = datos.docRetencion.archivo_url;
+    const ext = (url.split('?')[0].split('.').pop() || '').toLowerCase();
+    try {
+      const r = await fetch(url);
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const ab = await r.arrayBuffer();
+      if (ext === 'pdf') {
+        const src = await PDFDocument.load(ab);
+        const pgs = await pdfDoc.copyPages(src, src.getPageIndices());
+        pgs.forEach(p => pdfDoc.addPage(p));
+      } else {
+        const bytes = new Uint8Array(ab);
+        const img   = ext === 'png' ? await pdfDoc.embedPng(bytes) : await pdfDoc.embedJpg(bytes);
+        const pg    = pdfDoc.addPage([595.28, 841.89]);
+        const sc    = Math.min(540 / img.width, 780 / img.height);
+        pg.drawImage(img, {
+          x: (595.28 - img.width * sc) / 2,
+          y: (841.89 - img.height * sc) / 2,
+          width: img.width * sc, height: img.height * sc,
+        });
+      }
+    } catch(e) {
+      if (!confirm('No se pudo descargar el certificado (' + e.message + '). ¿Generar igual sin él?'))
+        throw new Error('Generación cancelada');
+    }
+  }
+
+  const bytes = await pdfDoc.save();
+  return new Blob([bytes], { type: 'application/pdf' });
+}
+
+// ── PDF: helpers de formato ────────────────────────────────────────────────────
+const _PDF_M      = 14;
+const _PDF_CW     = 182;   // content width (210 - 2*14)
+const _PDF_BORDO  = '#5c0a1a';
+const _PDF_ROSA   = '#f5e6e9';
+const _PDF_GRIS   = '#f4f4f2';
+const _PDF_TEXTO  = '#1a1a18';
+const _PDF_SUAVE  = '#6b6b65';
+const _PDF_BLANCO = '#ffffff';
+const _MESES_LARGO = ['Enero','Febrero','Marzo','Abril','Mayo','Junio',
+  'Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
+
+function _alqPdfFmtFechaLarga(dStr) {
+  // 'YYYY-MM-DD' → '9 de diciembre de 2026'
+  const [a, m, d] = dStr.split('-');
+  return parseInt(d) + ' de ' + _MESES_LARGO[parseInt(m) - 1].toLowerCase() + ' de ' + a;
+}
+
+function _alqPdfFmtDate(dStr) {
+  // 'YYYY-MM-DD' → 'DD/MM/YYYY'
+  if (!dStr) return '';
+  const [a, m, d] = dStr.split('-');
+  return d + '/' + m + '/' + a;
+}
+
+function _alqUltimoDiaMes(mesStr) {
+  // '2026-11-01' → '2026-11-30'
+  const [a, m] = mesStr.split('-');
+  const ultimo = new Date(parseInt(a), parseInt(m), 0).getDate();
+  return a + '-' + m + '-' + String(ultimo).padStart(2, '0');
+}
+
+function _alqPdfFoot(doc, tipoLiq) {
+  const y = 297 - _PDF_M;
+  doc.setDrawColor(_PDF_BORDO); doc.setLineWidth(0.3);
+  doc.line(_PDF_M, y - 5, _PDF_M + _PDF_CW, y - 5);
+  doc.setFontSize(7); doc.setFont('Helvetica', 'normal'); doc.setTextColor(_PDF_SUAVE);
+  doc.text('Grupo Giraudo · Giraudo SH', _PDF_M, y - 2);
+  const labelDer = tipoLiq === 'final' ? 'Liquidación final - neto de retenciones' : 'Liquidación previa';
+  doc.text(labelDer, _PDF_M + _PDF_CW, y - 2, { align: 'right' });
+}
+
+// ── PDF: filas de la tabla "Detalle del cálculo" ───────────────────────────────
+function _alqPdfFilasDetalle(contrato, cuota, tipoLiq, docFactura, docRetencion) {
+  const rows = [];
+  rows.push(['Superficie', fmtNum(contrato.hectareas) + ' ha']);
+
+  if (contrato.base === 'anual') {
+    const divisor = 12 / (contrato.meses_entre_cuotas || 3);
+    const kgAnual = contrato.hectareas * contrato.kg_por_ha;
+    rows.push(['Alquiler anual acordado',
+      fmtNum(contrato.kg_por_ha) + ' kg de novillo / ha / año']);
+    rows.push(['Kilos anuales (' + fmtNum(contrato.hectareas) + ' ha × ' + fmtNum(contrato.kg_por_ha) + ' kg)',
+      fmtNum(kgAnual) + ' kg']);
+    rows.push(['Kilos de esta cuota (' + fmtNum(kgAnual) + ' kg ÷ ' + divisor + ')',
+      fmtNum(cuota.kg) + ' kg de novillo']);
+  } else {
+    const mult = contrato.meses_entre_cuotas || 1;
+    rows.push(['Alquiler mensual acordado',
+      fmtNum(contrato.kg_por_ha) + ' kg de novillo / ha / mes']);
+    const concepto = mult > 1
+      ? 'Kilos de esta cuota (' + fmtNum(contrato.hectareas) + ' ha × ' + fmtNum(contrato.kg_por_ha) + ' kg × ' + mult + ' meses)'
+      : 'Kilos de esta cuota (' + fmtNum(contrato.hectareas) + ' ha × ' + fmtNum(contrato.kg_por_ha) + ' kg)';
+    rows.push([concepto, fmtNum(cuota.kg) + ' kg de novillo']);
+  }
+
+  const mesIdx = _alqFmtMes(cuota.mes_indice);
+  rows.push(['Índice novillo arrendamiento - promedio ' + mesIdx + ' (MAG)',
+    cuota.indice != null ? '$ ' + fmtNum(cuota.indice, 4) + ' / kg' : '-']);
+  rows.push(['Cuota total: ' + fmtNum(cuota.kg) + ' kg × $ ' + (cuota.indice != null ? fmtNum(cuota.indice, 4) : '-'),
+    cuota.total != null ? fmtPesos(cuota.total) : '-']);
+
+  if (tipoLiq === 'final') {
+    if (docFactura) {
+      const nro  = docFactura.numero ? 'Factura A ' + docFactura.numero : 'Factura';
+      const fDate = docFactura.fecha ? ' del ' + _alqPdfFmtDate(docFactura.fecha) : '';
+      const per  = (docFactura.datos && docFactura.datos.periodo)
+        ? ' (exenta) - periodo ' + docFactura.datos.periodo : ' (exenta)';
+      rows.push([nro + fDate + per, docFactura.monto != null ? fmtPesos(docFactura.monto) : '-']);
+    }
+    if (docRetencion) {
+      const nroR = docRetencion.numero
+        ? 'Retención Imp. a las Ganancias - Certif. SICORE ' + docRetencion.numero
+        : 'Retención Imp. a las Ganancias';
+      rows.push([nroR, cuota.retencion != null ? '- ' + fmtPesos(cuota.retencion) : '-']);
+    }
+  }
+  return rows;
+}
+
+// ── PDF: cuerpo principal ──────────────────────────────────────────────────────
+function _alqArmarCuerpo(doc, datos) {
+  const { tipoLiq, contrato, cuota, parte, indiceObj,
+    docFactura, docRetencion, cuotasCampania, fechaHoy,
+    capturaDataUrl, capturaW, capturaH, capturaPdf } = datos;
+  const esPaga = contrato.sentido === 'paga';
+  const M = _PDF_M, CW = _PDF_CW;
+  const TH = 7; // row height mm
+  let y = M;
+
+  function addPageIfNeeded(needed) {
+    if (y + needed > 297 - M - 10) {
+      _alqPdfFoot(doc, tipoLiq);
+      doc.addPage();
+      y = M;
+    }
+  }
+
+  // ── 1. Encabezado ───────────────────────────────────────────────────────────
+  const BH = 22;
+  doc.setFillColor(_PDF_BORDO); doc.rect(M, y, CW, BH, 'F');
+  doc.setDrawColor('#3d0612'); doc.setLineWidth(0.8);
+  doc.line(M, y + BH, M + CW, y + BH);
+
+  doc.setTextColor(_PDF_BLANCO);
+  doc.setFont('Helvetica', 'bold'); doc.setFontSize(14);
+  doc.text('GRUPO GIRAUDO', M + 5, y + 9);
+  doc.setFont('Helvetica', 'normal'); doc.setFontSize(8);
+  doc.text('Giraudo SH  ·  Pozo del Molle, Córdoba', M + 5, y + 15);
+
+  doc.setFont('Helvetica', 'bold'); doc.setFontSize(11);
+  doc.text('LIQUIDACIÓN DE ALQUILER', M + CW - 5, y + 9, { align: 'right' });
+  doc.setFont('Helvetica', 'normal'); doc.setFontSize(8);
+  const mesN = parseInt(cuota.mes.split('-')[1]) - 1;
+  const mesUp = _MESES_LARGO[mesN].toUpperCase();
+  const añoCuota = cuota.mes.split('-')[0];
+  doc.text('Cuota N.º ' + cuota.numero + ' · ' + mesUp + ' ' + añoCuota
+    + ' · ' + (tipoLiq === 'final' ? 'FINAL' : 'PREVIA'), M + CW - 5, y + 15, { align: 'right' });
+  y += BH + 4;
+
+  // ── 2. Campo/campaña ─────────────────────────────────────────────────────────
+  doc.setFont('Helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(_PDF_SUAVE);
+  doc.text(contrato.nombre + ' · Campaña ' + campania(cuota.mes), M + CW, y, { align: 'right' });
+  y += 6;
+
+  // ── 3. Caja de partes ────────────────────────────────────────────────────────
+  const CAJA_H = 28;
+  doc.setFillColor(_PDF_ROSA); doc.rect(M, y, CW, CAJA_H, 'F');
+  doc.setFillColor(_PDF_BORDO); doc.rect(M, y, 2.5, CAJA_H, 'F');
+
+  let arrNombre, arrCuit, arradorNombre, arradorCuit;
+  if (esPaga) {
+    arrNombre      = contrato.entidad;
+    arrCuit        = contrato.entidad === 'Francisco J. Giraudo' ? CUIT_FJG : CUIT_GIRAUDO_SH;
+    arradorNombre  = parte ? parte.nombre : '-';
+    arradorCuit    = parte && parte.cuit ? parte.cuit : null;
+  } else {
+    arradorNombre  = contrato.entidad;
+    arradorCuit    = contrato.entidad === 'Francisco J. Giraudo' ? CUIT_FJG : CUIT_GIRAUDO_SH;
+    arrNombre      = parte ? parte.nombre : '-';
+    arrCuit        = parte && parte.cuit ? parte.cuit : null;
+  }
+
+  const parteX = M + 7, derX = M + CW * 0.55;
+  doc.setFontSize(8); doc.setTextColor(_PDF_TEXTO);
+  doc.setFont('Helvetica', 'bold'); doc.text('Arrendatario:', parteX, y + 7);
+  doc.setFont('Helvetica', 'normal'); doc.text(arrNombre, parteX + 27, y + 7);
+  if (arrCuit) { doc.setFontSize(7); doc.setTextColor(_PDF_SUAVE); doc.text('CUIT ' + arrCuit, parteX + 27, y + 11.5); doc.setFontSize(8); doc.setTextColor(_PDF_TEXTO); }
+  doc.setFont('Helvetica', 'bold'); doc.text('Arrendador:', parteX, y + 18);
+  doc.setFont('Helvetica', 'normal'); doc.text(arradorNombre, parteX + 27, y + 18);
+  if (arradorCuit) { doc.setFontSize(7); doc.setTextColor(_PDF_SUAVE); doc.text('CUIT ' + arradorCuit, parteX + 27, y + 22.5); doc.setFontSize(8); doc.setTextColor(_PDF_TEXTO); }
+
+  const nTotal    = contrato.cantidad_cuotas || cuotasCampania.length;
+  const mesCapit  = _MESES_LARGO[mesN] + ' ' + añoCuota;
+  const mesIdxLbl = _alqFmtMes(cuota.mes_indice);
+  doc.setFont('Helvetica', 'bold'); doc.text('Fecha:', derX, y + 7);
+  doc.setFont('Helvetica', 'normal'); doc.text(_alqPdfFmtFechaLarga(fechaHoy), derX + 20, y + 7);
+  doc.setFont('Helvetica', 'bold'); doc.text('Cuota:', derX, y + 13);
+  doc.setFont('Helvetica', 'normal'); doc.text(mesCapit + ' (' + cuota.numero + ' de ' + nTotal + ')', derX + 20, y + 13);
+  doc.setFont('Helvetica', 'bold'); doc.text('Índice:', derX, y + 19);
+  doc.setFont('Helvetica', 'normal'); doc.text('Promedio de ' + mesIdxLbl, derX + 20, y + 19);
+  y += CAJA_H + 6;
+
+  // ── 4. Tabla detalle ─────────────────────────────────────────────────────────
+  doc.setFont('Helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(_PDF_BORDO);
+  doc.text('Detalle del cálculo', M, y); y += 5;
+  doc.setFillColor(_PDF_BORDO); doc.rect(M, y, CW, TH, 'F');
+  doc.setTextColor(_PDF_BLANCO); doc.setFont('Helvetica', 'bold'); doc.setFontSize(8);
+  doc.text('Concepto', M + 3, y + 5);
+  doc.text('Valor', M + CW - 3, y + 5, { align: 'right' });
+  y += TH;
+
+  const filas = _alqPdfFilasDetalle(contrato, cuota, tipoLiq, docFactura, docRetencion);
+  for (let i = 0; i < filas.length; i++) {
+    const bg = i % 2 === 0 ? _PDF_BLANCO : _PDF_GRIS;
+    doc.setFillColor(bg); doc.rect(M, y, CW, TH, 'F');
+    doc.setTextColor(_PDF_TEXTO); doc.setFont('Helvetica', 'normal'); doc.setFontSize(8);
+    // Texto largo: cortar si no entra
+    const concepto = filas[i][0];
+    const valor    = filas[i][1];
+    const maxW = CW * 0.65;
+    const lineas = doc.splitTextToSize(concepto, maxW);
+    const h = Math.max(TH, lineas.length * 4 + 3);
+    if (lineas.length > 1) {
+      doc.setFillColor(bg); doc.rect(M, y, CW, h, 'F');
+    }
+    doc.text(lineas, M + 3, y + 5);
+    doc.text(valor,  M + CW - 3, y + 5, { align: 'right' });
+    y += h;
+  }
+  y += 3;
+
+  // ── 5. Barra de neto ─────────────────────────────────────────────────────────
+  addPageIfNeeded(20);
+  const netoValor = tipoLiq === 'final' ? cuota.neto : cuota.total;
+  const verbo     = esPaga ? (tipoLiq === 'final' ? 'PAGAR' : 'LIQUIDAR') : 'COBRAR';
+  const netoLabel = (tipoLiq === 'final' ? 'NETO A ' : 'TOTAL A ') + verbo
+    + ' - ' + mesUp + ' ' + añoCuota;
+  doc.setFillColor(_PDF_BORDO); doc.rect(M, y, CW, 10, 'F');
+  doc.setTextColor(_PDF_BLANCO); doc.setFont('Helvetica', 'bold'); doc.setFontSize(11);
+  doc.text(netoLabel, M + 5, y + 7);
+  doc.text(netoValor != null ? fmtPesos(netoValor) : '-', M + CW - 5, y + 7, { align: 'right' });
+  y += 14;
+
+  // ── 6. Importe en letras ──────────────────────────────────────────────────────
+  doc.setFont('Helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(_PDF_SUAVE);
+  let letras = 'Son pesos ' + importeEnLetras(netoValor || 0);
+  if (tipoLiq === 'final' && cuota.retencion) {
+    letras += ' (' + fmtPesos(cuota.total) + ' de cuota total - '
+      + fmtPesos(cuota.retencion) + ' de retención). Se adjunta el certificado de retención.';
+  } else {
+    letras += '.';
+  }
+  const letrasLines = doc.splitTextToSize(letras, CW);
+  doc.text(letrasLines, M, y);
+  y += letrasLines.length * 4 + 5;
+
+  // ── 7. Respaldo del índice ────────────────────────────────────────────────────
+  addPageIfNeeded(capturaDataUrl ? 90 : 25);
+  doc.setFont('Helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(_PDF_BORDO);
+  doc.text('Respaldo del índice utilizado', M, y); y += 5;
+
+  if (capturaDataUrl) {
+    const MAX_W = CW, MAX_H = 70;
+    let imgW = MAX_W, imgH = MAX_H;
+    if (capturaW > 0 && capturaH > 0) {
+      const sc = Math.min(MAX_W / capturaW, MAX_H / capturaH);
+      imgW = capturaW * sc; imgH = capturaH * sc;
+    }
+    const xImg = M + (CW - imgW) / 2;
+    doc.setDrawColor('#cccccc'); doc.setLineWidth(0.3);
+    doc.rect(M, y, CW, imgH + 4, 'S');
+    try { doc.addImage(capturaDataUrl, xImg, y + 2, imgW, imgH); } catch(e) {
+      doc.setFont('Helvetica','normal'); doc.setFontSize(8); doc.setTextColor('red');
+      doc.text('No se pudo incrustar la imagen', M + CW / 2, y + (imgH / 2), { align: 'center' });
+    }
+    y += imgH + 6;
+  } else if (capturaPdf) {
+    doc.setDrawColor('#cccccc'); doc.setLineWidth(0.3); doc.rect(M, y, CW, 12, 'S');
+    doc.setFont('Helvetica','normal'); doc.setFontSize(8); doc.setTextColor(_PDF_SUAVE);
+    doc.text('Ver captura adjunta (página siguiente)', M + CW / 2, y + 8, { align: 'center' });
+    y += 14;
+  } else {
+    doc.setDrawColor('#cccccc'); doc.setLineWidth(0.3); doc.rect(M, y, CW, 12, 'S');
+    doc.setFont('Helvetica','normal'); doc.setFontSize(8); doc.setTextColor('red');
+    doc.text('Captura del índice no cargada', M + CW / 2, y + 8, { align: 'center' });
+    y += 14;
+    toast('Liquidación generada sin captura del índice');
+  }
+
+  if (indiceObj) {
+    const primerDia = cuota.mes_indice;
+    const ultimoDia = _alqUltimoDiaMes(cuota.mes_indice);
+    const fuenteStr = (indiceObj.fuente ? 'Fuente: ' + indiceObj.fuente + ' - p' : 'P')
+      + 'eríodo ' + _alqPdfFmtDate(primerDia) + ' al ' + _alqPdfFmtDate(ultimoDia) + '.';
+    const fLines = doc.splitTextToSize(fuenteStr, CW);
+    doc.setFont('Helvetica','normal'); doc.setFontSize(7); doc.setTextColor(_PDF_SUAVE);
+    doc.text(fLines, M + CW / 2, y, { align: 'center' });
+    y += fLines.length * 3.5 + 5;
+  }
+
+  // ── 8. Tabla cuotas de la campaña ─────────────────────────────────────────────
+  addPageIfNeeded(45);
+  doc.setFont('Helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(_PDF_BORDO);
+  doc.text('Cuotas de la campaña ' + campania(cuota.mes), M, y); y += 5;
+
+  const COLS = [
+    { label: 'Cuota',       pct: 0.11, right: false },
+    { label: 'Índice', pct: 0.17, right: false },
+    { label: 'Cuota total', pct: 0.20, right: true  },
+    { label: 'Retención', pct: 0.17, right: true  },
+    { label: 'Neto',        pct: 0.17, right: true  },
+    { label: 'Estado',      pct: 0.18, right: false },
+  ];
+  doc.setFillColor(_PDF_BORDO); doc.rect(M, y, CW, TH, 'F');
+  doc.setTextColor(_PDF_BLANCO); doc.setFont('Helvetica', 'bold'); doc.setFontSize(7.5);
+  let cx = M;
+  for (const col of COLS) {
+    const w = CW * col.pct;
+    col.right ? doc.text(col.label, cx + w - 2, y + 5, { align: 'right' })
+              : doc.text(col.label, cx + 2, y + 5);
+    cx += w;
+  }
+  y += TH;
+
+  for (let i = 0; i < cuotasCampania.length; i++) {
+    const c = cuotasCampania[i];
+    const esCuotaActual = c.id === cuota.id;
+    const bg = esCuotaActual ? _PDF_ROSA : (i % 2 === 0 ? _PDF_BLANCO : _PDF_GRIS);
+    doc.setFillColor(bg); doc.rect(M, y, CW, TH, 'F');
+    doc.setFont('Helvetica', esCuotaActual ? 'bold' : 'normal');
+    doc.setTextColor(_PDF_TEXTO); doc.setFontSize(7.5);
+
+    const mesC = _alqFmtMes(c.mes);
+    const mesI = c.mes_indice ? 'Prom. ' + _alqFmtMes(c.mes_indice).split(' ')[0] : '-';
+    const vals = [
+      { v: mesC,   right: false },
+      { v: mesI,   right: false },
+      { v: c.total     != null ? fmtPesos(c.total)     : '-', right: true },
+      { v: c.retencion != null ? fmtPesos(c.retencion) : '-', right: true },
+      { v: c.neto      != null ? fmtPesos(c.neto)      : '-', right: true },
+      { v: esCuotaActual       ? 'Esta liquidación'
+          : (c.fecha_pago      ? (esPaga ? 'Pagada' : 'Cobrada')
+          : (c.total != null   ? 'Liquidada' : 'Pendiente')), right: false },
+    ];
+    cx = M;
+    for (let j = 0; j < COLS.length; j++) {
+      const w = CW * COLS[j].pct;
+      vals[j].right ? doc.text(vals[j].v, cx + w - 2, y + 5, { align: 'right' })
+                    : doc.text(vals[j].v, cx + 2, y + 5);
+      cx += w;
+    }
+    y += TH;
+  }
+
+  // Texto descriptivo
+  if (contrato.base === 'anual' && contrato.cantidad_cuotas > 1) {
+    y += 3;
+    const indMes = contrato.indice_mes === 'anterior' ? 'del mes anterior' : 'del mismo mes';
+    const descTxt = 'Alquiler anual de ' + fmtNum(contrato.kg_por_ha) + ' kg de novillo por hectárea, '
+      + 'pagadero en ' + contrato.cantidad_cuotas + ' cuotas de ' + fmtNum(cuota.kg) + ' kg, '
+      + 'con el promedio del índice novillo arrendamiento (MAG) ' + indMes + ' al pago.';
+    const dLines = doc.splitTextToSize(descTxt, CW);
+    doc.setFont('Helvetica','normal'); doc.setFontSize(7); doc.setTextColor(_PDF_SUAVE);
+    doc.text(dLines, M, y);
+  }
+
+  // Footer de la última página
+  _alqPdfFoot(doc, tipoLiq);
 }
