@@ -205,6 +205,7 @@ tr:hover td{background:var(--gris)}
 
   <div class="sidebar-section" onclick="toggleNav(this)">Contabilidad <span class="nav-chevron">▾</span></div>
   <div class="sidebar-group">
+    <div class="nav-item" onclick="showSection('alquileres',this)">💼 Alquileres</div>
     <div class="nav-item" onclick="showSection('boletas',this)">🧾 Facturas recibidas</div>
     <div class="nav-item" onclick="showSection('facturas_emitidas',this)">🧾 Facturas emitidas</div>
     <div class="nav-item" onclick="showSection('notas_credito',this)">📝 Notas crédito</div>
@@ -1574,6 +1575,40 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
     </div>
 
     <!-- SUELDOS -->
+    <!-- ══ ALQUILERES ══════════════════════════════════════════════════════════ -->
+    <div id="section-alquileres" class="section">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:16px">
+        <div id="alq-tabs" style="display:flex;gap:6px">
+          <button class="alq-tab active" onclick="alqSwitchTab('contratos',this)">📋 Contratos e índice MAG</button>
+          <button class="alq-tab" onclick="alqSwitchTab('resumen',this)">📊 Resumen</button>
+        </div>
+      </div>
+
+      <!-- Panel Contratos e índice MAG -->
+      <div id="alq-panel-contratos">
+        <div style="display:flex;gap:12px;flex-wrap:wrap;margin-bottom:16px">
+          <button class="btn btn-primary" onclick="alqNuevoContrato()">+ Nuevo contrato</button>
+          <button class="btn btn-secondary" onclick="alqNuevoIndice()">📊 Cargar índice MAG</button>
+        </div>
+
+        <h4 style="margin:0 0 10px;font-size:13px;color:var(--texto-suave)">CONTRATOS</h4>
+        <div id="alq-lista-contratos">
+          <div class="empty-state"><div class="icon">📋</div><h3>Cargando…</h3></div>
+        </div>
+
+        <h4 style="margin:20px 0 10px;font-size:13px;color:var(--texto-suave)">ÍNDICE MAG</h4>
+        <div id="alq-tabla-indices">
+          <div class="empty-state"><div class="icon">📊</div><h3>Cargando…</h3></div>
+        </div>
+      </div>
+
+      <!-- Panel Resumen (fase D placeholder) -->
+      <div id="alq-panel-resumen" style="display:none">
+        <div id="alq-panel-resumen-content"></div>
+      </div>
+    </div>
+    <!-- ══════════════════════════════════════════════════════════════════════ -->
+
     <div id="section-sueldos" class="section">
 
       <div style="display:flex;gap:16px;align-items:flex-start">
@@ -2772,6 +2807,8 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
 <script src="js/contabilidad/notas.js"></script>
 <script src="js/contabilidad/cheques.js"></script>
 <script src="js/contabilidad/reporte_cheques.js"></script>
+<script src="js/contabilidad/alquileres_calc.js"></script>
+<script src="js/contabilidad/alquileres.js"></script>
 <script src="js/contabilidad/balance.js"></script>
 <script src="js/mercado/precios.js"></script>
 <script src="js/importar.js"></script>

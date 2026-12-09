@@ -160,12 +160,14 @@ function showSection(id, el) {
     lotes:'Lotes / Historia', tabla_precios:'Tabla de precios', manga:'Ganadería', liq_granos:'Liquidaciones granos',
     certificaciones:'Certificaciones', maquinaria:'Maquinaria',
     mantenimiento:'Mantenimiento', precios:'Precios relativos',
+    alquileres:'Alquileres',
     boletas:'Facturas recibidas', facturas_emitidas:'Facturas emitidas',
     notas_credito:'Notas de crédito', notas_debito:'Notas de débito', movimientos:'Movimientos',
     retenciones:'Retenciones', balance:'Balance mensual', cheques:'Cheques', sueldos:'Sueldos',
     lluvias:'Lluvias'
   };
   if (id === 'sueldos') sueldosInit();
+  if (id === 'alquileres') cargarAlquileres();
   if (id === 'boletas') cargarBoletas();
   if (id === 'precios') cargarHistorialPrecios();
   if (id === 'trabajos_agri') { cargarTrabajos(); cargarTarifas(); }

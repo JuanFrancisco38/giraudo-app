@@ -1,0 +1,54 @@
+// Tests de cálculos de alquileres
+// Ejecutar: node tests/test_alquileres.js
+const { kgCuota, mesCuota, mesIndice, campania, totalCuota, netoCuota, generarCuotas } =
+  require('../js/contabilidad/alquileres_calc.js');
+
+let passed = 0, failed = 0;
+function assert(label, got, expected) {
+  const ok = JSON.stringify(got) === JSON.stringify(expected);
+  if (ok) { console.log(`  ✅ ${label}`); passed++; }
+  else { console.log(`  ❌ ${label} — esperado ${JSON.stringify(expected)}, obtenido ${JSON.stringify(got)}`); failed++; }
+}
+function assertClose(label, got, expected, tol = 0.01) {
+  const ok = Math.abs(got - expected) <= tol;
+  if (ok) { console.log(`  ✅ ${label}`); passed++; }
+  else { console.log(`  ❌ ${label} — esperado ${expected}, obtenido ${got}`); failed++; }
+}
+
+console.log('\n── kg por cuota ──');
+assert('kg Azcona (278 ha, 100 kg/ha, anual, c/3)',
+  kgCuota({ hectareas: 278, kg_por_ha: 100, base: 'anual', meses_entre_cuotas: 3 }), 6950);
+assert('kg Mauricio (31 ha, 16 kg/ha, mensual, c/1)',
+  kgCuota({ hectareas: 31, kg_por_ha: 16, base: 'mensual', meses_entre_cuotas: 1 }), 496);
+
+console.log('\n── totales ──');
+assertClose('total Sep Azcona (6950 × 4373.77)', totalCuota(6950, 4373.77), 30397701.50);
+assertClose('total Dic Azcona (6950 × 4165.759)', totalCuota(6950, 4165.759), 28952025.05);
+assertClose('total Nov Mauricio (496 × 4165.759)', totalCuota(496, 4165.759), 2066216.46);
+
+console.log('\n── netos ──');
+assertClose('neto Sep (30397701.50 − 1883015.82)', netoCuota(30397701.50, 1883015.82), 28514685.68);
+assertClose('neto Dic (28952025.05 − 1735105.50)', netoCuota(28952025.05, 1735105.50), 27216919.55);
+
+console.log('\n── mes índice ──');
+assert('Azcona dic (anterior) → nov', mesIndice('2026-12-01', 'anterior'), '2026-11-01');
+assert('Mauricio nov (mismo) → nov',  mesIndice('2026-11-01', 'mismo'),    '2026-11-01');
+
+console.log('\n── cuotas Azcona (desde sep 2026, cada 3) ──');
+const cuotasAz = generarCuotas({
+  hectareas: 278, kg_por_ha: 100, base: 'anual', meses_entre_cuotas: 3,
+  primer_mes: '2026-09-01', cantidad_cuotas: 4, indice_mes: 'anterior'
+});
+assert('n=1 → sep 2026', cuotasAz[0].mes, '2026-09-01');
+assert('n=2 → dic 2026', cuotasAz[1].mes, '2026-12-01');
+assert('n=3 → mar 2027', cuotasAz[2].mes, '2027-03-01');
+assert('n=4 → jun 2027', cuotasAz[3].mes, '2027-06-01');
+assert('kg n=1', cuotasAz[0].kg, 6950);
+
+console.log('\n── campaña ──');
+assert('sep 2026 → 2026/27', campania('2026-09-01'), '2026/27');
+assert('jun 2027 → 2026/27', campania('2027-06-01'), '2026/27');
+assert('jul 2027 → 2027/28', campania('2027-07-01'), '2027/28');
+
+console.log(`\n${passed} pasados · ${failed} fallidos`);
+if (failed) process.exit(1);
