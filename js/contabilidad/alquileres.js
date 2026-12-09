@@ -203,7 +203,7 @@ async function _alqRenderIndices() {
   // Primero filas de meses requeridos sin índice
   for (const m of mesesSinIndice) {
     const uso = (usoPorMes[m] || []).join(', ') || '—';
-    const vencido = m <= _mesActual;
+    const vencido = m < _mesActual;
     if (vencido) {
       html += `<tr style="background:var(--rojo-claro,#fde8e8)">
         <td style="color:var(--rojo);font-weight:600">${_alqFmtMes(m)} <span style="font-size:11px">Sin cargar</span></td>
