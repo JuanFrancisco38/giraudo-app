@@ -71,7 +71,7 @@ async function _alqRenderResumen() {
           <td>${_alqFmtMes(c.mes)}</td>
           <td>${c.campania || '—'}</td>
           <td style="text-align:right">${fmtNum(c.kg)}</td>
-          <td style="text-align:right">${c.total != null ? fmtMonto(c.total, 'ARS') : '<span style="color:var(--texto-suave)">sin índice</span>'}</td>
+          <td style="text-align:right">${c.total != null ? fmtPesos(c.total) : '<span style="color:var(--texto-suave)">sin índice</span>'}</td>
           <td>${c.fecha_pago ? '<span class="badge-verde">Pagada</span>' : (c.total != null ? '<span class="badge-naranja">Pendiente</span>' : '<span class="badge-gris">Sin liquidar</span>')}</td>
         </tr>`).join('')}
       </tbody>
@@ -154,8 +154,8 @@ async function alqVerCuotas(cid) {
           <td>${c.campania || '—'}</td>
           <td style="text-align:right">${fmtNum(c.kg)}</td>
           <td style="text-align:right">${c.indice != null ? fmtNum(c.indice, 4) : '<span style="color:var(--texto-suave)">—</span>'}</td>
-          <td style="text-align:right">${c.total != null ? fmtMonto(c.total, 'ARS') : '—'}</td>
-          <td style="text-align:right">${c.neto != null ? fmtMonto(c.neto, 'ARS') : '—'}</td>
+          <td style="text-align:right">${c.total != null ? fmtPesos(c.total) : '—'}</td>
+          <td style="text-align:right">${c.neto != null ? fmtPesos(c.neto) : '—'}</td>
         </tr>`).join('')}
       </tbody>
     </table>`;
@@ -166,14 +166,13 @@ async function _alqRenderIndices() {
   const cont = document.getElementById('alq-tabla-indices');
   if (!cont) return;
 
-  if (!_alqIndices.length) {
-    cont.innerHTML = '<div class="empty-state"><div class="icon">📊</div><h3>Sin índices cargados</h3></div>';
-    return;
-  }
-
   // Cargar cuotas para "Se usa en" y detección de meses sin índice
   const todasCuotas = await sb('GET', 'alquiler_cuotas', '',
     '?select=contrato_id,numero,mes_indice&order=mes_indice.asc') || [];
+
+  // Mes actual local (formato 'YYYY-MM-01') para clasificar meses vencidos vs futuros
+  const _hoy = new Date();
+  const _mesActual = `${_hoy.getFullYear()}-${String(_hoy.getMonth() + 1).padStart(2, '0')}-01`;
 
   // Mapear mes_indice → lista de etiquetas "NombreContrato #N"
   const usoPorMes = {};
@@ -191,6 +190,11 @@ async function _alqRenderIndices() {
     .filter(m => !mesesConIndice.has(m))
     .sort();
 
+  if (!_alqIndices.length && !mesesSinIndice.length) {
+    cont.innerHTML = '<div class="empty-state"><div class="icon">📊</div><h3>Sin índices cargados</h3></div>';
+    return;
+  }
+
   let html = `
     <table class="tabla-base" style="width:100%">
       <thead><tr><th>Mes</th><th>Promedio $/kg</th><th>Fuente</th><th>Captura</th><th>Se usa en</th><th></th></tr></thead>
@@ -199,12 +203,22 @@ async function _alqRenderIndices() {
   // Primero filas de meses requeridos sin índice
   for (const m of mesesSinIndice) {
     const uso = (usoPorMes[m] || []).join(', ') || '—';
-    html += `<tr style="background:var(--rojo-claro,#fde8e8)">
-      <td style="color:var(--rojo);font-weight:600">${_alqFmtMes(m)} <span style="font-size:11px">Sin cargar</span></td>
-      <td colspan="3" style="color:var(--rojo);font-size:12px">— índice no cargado —</td>
-      <td style="font-size:12px">${uso}</td>
-      <td><button class="btn-sm" onclick="alqNuevoIndiceParaMes('${m}')">+ Cargar</button></td>
-    </tr>`;
+    const vencido = m <= _mesActual;
+    if (vencido) {
+      html += `<tr style="background:var(--rojo-claro,#fde8e8)">
+        <td style="color:var(--rojo);font-weight:600">${_alqFmtMes(m)} <span style="font-size:11px">Sin cargar</span></td>
+        <td colspan="3" style="color:var(--rojo);font-size:12px">— índice no cargado —</td>
+        <td style="font-size:12px">${uso}</td>
+        <td><button class="btn-sm" onclick="alqNuevoIndiceParaMes('${m}')">+ Cargar</button></td>
+      </tr>`;
+    } else {
+      html += `<tr style="color:var(--texto-suave)">
+        <td>${_alqFmtMes(m)} <span style="font-size:11px">A cargar a fin de mes</span></td>
+        <td colspan="3" style="font-size:12px">—</td>
+        <td style="font-size:12px">${uso}</td>
+        <td><button class="btn-sm" onclick="alqNuevoIndiceParaMes('${m}')">+ Cargar</button></td>
+      </tr>`;
+    }
   }
 
   // Luego los índices cargados
