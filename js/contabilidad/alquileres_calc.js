@@ -116,7 +116,7 @@ function faltantes(contrato, cuota, documentos) {
 
   if (esPaga) {
     if (!tiene('liq_previa'))  result.push('liq_previa');
-    if (!tiene('factura'))     result.push('factura');
+    if (contrato.requiere_factura !== false && !tiene('factura')) result.push('factura');
     if (contrato.requiere_retencion && !tiene('retencion')) result.push('retencion');
     if (!tiene('liq_final'))   result.push('liq_final');
     if (!tiene('comprobante')) result.push('comprobante');

@@ -87,6 +87,12 @@ assert('sin índice suma indice_mag a faltantes',
 assert('contrato cobra sin requiere_factura no incluye factura_emitida',
   faltantes({sentido:'cobra', requiere_factura:false}, {indice:1, fecha_pago:null}, [])
     .includes('factura_emitida'), false);
+assert('contrato paga sin requiere_factura no incluye factura',
+  faltantes({sentido:'paga', requiere_factura:false, requiere_retencion:false}, {indice:1, fecha_pago:null}, [])
+    .includes('factura'), false);
+assert('contrato paga con requiere_factura incluye factura',
+  faltantes({sentido:'paga', requiere_factura:true, requiere_retencion:false}, {indice:1, fecha_pago:null}, [])
+    .includes('factura'), true);
 
 console.log(`\n${passed} pasados · ${failed} fallidos`);
 if (failed) process.exit(1);

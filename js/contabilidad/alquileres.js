@@ -146,7 +146,7 @@ async function alqVerCuotas(cid) {
   const contrato = _alqContratos.find(x => x.id === cid);
   el.innerHTML = `
     <table class="tabla-base" style="width:100%;font-size:12px">
-      <thead><tr><th>N°</th><th>Mes</th><th>Mes índice</th><th>Campaña</th><th>Kg</th><th>Índice</th><th>Total</th><th>Neto</th><th></th></tr></thead>
+      <thead><tr><th>N°</th><th>Mes</th><th>Mes índice</th><th>Campaña</th><th style="text-align:right">Kg</th><th style="text-align:right">Índice</th><th style="text-align:right">Total</th><th style="text-align:right">Neto</th><th></th></tr></thead>
       <tbody>
         ${cuotas.map(c => `<tr>
           <td>${c.numero}</td>
@@ -826,7 +826,8 @@ function _alqChecklistItems(contrato, cuota, docs, indiceObj) {
 
   if (esPaga) {
     items.push({ key: 'liq_previa',  titulo: 'Liquidación previa',      esDoc: true, doc: tiene('liq_previa')  });
-    items.push({ key: 'factura',     titulo: 'Factura del locador',      esDoc: true, doc: tiene('factura')     });
+    if (contrato.requiere_factura !== false)
+      items.push({ key: 'factura',   titulo: 'Factura del locador',      esDoc: true, doc: tiene('factura')    });
     if (contrato.requiere_retencion)
       items.push({ key: 'retencion', titulo: 'Certificado de retención', esDoc: true, doc: tiene('retencion')  });
     items.push({ key: 'liq_final',   titulo: 'Liquidación final',        esDoc: true, doc: tiene('liq_final')  });
@@ -885,12 +886,14 @@ function _alqChecklistFila(item, contrato, cuota) {
   let docsHTML = '';
   for (const d of todos) {
     const nombre = _esc(d.nombre || d.tipo);
-    const fecha  = d.fecha ? ` · ${fmtFecha(d.fecha)}` : '';
-    const monto  = d.monto != null ? ` · ${fmtPesos(d.monto)}` : '';
+    const nroDoc = d.numero ? ` · N° ${_esc(d.numero)}` : '';
+    const fechaFmt = d.fecha ? ` · ${fmtFecha(d.fecha)}` : '';
+    const montoFmt = d.monto != null ? ` · ${fmtPesos(d.monto)}` : '';
+    const descarga = d.archivo_url ? `${d.archivo_url}${d.archivo_url.includes('?') ? '&' : '?'}download=${encodeURIComponent(d.nombre || (d.tipo + '.pdf'))}` : null;
     docsHTML += `<div style="font-size:12px;margin-top:4px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-      <span>${nombre}${fecha}${monto}</span>
+      <span>${nombre}${nroDoc}${fechaFmt}${montoFmt}</span>
       ${d.archivo_url ? `<a href="${d.archivo_url}" target="_blank" class="btn-sm">Ver</a>
-        <a href="${d.archivo_url}" download="${_esc(d.nombre || d.tipo + '.pdf')}" class="btn-sm">Descargar</a>` : ''}
+        <a href="${descarga}" target="_blank" class="btn-sm">Descargar</a>` : ''}
       <button class="btn-sm btn-danger" onclick="alqBorrarDoc('${d.id}','${qid}')">Borrar</button>
     </div>`;
   }
@@ -1007,10 +1010,13 @@ async function alqdocFileChange(input, tipo, cid, qid) {
 function _alqDocCamposConIA(tipo, datos, cuota) {
   if (tipo === 'factura' || tipo === 'factura_emitida') {
     const totalIA = Number(datos.total) || 0;
-    const totalCuota = cuota.total || 0;
-    const diff = Math.abs(totalIA - totalCuota);
-    const avisoImporte = diff > 1
-      ? `<div style="color:var(--rojo);font-size:12px;margin-top:4px">⚠ Importe IA ${fmtPesos(totalIA)} ≠ total cuota ${fmtPesos(totalCuota)} (diferencia ${fmtPesos(diff)}). Verificá antes de guardar.</div>` : '';
+    // Usar total congelado o calcularlo desde índice si está disponible
+    const indiceObj = _alqIndices.find(x => x.mes === cuota.mes_indice);
+    const totalRef = cuota.total != null ? cuota.total
+      : (cuota.indice != null ? totalCuota(cuota.kg, cuota.indice)
+        : (indiceObj ? totalCuota(cuota.kg, indiceObj.promedio) : null));
+    const avisoImporte = totalRef != null && Math.abs(totalIA - totalRef) > 1
+      ? `<div style="color:var(--rojo);font-size:12px;margin-top:4px">⚠ Importe IA ${fmtPesos(totalIA)} ≠ total cuota ${fmtPesos(totalRef)} (diferencia ${fmtPesos(Math.abs(totalIA - totalRef))}). Verificá antes de guardar.</div>` : '';
     return `
     <div class="form-row"><label>N° factura</label><input id="alqdoc-numero" value="${_esc(datos.numero||'')}" style="width:100%"></div>
     <div class="form-row"><label>Fecha</label><input id="alqdoc-fecha" type="date" value="${parseFechaIA(datos.fecha||'')}" style="width:100%"></div>
@@ -1063,121 +1069,177 @@ function alqCerrarModalDoc() {
 }
 
 async function alqGuardarDoc(cid, qid, tipo) {
-  const fileEl = document.getElementById('alqdoc-file');
-  const file = fileEl ? fileEl.files[0] : null;
+  const cuota    = _alqFicha.cuota;
+  const fileEl   = document.getElementById('alqdoc-file');
+  const file     = fileEl ? fileEl.files[0] : null;
+  const numero   = document.getElementById('alqdoc-numero')   ? document.getElementById('alqdoc-numero').value.trim()   : null;
+  const fechaEl  = document.getElementById('alqdoc-fecha');
+  const fecha    = fechaEl ? fechaEl.value || null : null;
+  const montoEl  = document.getElementById('alqdoc-monto');
+  const monto    = montoEl ? (parseFloat(montoEl.value) || null) : null;
+  const regimenEl = document.getElementById('alqdoc-regimen');
+  const regimen  = regimenEl ? regimenEl.value.trim() : null;
+  const cuitEl   = document.getElementById('alqdoc-cuit');
+  const rsEl     = document.getElementById('alqdoc-rs');
 
+  // ── Validar antes de subir ─────────────────────────────────────────────────
+  if (tipo === 'liq_previa' && cuota.indice == null) {
+    const indiceObj = _alqIndices.find(x => x.mes === cuota.mes_indice);
+    if (!indiceObj) {
+      showToast('⚠ No hay índice cargado para este mes. Cargá el índice MAG primero.', 'error');
+      return;
+    }
+  }
+  if (tipo === 'retencion' && !monto) {
+    showToast('⚠ Ingresá el importe retenido.', 'error');
+    return;
+  }
+  if (tipo === 'retencion' && cuota.indice == null) {
+    const indiceObj = _alqIndices.find(x => x.mes === cuota.mes_indice);
+    if (!indiceObj) {
+      showToast('⚠ No hay índice cargado para este mes. Cargá primero el índice MAG.', 'error');
+      return;
+    }
+  }
+
+  // ── Subir archivo ──────────────────────────────────────────────────────────
   let archivo_url = null;
   if (file) {
     archivo_url = await subirArchivo(file, `alquileres/${cid}/${qid}`);
     if (!archivo_url) return showToast('Error al subir el archivo', 'error');
   }
 
-  const numero  = document.getElementById('alqdoc-numero')  ? document.getElementById('alqdoc-numero').value.trim()  : null;
-  const fechaEl = document.getElementById('alqdoc-fecha');
-  const fecha   = fechaEl ? fechaEl.value || null : null;
-  const montoEl = document.getElementById('alqdoc-monto');
-  const monto   = montoEl ? (parseFloat(montoEl.value) || null) : null;
-  const regimenEl = document.getElementById('alqdoc-regimen');
-  const regimen = regimenEl ? regimenEl.value.trim() : null;
-  const cuitEl  = document.getElementById('alqdoc-cuit');
-  const rsEl    = document.getElementById('alqdoc-rs');
-
-  // Datos extra que guardamos en jsonb `datos`
+  // ── Construir datos extra ──────────────────────────────────────────────────
   const datos = { ...(_alqDocDatos || {}) };
-  if (cuitEl)   datos.cuit_emisor   = cuitEl.value.trim();
-  if (rsEl)     datos.razon_social  = rsEl.value.trim();
-  if (regimen)  datos.regimen       = regimen;
-  if (numero)   datos.numero        = numero;
+  if (cuitEl)   datos.cuit_emisor  = cuitEl.value.trim();
+  if (rsEl)     datos.razon_social = rsEl.value.trim();
+  if (regimen)  datos.regimen      = regimen;
+  if (numero)   datos.numero       = numero;
 
   const docData = {
-    cuota_id:    qid,
+    cuota_id:   qid,
     tipo,
     archivo_url,
-    nombre:      file ? file.name : (numero || tipo),
-    numero:      numero || null,
-    fecha:       fecha || null,
-    monto:       monto,
-    datos:       Object.keys(datos).length ? datos : null,
+    nombre:     file ? file.name : (numero || tipo),
+    numero:     numero || null,
+    fecha:      fecha || null,
+    monto,
+    datos:      Object.keys(datos).length ? datos : null,
   };
 
-  // Para retención: congelar índice/total y actualizar retencion/neto en cuota
-  if (tipo === 'retencion' && monto) {
-    const cuota = _alqFicha.cuota;
-    const contrato = _alqFicha.contrato;
+  // ── Guardar o reemplazar documento ─────────────────────────────────────────
+  // Para tipos únicos (no comprobante): si ya existe uno, hacer PATCH en lugar de POST
+  let docGuardado = null;
+  if (tipo !== 'comprobante') {
+    const existentes = await sb('GET', 'alquiler_documentos', '', `?cuota_id=eq.${qid}&tipo=eq.${tipo}`) || [];
+    if (existentes.length) {
+      const r = await sb('PATCH', 'alquiler_documentos', docData, `?id=eq.${existentes[0].id}&select=*`);
+      docGuardado = r && r[0] ? r[0] : existentes[0];
+    }
+  }
+  if (!docGuardado) {
+    const r = await sb('POST', 'alquiler_documentos', docData);
+    if (!r || !r[0]) return showToast('Error al guardar el documento', 'error');
+    docGuardado = r[0];
+  }
 
-    // Verificar que el índice exista antes de congelar
+  // ── Actualizar cuota (siempre después de guardar el documento) ─────────────
+  const cuotaPatch = {};
+
+  if (tipo === 'liq_previa' && cuota.indice == null) {
     const indiceObj = _alqIndices.find(x => x.mes === cuota.mes_indice);
-    if (!indiceObj && cuota.indice == null) {
-      showToast('⚠ No hay índice cargado para este mes. Cargá primero el índice MAG.', 'error');
-      return;
-    }
-    const indice = cuota.indice != null ? cuota.indice : (indiceObj ? indiceObj.promedio : null);
-    const total  = cuota.total  != null ? cuota.total  : totalCuota(cuota.kg, indice);
-    const neto   = netoCuota(total, monto);
-    await sb('PATCH', 'alquiler_cuotas', { retencion: monto, neto, indice, total }, `?id=eq.${qid}`);
-    _alqFicha.cuota = { ..._alqFicha.cuota, retencion: monto, neto, indice, total };
+    cuotaPatch.indice = indiceObj.promedio;
+    cuotaPatch.total  = totalCuota(cuota.kg, cuotaPatch.indice);
+    cuotaPatch.neto   = netoCuota(cuotaPatch.total, cuota.retencion);
   }
 
-  // Para liq_previa: congelar índice y total si no estaban
-  if (tipo === 'liq_previa') {
-    const cuota = _alqFicha.cuota;
-    if (cuota.indice == null) {
-      const indiceObj = _alqIndices.find(x => x.mes === cuota.mes_indice);
-      if (!indiceObj) {
-        showToast('⚠ No hay índice cargado para este mes. No se puede congelar el total. Cargá el índice MAG primero.', 'error');
-        return;
-      }
-      const indice = indiceObj.promedio;
-      const total  = totalCuota(cuota.kg, indice);
-      const neto   = netoCuota(total, cuota.retencion);
-      await sb('PATCH', 'alquiler_cuotas', { indice, total, neto }, `?id=eq.${qid}`);
-      _alqFicha.cuota = { ..._alqFicha.cuota, indice, total, neto };
-    }
+  if (tipo === 'retencion' && monto) {
+    const indiceObj   = _alqIndices.find(x => x.mes === cuota.mes_indice);
+    cuotaPatch.indice = cuota.indice != null ? cuota.indice : indiceObj.promedio;
+    cuotaPatch.total  = cuota.total  != null ? cuota.total  : totalCuota(cuota.kg, cuotaPatch.indice);
+    cuotaPatch.retencion = monto;
+    cuotaPatch.neto   = netoCuota(cuotaPatch.total, monto);
+    // Recalcular fecha_pago con la nueva retención (#4)
+    Object.assign(cuotaPatch, await _alqRecalcFechaPago(qid, cuota, cuotaPatch.neto, fecha));
   }
 
-  // Para comprobante: registrar dólar y verificar si ya cubre el neto
   if (tipo === 'comprobante') {
     const dolarEl = document.getElementById('alqdoc-dolar');
     const dolar = dolarEl ? (parseFloat(dolarEl.value) || null) : null;
     if (dolar) {
       localStorage.setItem('dolar_cotiz', String(dolar));
-      await sb('PATCH', 'alquiler_cuotas', { dolar }, `?id=eq.${qid}`);
-      _alqFicha.cuota = { ..._alqFicha.cuota, dolar };
+      cuotaPatch.dolar = dolar;
     }
-
-    // Verificar suma de comprobantes vs neto
-    const docsExistentes = await sb('GET', 'alquiler_documentos', '', `?cuota_id=eq.${qid}&tipo=eq.comprobante`) || [];
-    const sumaActual = docsExistentes.reduce((s, d) => s + (d.monto || 0), 0) + (monto || 0);
-    const neto = _alqFicha.cuota.neto;
-    if (neto != null && Math.abs(sumaActual - neto) > 1) {
-      showToast(`⚠ Suma de comprobantes ${fmtPesos(sumaActual)} ≠ neto ${fmtPesos(neto)}`, 'info');
-    } else if (neto != null && monto) {
-      // Marcar fecha_pago
-      if (fecha) {
-        await sb('PATCH', 'alquiler_cuotas', { fecha_pago: fecha }, `?id=eq.${qid}`);
-        _alqFicha.cuota = { ..._alqFicha.cuota, fecha_pago: fecha };
-      }
+    const netoRef = cuota.neto;
+    Object.assign(cuotaPatch, await _alqRecalcFechaPago(qid, cuota, netoRef, fecha));
+    // Avisar si no cierra
+    if (netoRef != null && cuotaPatch._sumaCierra === false) {
+      showToast(`⚠ Suma de comprobantes ≠ neto ${fmtPesos(netoRef)}`, 'info');
     }
   }
 
-  const r = await sb('POST', 'alquiler_documentos', docData);
-  if (!r || !r[0]) return showToast('Error al guardar el documento', 'error');
+  delete cuotaPatch._sumaCierra;
+  if (Object.keys(cuotaPatch).length) {
+    await sb('PATCH', 'alquiler_cuotas', cuotaPatch, `?id=eq.${qid}`);
+    _alqFicha.cuota = { ..._alqFicha.cuota, ...cuotaPatch };
+  }
 
   showToast('Documento guardado', 'ok');
   alqCerrarModalDoc();
-
-  // Recargar documentos y rerenderizar la ficha
   _alqFicha.docs = await sb('GET', 'alquiler_documentos', '', `?cuota_id=eq.${qid}&order=created_at.asc`) || [];
   _alqFicha.indiceObj = _alqIndices.find(x => x.mes === _alqFicha.cuota.mes_indice) || null;
   _alqRenderFicha();
 }
 
+// Recalcula fecha_pago según suma de comprobantes vs neto.
+// Devuelve patch parcial: { fecha_pago } o {} ; agrega _sumaCierra:bool para comprobante.
+async function _alqRecalcFechaPago(qid, cuota, netoRef, fechaNuevo) {
+  if (netoRef == null) return {};
+  const comprobantes = await sb('GET', 'alquiler_documentos', '', `?cuota_id=eq.${qid}&tipo=eq.comprobante`) || [];
+  const suma = comprobantes.reduce((s, d) => s + (d.monto || 0), 0);
+  const cierra = Math.abs(suma - netoRef) <= 1;
+  if (cierra) {
+    // Usar la fecha del último comprobante o la ingresada
+    const ultimaFecha = fechaNuevo || (comprobantes.length ? comprobantes[comprobantes.length - 1].fecha : null);
+    return { fecha_pago: ultimaFecha, _sumaCierra: true };
+  }
+  // No cierra: limpiar fecha_pago si había una
+  if (cuota.fecha_pago) return { fecha_pago: null, _sumaCierra: false };
+  return { _sumaCierra: false };
+}
+
 // ── Borrar documento ───────────────────────────────────────────────────────────
 async function alqBorrarDoc(docId, qid) {
   if (!confirm('¿Borrar este documento? (el archivo en Storage no se borra en esta fase)')) return;
+
+  const doc = _alqFicha.docs.find(d => d.id === docId);
   await sb('DELETE', 'alquiler_documentos', '', `?id=eq.${docId}`);
+
+  // Recalcular cuota según el tipo borrado
+  const cuota = _alqFicha.cuota;
+  const patch = {};
+  if (doc) {
+    if (doc.tipo === 'retencion') {
+      // Retencion borrada: limpiar retencion, neto = total
+      patch.retencion = null;
+      if (cuota.total != null) patch.neto = cuota.total;
+      // Recalc fecha_pago con neto nuevo
+      const netoNuevo = patch.neto != null ? patch.neto : cuota.neto;
+      Object.assign(patch, await _alqRecalcFechaPago(qid, cuota, netoNuevo, null));
+    } else if (doc.tipo === 'comprobante') {
+      // Recalcular si los comprobantes restantes cubren el neto
+      Object.assign(patch, await _alqRecalcFechaPago(qid, { ...cuota, fecha_pago: cuota.fecha_pago }, cuota.neto, null));
+    }
+  }
+  delete patch._sumaCierra;
+  if (Object.keys(patch).length) {
+    await sb('PATCH', 'alquiler_cuotas', patch, `?id=eq.${qid}`);
+    _alqFicha.cuota = { ..._alqFicha.cuota, ...patch };
+  }
+
   showToast('Documento borrado', 'ok');
   _alqFicha.docs = await sb('GET', 'alquiler_documentos', '', `?cuota_id=eq.${qid}&order=created_at.asc`) || [];
+  _alqFicha.indiceObj = _alqIndices.find(x => x.mes === _alqFicha.cuota.mes_indice) || null;
   _alqRenderFicha();
 }
 
