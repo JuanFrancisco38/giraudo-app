@@ -30,6 +30,21 @@
   ```
   No pushear si falla alguno.
 
+- Para detectar llamadas a funciones no definidas en un archivo nuevo o editado,
+  compará las llamadas contra las funciones globales conocidas:
+  ```
+  # Funciones globales definidas en todo js/
+  grep -rh "^function \|^async function " js/ --include="*.js" \
+    | sed 's/^async //' | sed 's/function \([a-zA-Z_][0-9a-zA-Z_]*\).*/\1/' | sort -u > /tmp/definidas.txt
+
+  # Llamadas en el archivo a revisar que no están en ese conjunto
+  grep -oP '[a-zA-Z_][a-zA-Z0-9_]*(?=\()' js/contabilidad/alquileres.js | sort -u \
+    | comm -23 - /tmp/definidas.txt \
+    | grep -vE '^(if|for|while|switch|catch|function|return|typeof|instanceof|new|delete|void|throw|async|await|Date|Number|String|Boolean|Array|Object|Set|Map|Promise|Math|JSON|console|parseInt|parseFloat|isNaN|isFinite|encodeURIComponent|decodeURIComponent|setTimeout|clearTimeout|setInterval|clearInterval|fetch|confirm|alert|prompt|querySelector|querySelectorAll|getElementById|addEventListener|removeEventListener|insertAdjacentHTML|appendChild|createElement|abs|assign|filter|find|forEach|includes|join|keys|map|push|reduce|remove|replace|setItem|getItem|slice|sort|split|then|toFixed|toLowerCase|toUpperCase|trim|has|add|focus|charAt|padStart|getFullYear|getMonth)$'
+  ```
+  Cualquier nombre que aparezca sin `//` debe estar definido en algún otro `js/*.js`.
+  La función de toast es `toast(msg, color)` — **nunca** `showToast`.
+
 ## Permisos de pantallas
 - Toda sección nueva se agrega a `SECCION_MODULO` en `js/auth.js`.
   Si no está en el mapa, queda visible solo para admin.

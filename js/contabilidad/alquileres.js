@@ -447,7 +447,7 @@ async function alqGuardarContrato(id) {
   const primer   = document.getElementById('alqc-primer').value;
 
   if (!nombre || !parte_id || !has || !kgha || !primer) {
-    return showToast('Completá los campos obligatorios', 'error');
+    return toast('Completá los campos obligatorios', 'var(--rojo)');
   }
 
   // Resolver entidad (puede ser "Otra…" con texto libre)
@@ -455,7 +455,7 @@ async function alqGuardarContrato(id) {
   const entidad = entidadSel === '__otra__'
     ? (document.getElementById('alqc-entidad-otra').value.trim() || '')
     : entidadSel;
-  if (!entidad) return showToast('Indicá la entidad', 'error');
+  if (!entidad) return toast('Indicá la entidad', 'var(--rojo)');
 
   const data = {
     nombre,
@@ -486,15 +486,15 @@ async function alqGuardarContrato(id) {
   let cid = id;
   if (!id) {
     const r = await sb('POST', 'alquiler_contratos', data);
-    if (!r || !r[0]) return showToast('Error al guardar contrato', 'error');
+    if (!r || !r[0]) return toast('Error al guardar contrato', 'var(--rojo)');
     cid = r[0].id;
     const fallidas = await _alqCrearCuotas(cid, data, 1, data.cantidad_cuotas);
-    if (fallidas) showToast(`Contrato creado pero ${fallidas} cuota(s) no se guardaron`, 'error');
-    else showToast(`Contrato creado con ${data.cantidad_cuotas} cuotas`, 'ok');
+    if (fallidas) toast(`Contrato creado pero ${fallidas} cuota(s) no se guardaron`, 'var(--rojo)');
+    else toast(`Contrato creado con ${data.cantidad_cuotas} cuotas`);
   } else {
     await sb('PATCH', 'alquiler_contratos', data, `?id=eq.${id}`);
     await _alqActualizarCuotas(id, data);
-    showToast('Contrato actualizado', 'ok');
+    toast('Contrato actualizado');
   }
 
   alqCerrarModalContrato();
@@ -532,7 +532,7 @@ async function _alqActualizarCuotas(cid, contrato) {
   const congeladas = todas.filter(c => c.indice != null);
   const libres = todas.filter(c => c.indice == null);
   if (congeladas.length) {
-    showToast(`${congeladas.length} cuota(s) ya liquidadas no se recalcularon`, 'info');
+    toast(`${congeladas.length} cuota(s) ya liquidadas no se recalcularon`);
   }
   const nuevas = generarCuotas({ ...contrato }, 1, contrato.cantidad_cuotas);
   for (const nueva of nuevas) {
@@ -559,8 +559,8 @@ async function alqRenovar(cid) {
   const nuevas = generarCuotas({ ...c }, ultimaNum + 1, c.cantidad_cuotas);
   if (!confirm(`Crear ${c.cantidad_cuotas} cuotas nuevas (${nuevas[0].campania} → …)?`)) return;
   const fallos = await _alqCrearCuotas(cid, c, ultimaNum + 1, c.cantidad_cuotas);
-  if (fallos) showToast(`${fallos} cuota(s) no se pudieron crear`, 'error');
-  else showToast(`${c.cantidad_cuotas} cuotas de renovación creadas`, 'ok');
+  if (fallos) toast(`${fallos} cuota(s) no se pudieron crear`, 'var(--rojo)');
+  else toast(`${c.cantidad_cuotas} cuotas de renovación creadas`);
   await _alqCargarContratos();
   _alqRenderContratos();
   _alqRenderIndices();
@@ -581,7 +581,7 @@ function alqNuevaParte() {
   if (!nombre) return;
   const cuit = prompt('CUIT (opcional, puede quedar vacío):');
   sb('POST', 'partes', { nombre: nombre.trim(), cuit: cuit ? cuit.trim() : null }).then(async r => {
-    if (!r || !r[0]) return showToast('Error al crear parte', 'error');
+    if (!r || !r[0]) return toast('Error al crear parte', 'var(--rojo)');
     await _alqCargarPartes();
     const sel = document.getElementById('alqc-parte');
     if (sel) {
@@ -594,7 +594,7 @@ function alqNuevaParte() {
     // Ocultar campo CUIT si la nueva parte ya lo tiene
     const row = document.getElementById('alqc-cuit-row');
     if (row && cuit) row.style.display = 'none';
-    showToast('Parte creada', 'ok');
+    toast('Parte creada');
   });
 }
 
@@ -658,10 +658,10 @@ function alqCerrarModalIndice() {
 async function alqGuardarIndice(id) {
   const mesVal  = document.getElementById('alqi-mes').value;
   const promVal = document.getElementById('alqi-prom').value;
-  if (!mesVal || !promVal) return showToast('Completá mes y promedio', 'error');
+  if (!mesVal || !promVal) return toast('Completá mes y promedio', 'var(--rojo)');
 
   const promedio = parseFloat(promVal);
-  if (isNaN(promedio) || promedio <= 0) return showToast('Promedio inválido', 'error');
+  if (isNaN(promedio) || promedio <= 0) return toast('Promedio inválido', 'var(--rojo)');
 
   const mes = mesVal + '-01';
 
@@ -670,7 +670,7 @@ async function alqGuardarIndice(id) {
   const fileEl = document.getElementById('alqi-file');
   if (fileEl && fileEl.files[0]) {
     captura_url = await subirArchivo(fileEl.files[0]);
-    if (!captura_url) return showToast('Error al subir archivo', 'error');
+    if (!captura_url) return toast('Error al subir archivo', 'var(--rojo)');
   }
 
   const data = {
@@ -683,14 +683,14 @@ async function alqGuardarIndice(id) {
   if (!id) {
     const dup = _alqIndices.find(x => x.mes === mes);
     if (dup) {
-      return showToast(`Ya existe un índice para ${_alqFmtMes(mes)}. Usá el lápiz para editarlo.`, 'error');
+      return toast(`Ya existe un índice para ${_alqFmtMes(mes)}. Usá el lápiz para editarlo.`, 'var(--rojo)');
     }
     const r = await sb('POST', 'alquiler_indices', data);
-    if (!r || !r[0]) return showToast('Error al guardar índice', 'error');
-    showToast('Índice guardado', 'ok');
+    if (!r || !r[0]) return toast('Error al guardar índice', 'var(--rojo)');
+    toast('Índice guardado');
   } else {
     await sb('PATCH', 'alquiler_indices', data, `?id=eq.${id}`);
-    showToast('Índice actualizado', 'ok');
+    toast('Índice actualizado');
   }
 
   alqCerrarModalIndice();
@@ -708,10 +708,10 @@ let _alqFicha = null; // { contrato, cuota, docs, indiceObj }
 async function alqAbrirFicha(cuotaId) {
   // Cargar cuota, contrato, documentos e índice
   const cuotas = await sb('GET', 'alquiler_cuotas', '', `?id=eq.${cuotaId}`);
-  if (!cuotas || !cuotas[0]) return showToast('Cuota no encontrada', 'error');
+  if (!cuotas || !cuotas[0]) return toast('Cuota no encontrada', 'var(--rojo)');
   const cuota = cuotas[0];
   const contrato = _alqContratos.find(x => x.id === cuota.contrato_id);
-  if (!contrato) return showToast('Contrato no encontrado', 'error');
+  if (!contrato) return toast('Contrato no encontrado', 'var(--rojo)');
   const docs = await sb('GET', 'alquiler_documentos', '', `?cuota_id=eq.${cuotaId}&order=created_at.asc`) || [];
   const indiceObj = _alqIndices.find(x => x.mes === cuota.mes_indice) || null;
 
@@ -1086,18 +1086,18 @@ async function alqGuardarDoc(cid, qid, tipo) {
   if (tipo === 'liq_previa' && cuota.indice == null) {
     const indiceObj = _alqIndices.find(x => x.mes === cuota.mes_indice);
     if (!indiceObj) {
-      showToast('⚠ No hay índice cargado para este mes. Cargá el índice MAG primero.', 'error');
+      toast('⚠ No hay índice cargado para este mes. Cargá el índice MAG primero.', 'var(--rojo)');
       return;
     }
   }
   if (tipo === 'retencion' && !monto) {
-    showToast('⚠ Ingresá el importe retenido.', 'error');
+    toast('⚠ Ingresá el importe retenido.', 'var(--rojo)');
     return;
   }
   if (tipo === 'retencion' && cuota.indice == null) {
     const indiceObj = _alqIndices.find(x => x.mes === cuota.mes_indice);
     if (!indiceObj) {
-      showToast('⚠ No hay índice cargado para este mes. Cargá primero el índice MAG.', 'error');
+      toast('⚠ No hay índice cargado para este mes. Cargá primero el índice MAG.', 'var(--rojo)');
       return;
     }
   }
@@ -1106,7 +1106,7 @@ async function alqGuardarDoc(cid, qid, tipo) {
   let archivo_url = null;
   if (file) {
     archivo_url = await subirArchivo(file, `alquileres/${cid}/${qid}`);
-    if (!archivo_url) return showToast('Error al subir el archivo', 'error');
+    if (!archivo_url) return toast('Error al subir el archivo', 'var(--rojo)');
   }
 
   // ── Construir datos extra ──────────────────────────────────────────────────
@@ -1139,7 +1139,7 @@ async function alqGuardarDoc(cid, qid, tipo) {
   }
   if (!docGuardado) {
     const r = await sb('POST', 'alquiler_documentos', docData);
-    if (!r || !r[0]) return showToast('Error al guardar el documento', 'error');
+    if (!r || !r[0]) return toast('Error al guardar el documento', 'var(--rojo)');
     docGuardado = r[0];
   }
 
@@ -1174,7 +1174,7 @@ async function alqGuardarDoc(cid, qid, tipo) {
     Object.assign(cuotaPatch, await _alqRecalcFechaPago(qid, cuota, netoRef, fecha));
     // Avisar si no cierra
     if (netoRef != null && cuotaPatch._sumaCierra === false) {
-      showToast(`⚠ Suma de comprobantes ≠ neto ${fmtPesos(netoRef)}`, 'info');
+      toast(`⚠ Suma de comprobantes ≠ neto ${fmtPesos(netoRef)}`);
     }
   }
 
@@ -1184,7 +1184,7 @@ async function alqGuardarDoc(cid, qid, tipo) {
     _alqFicha.cuota = { ..._alqFicha.cuota, ...cuotaPatch };
   }
 
-  showToast('Documento guardado', 'ok');
+  toast('Documento guardado');
   alqCerrarModalDoc();
   _alqFicha.docs = await sb('GET', 'alquiler_documentos', '', `?cuota_id=eq.${qid}&order=created_at.asc`) || [];
   _alqFicha.indiceObj = _alqIndices.find(x => x.mes === _alqFicha.cuota.mes_indice) || null;
@@ -1237,7 +1237,7 @@ async function alqBorrarDoc(docId, qid) {
     _alqFicha.cuota = { ..._alqFicha.cuota, ...patch };
   }
 
-  showToast('Documento borrado', 'ok');
+  toast('Documento borrado');
   _alqFicha.docs = await sb('GET', 'alquiler_documentos', '', `?cuota_id=eq.${qid}&order=created_at.asc`) || [];
   _alqFicha.indiceObj = _alqIndices.find(x => x.mes === _alqFicha.cuota.mes_indice) || null;
   _alqRenderFicha();
