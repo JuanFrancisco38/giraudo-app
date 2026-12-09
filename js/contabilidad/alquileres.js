@@ -1495,6 +1495,31 @@ const _PDF_BLANCO = '#ffffff';
 const _MESES_LARGO = ['Enero','Febrero','Marzo','Abril','Mayo','Junio',
   'Julio','Agosto','Septiembre','Octubre','Noviembre','Diciembre'];
 
+// '2026-11-01' → 'noviembre 2026'
+function _alqPdfMesLargo(mesStr) {
+  const [a, m] = mesStr.split('-');
+  return _MESES_LARGO[parseInt(m) - 1].toLowerCase() + ' ' + a;
+}
+// '2026-11-01' → 'Nov 2026'
+function _alqPdfMesCorto(mesStr) {
+  const [a, m] = mesStr.split('-');
+  return _MESES_LARGO[parseInt(m) - 1].slice(0, 3) + ' ' + a;
+}
+// '2026-09-01' → '2026/2027'
+function _alqPdfCampania(mesStr) {
+  const [a, m] = mesStr.split('-');
+  const año = parseInt(a), mes = parseInt(m);
+  const ini = mes >= 7 ? año : año - 1;
+  return ini + '/' + (ini + 1);
+}
+// 4165.7590 → '4.165,759'; 4373.77 → '4.373,77'
+function _alqFmtIndice(n) {
+  if (n == null) return '-';
+  let raw = n.toFixed(4).replace(/(\.\d{2}[1-9]*)0+$/, '$1');
+  const [ent, dec] = raw.split('.');
+  return ent.replace(/\B(?=(\d{3})+(?!\d))/g, '.') + ',' + dec;
+}
+
 function _alqPdfFmtFechaLarga(dStr) {
   // 'YYYY-MM-DD' → '9 de diciembre de 2026'
   const [a, m, d] = dStr.split('-');
@@ -1549,10 +1574,10 @@ function _alqPdfFilasDetalle(contrato, cuota, tipoLiq, docFactura, docRetencion)
     rows.push([concepto, fmtNum(cuota.kg) + ' kg de novillo']);
   }
 
-  const mesIdx = _alqFmtMes(cuota.mes_indice);
-  rows.push(['Índice novillo arrendamiento - promedio ' + mesIdx + ' (MAG)',
-    cuota.indice != null ? '$ ' + fmtNum(cuota.indice, 4) + ' / kg' : '-']);
-  rows.push(['Cuota total: ' + fmtNum(cuota.kg) + ' kg × $ ' + (cuota.indice != null ? fmtNum(cuota.indice, 4) : '-'),
+  const mesIdx = _alqPdfMesLargo(cuota.mes_indice);
+  rows.push(['Índice novillo arrendamiento – promedio ' + mesIdx + ' (MAG)',
+    cuota.indice != null ? '$ ' + _alqFmtIndice(cuota.indice) + ' / kg' : '-']);
+  rows.push(['Cuota total: ' + fmtNum(cuota.kg) + ' kg × $ ' + (cuota.indice != null ? _alqFmtIndice(cuota.indice) : '-'),
     cuota.total != null ? fmtPesos(cuota.total) : '-']);
 
   if (tipoLiq === 'final') {
@@ -1560,14 +1585,14 @@ function _alqPdfFilasDetalle(contrato, cuota, tipoLiq, docFactura, docRetencion)
       const nro  = docFactura.numero ? 'Factura A ' + docFactura.numero : 'Factura';
       const fDate = docFactura.fecha ? ' del ' + _alqPdfFmtDate(docFactura.fecha) : '';
       const per  = (docFactura.datos && docFactura.datos.periodo)
-        ? ' (exenta) - periodo ' + docFactura.datos.periodo : ' (exenta)';
+        ? ' (exenta) – período ' + docFactura.datos.periodo : ' (exenta)';
       rows.push([nro + fDate + per, docFactura.monto != null ? fmtPesos(docFactura.monto) : '-']);
     }
     if (docRetencion) {
       const nroR = docRetencion.numero
-        ? 'Retención Imp. a las Ganancias - Certif. SICORE ' + docRetencion.numero
-        : 'Retención Imp. a las Ganancias';
-      rows.push([nroR, cuota.retencion != null ? '- ' + fmtPesos(cuota.retencion) : '-']);
+        ? 'Retención Impuesto a las Ganancias – Certificado SICORE ' + docRetencion.numero
+        : 'Retención Impuesto a las Ganancias';
+      rows.push([nroR, cuota.retencion != null ? '– ' + fmtPesos(cuota.retencion) : '-']);
     }
   }
   return rows;
@@ -1609,13 +1634,13 @@ function _alqArmarCuerpo(doc, datos) {
   const mesN = parseInt(cuota.mes.split('-')[1]) - 1;
   const mesUp = _MESES_LARGO[mesN].toUpperCase();
   const añoCuota = cuota.mes.split('-')[0];
-  doc.text('Cuota N.º ' + cuota.numero + ' · ' + mesUp + ' ' + añoCuota
+  doc.text('Cuota N.º ' + cuota.numero + ' · ' + _MESES_LARGO[mesN] + ' ' + añoCuota
     + ' · ' + (tipoLiq === 'final' ? 'FINAL' : 'PREVIA'), M + CW - 5, y + 15, { align: 'right' });
   y += BH + 4;
 
   // ── 2. Campo/campaña ─────────────────────────────────────────────────────────
   doc.setFont('Helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(_PDF_SUAVE);
-  doc.text(contrato.nombre + ' · Campaña ' + campania(cuota.mes), M + CW, y, { align: 'right' });
+  doc.text(contrato.nombre + ' · Campaña ' + _alqPdfCampania(cuota.mes), M + CW, y, { align: 'right' });
   y += 6;
 
   // ── 3. Caja de partes ────────────────────────────────────────────────────────
@@ -1647,7 +1672,7 @@ function _alqArmarCuerpo(doc, datos) {
 
   const nTotal    = contrato.cantidad_cuotas || cuotasCampania.length;
   const mesCapit  = _MESES_LARGO[mesN] + ' ' + añoCuota;
-  const mesIdxLbl = _alqFmtMes(cuota.mes_indice);
+  const mesIdxLbl = 'Promedio de ' + _alqPdfMesLargo(cuota.mes_indice);
   doc.setFont('Helvetica', 'bold'); doc.text('Fecha:', derX, y + 7);
   doc.setFont('Helvetica', 'normal'); doc.text(_alqPdfFmtFechaLarga(fechaHoy), derX + 20, y + 7);
   doc.setFont('Helvetica', 'bold'); doc.text('Cuota:', derX, y + 13);
@@ -1690,7 +1715,7 @@ function _alqArmarCuerpo(doc, datos) {
   const netoValor = tipoLiq === 'final' ? cuota.neto : cuota.total;
   const verbo     = esPaga ? (tipoLiq === 'final' ? 'PAGAR' : 'LIQUIDAR') : 'COBRAR';
   const netoLabel = (tipoLiq === 'final' ? 'NETO A ' : 'TOTAL A ') + verbo
-    + ' - ' + mesUp + ' ' + añoCuota;
+    + ' – ' + mesUp + ' ' + añoCuota;
   doc.setFillColor(_PDF_BORDO); doc.rect(M, y, CW, 10, 'F');
   doc.setTextColor(_PDF_BLANCO); doc.setFont('Helvetica', 'bold'); doc.setFontSize(11);
   doc.text(netoLabel, M + 5, y + 7);
@@ -1701,7 +1726,7 @@ function _alqArmarCuerpo(doc, datos) {
   doc.setFont('Helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(_PDF_SUAVE);
   let letras = 'Son pesos ' + importeEnLetras(netoValor || 0);
   if (tipoLiq === 'final' && cuota.retencion) {
-    letras += ' (' + fmtPesos(cuota.total) + ' de cuota total - '
+    letras += ' (' + fmtPesos(cuota.total) + ' de cuota total – '
       + fmtPesos(cuota.retencion) + ' de retención). Se adjunta el certificado de retención.';
   } else {
     letras += '.';
@@ -1716,7 +1741,7 @@ function _alqArmarCuerpo(doc, datos) {
   doc.text('Respaldo del índice utilizado', M, y); y += 5;
 
   if (capturaDataUrl) {
-    const MAX_W = CW, MAX_H = 70;
+    const MAX_W = CW, MAX_H = 48;
     let imgW = MAX_W, imgH = MAX_H;
     if (capturaW > 0 && capturaH > 0) {
       const sc = Math.min(MAX_W / capturaW, MAX_H / capturaH);
@@ -1746,8 +1771,15 @@ function _alqArmarCuerpo(doc, datos) {
   if (indiceObj) {
     const primerDia = cuota.mes_indice;
     const ultimoDia = _alqUltimoDiaMes(cuota.mes_indice);
-    const fuenteStr = (indiceObj.fuente ? 'Fuente: ' + indiceObj.fuente + ' - p' : 'P')
-      + 'eríodo ' + _alqPdfFmtDate(primerDia) + ' al ' + _alqPdfFmtDate(ultimoDia) + '.';
+    let fuenteStr;
+    if (indiceObj.fuente && indiceObj.fuente.startsWith('MAG')) {
+      fuenteStr = 'Fuente: Mercado Agroganadero de Cañuelas (MAG), publicado en elrural.com –'
+        + ' Precio promedio índice novillo arrendamiento mensual,'
+        + ' período ' + _alqPdfFmtDate(primerDia) + ' al ' + _alqPdfFmtDate(ultimoDia) + '.';
+    } else {
+      fuenteStr = (indiceObj.fuente ? 'Fuente: ' + indiceObj.fuente + ' – p' : 'P')
+        + 'eríodo ' + _alqPdfFmtDate(primerDia) + ' al ' + _alqPdfFmtDate(ultimoDia) + '.';
+    }
     const fLines = doc.splitTextToSize(fuenteStr, CW);
     doc.setFont('Helvetica','normal'); doc.setFontSize(7); doc.setTextColor(_PDF_SUAVE);
     doc.text(fLines, M + CW / 2, y, { align: 'center' });
@@ -1757,7 +1789,7 @@ function _alqArmarCuerpo(doc, datos) {
   // ── 8. Tabla cuotas de la campaña ─────────────────────────────────────────────
   addPageIfNeeded(45);
   doc.setFont('Helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(_PDF_BORDO);
-  doc.text('Cuotas de la campaña ' + campania(cuota.mes), M, y); y += 5;
+  doc.text('Cuotas de la campaña ' + _alqPdfCampania(cuota.mes), M, y); y += 5;
 
   const COLS = [
     { label: 'Cuota',       pct: 0.11, right: false },
@@ -1786,8 +1818,8 @@ function _alqArmarCuerpo(doc, datos) {
     doc.setFont('Helvetica', esCuotaActual ? 'bold' : 'normal');
     doc.setTextColor(_PDF_TEXTO); doc.setFontSize(7.5);
 
-    const mesC = _alqFmtMes(c.mes);
-    const mesI = c.mes_indice ? 'Prom. ' + _alqFmtMes(c.mes_indice).split(' ')[0] : '-';
+    const mesC = _alqPdfMesCorto(c.mes);
+    const mesI = c.mes_indice ? 'Prom. ' + _alqPdfMesLargo(c.mes_indice).split(' ')[0] : '-';
     const vals = [
       { v: mesC,   right: false },
       { v: mesI,   right: false },
@@ -1814,7 +1846,7 @@ function _alqArmarCuerpo(doc, datos) {
     const indMes = contrato.indice_mes === 'anterior' ? 'del mes anterior' : 'del mismo mes';
     const descTxt = 'Alquiler anual de ' + fmtNum(contrato.kg_por_ha) + ' kg de novillo por hectárea, '
       + 'pagadero en ' + contrato.cantidad_cuotas + ' cuotas de ' + fmtNum(cuota.kg) + ' kg, '
-      + 'con el promedio del índice novillo arrendamiento (MAG) ' + indMes + ' al pago.';
+      + 'con el promedio del índice novillo arrendamiento (MAG) ' + indMes + ' al pago. Campaña ' + _alqPdfCampania(cuota.mes) + '.';
     const dLines = doc.splitTextToSize(descTxt, CW);
     doc.setFont('Helvetica','normal'); doc.setFontSize(7); doc.setTextColor(_PDF_SUAVE);
     doc.text(dLines, M, y);
