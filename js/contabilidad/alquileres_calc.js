@@ -83,8 +83,53 @@ function fmtPesos(n) {
   return '$ ' + Number(n).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
+// ── Estado y faltantes de una cuota (derivados, NO se guardan) ────────────────
+// Devuelve string: 'Pendiente' | 'Liquidada' | 'Facturada' | 'Con retención' | 'Pagada' | 'Cobrada'
+function estadoCuota(contrato, cuota, documentos) {
+  const docs = documentos || [];
+  const tiene = tipo => docs.some(d => d.tipo === tipo);
+  const esPaga = contrato.sentido === 'paga';
+
+  if (cuota.fecha_pago) return esPaga ? 'Pagada' : 'Cobrada';
+
+  if (esPaga) {
+    if (tiene('retencion'))  return 'Con retención';
+    if (tiene('factura'))    return 'Facturada';
+    if (tiene('liq_previa')) return 'Liquidada';
+    return 'Pendiente';
+  } else {
+    if (tiene('factura_emitida') || tiene('factura')) return 'Facturada';
+    if (tiene('liq_previa'))                          return 'Liquidada';
+    return 'Pendiente';
+  }
+}
+
+// Devuelve array de tipo-doc faltantes según contrato y documentos ya cargados.
+function faltantes(contrato, cuota, documentos) {
+  const docs = documentos || [];
+  const tiene = tipo => docs.some(d => d.tipo === tipo);
+  const esPaga = contrato.sentido === 'paga';
+  const result = [];
+
+  // Ítem 1: índice MAG — no se sube aquí; se representa con 'indice_mag'
+  if (cuota.indice == null) result.push('indice_mag');
+
+  if (esPaga) {
+    if (!tiene('liq_previa'))  result.push('liq_previa');
+    if (!tiene('factura'))     result.push('factura');
+    if (contrato.requiere_retencion && !tiene('retencion')) result.push('retencion');
+    if (!tiene('liq_final'))   result.push('liq_final');
+    if (!tiene('comprobante')) result.push('comprobante');
+  } else {
+    if (!tiene('liq_previa'))  result.push('liq_previa');
+    if (contrato.requiere_factura && !tiene('factura_emitida')) result.push('factura_emitida');
+    if (!tiene('comprobante')) result.push('comprobante');
+  }
+  return result;
+}
+
 // ── Export (node o browser) ───────────────────────────────────────────────────
 if (typeof module !== 'undefined') {
   module.exports = { kgCuota, mesCuota, mesIndice, campania, totalCuota, netoCuota,
-    generarCuotas, sumarMeses, fmtPesos, CUIT_GIRAUDO_SH };
+    generarCuotas, sumarMeses, fmtPesos, CUIT_GIRAUDO_SH, estadoCuota, faltantes };
 }

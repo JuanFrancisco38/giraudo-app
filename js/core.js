@@ -126,12 +126,13 @@ function htmlPaginador(pagina, totalItems, fnName, perPage = FILAS_POR_PAGINA) {
   </div>`;
 }
 
-async function subirArchivo(file) {
+async function subirArchivo(file, carpeta) {
   if (!file) return null;
   const ah = (typeof authHeaders === 'function') ? await authHeaders() : { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` };
   if (ah === null) return null;
   const ext = (file.name.split('.').pop() || 'bin').toLowerCase();
-  const path = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+  const nombre = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}.${ext}`;
+  const path = carpeta ? `${carpeta}/${nombre}` : nombre;
   const r = await fetch(`${SUPABASE_URL}/storage/v1/object/documentos/${path}`, {
     method: 'POST',
     headers: { ...ah, 'Content-Type': file.type || 'application/octet-stream' },

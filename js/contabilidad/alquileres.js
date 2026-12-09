@@ -131,7 +131,7 @@ function _alqRenderContratos() {
   }).join('');
 }
 
-// ── Ver cuotas de un contrato ──────────────────────────────────────────────────
+// ── Ver cuotas de un contrato (lista con link "Abrir ficha") ──────────────────
 async function alqVerCuotas(cid) {
   const el = document.getElementById('alq-cuotas-' + cid);
   if (!el) return;
@@ -143,9 +143,10 @@ async function alqVerCuotas(cid) {
     el.innerHTML = '<span style="color:var(--texto-suave);font-size:13px">Sin cuotas generadas.</span>';
     return;
   }
+  const contrato = _alqContratos.find(x => x.id === cid);
   el.innerHTML = `
     <table class="tabla-base" style="width:100%;font-size:12px">
-      <thead><tr><th>N°</th><th>Mes</th><th>Mes índice</th><th>Campaña</th><th>Kg</th><th>Índice</th><th>Total</th><th>Neto</th></tr></thead>
+      <thead><tr><th>N°</th><th>Mes</th><th>Mes índice</th><th>Campaña</th><th>Kg</th><th>Índice</th><th>Total</th><th>Neto</th><th></th></tr></thead>
       <tbody>
         ${cuotas.map(c => `<tr>
           <td>${c.numero}</td>
@@ -156,6 +157,7 @@ async function alqVerCuotas(cid) {
           <td style="text-align:right">${c.indice != null ? fmtNum(c.indice, 4) : '<span style="color:var(--texto-suave)">—</span>'}</td>
           <td style="text-align:right">${c.total != null ? fmtPesos(c.total) : '—'}</td>
           <td style="text-align:right">${c.neto != null ? fmtPesos(c.neto) : '—'}</td>
+          <td><button class="btn-sm btn-outline" onclick="alqAbrirFicha('${c.id}')">Abrir ficha</button></td>
         </tr>`).join('')}
       </tbody>
     </table>`;
@@ -694,6 +696,489 @@ async function alqGuardarIndice(id) {
   alqCerrarModalIndice();
   await _alqCargarIndices();
   _alqRenderIndices();
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// FASE B — Ficha de cuota
+// ══════════════════════════════════════════════════════════════════════════════
+
+// Estado de la ficha activa (se reemplaza en cada apertura)
+let _alqFicha = null; // { contrato, cuota, docs, indiceObj }
+
+async function alqAbrirFicha(cuotaId) {
+  // Cargar cuota, contrato, documentos e índice
+  const cuotas = await sb('GET', 'alquiler_cuotas', '', `?id=eq.${cuotaId}`);
+  if (!cuotas || !cuotas[0]) return showToast('Cuota no encontrada', 'error');
+  const cuota = cuotas[0];
+  const contrato = _alqContratos.find(x => x.id === cuota.contrato_id);
+  if (!contrato) return showToast('Contrato no encontrado', 'error');
+  const docs = await sb('GET', 'alquiler_documentos', '', `?cuota_id=eq.${cuotaId}&order=created_at.asc`) || [];
+  const indiceObj = _alqIndices.find(x => x.mes === cuota.mes_indice) || null;
+
+  _alqFicha = { contrato, cuota, docs, indiceObj };
+
+  // Ocultar paneles principales, mostrar ficha
+  document.getElementById('alq-tabs').style.display = 'none';
+  document.getElementById('alq-panel-contratos').style.display = 'none';
+  document.getElementById('alq-panel-resumen').style.display = 'none';
+  const fichaEl = document.getElementById('alq-panel-ficha');
+  fichaEl.style.display = '';
+  _alqRenderFicha();
+}
+
+function alqVolverDesFicha() {
+  _alqFicha = null;
+  document.getElementById('alq-tabs').style.display = '';
+  document.getElementById('alq-panel-ficha').style.display = 'none';
+  // Volver a la pestaña que estaba activa
+  if (_alqTabActiva === 'resumen') {
+    document.getElementById('alq-panel-resumen').style.display = '';
+  } else {
+    document.getElementById('alq-panel-contratos').style.display = '';
+  }
+}
+
+function _alqRenderFicha() {
+  const { contrato, cuota, docs, indiceObj } = _alqFicha;
+  const estado = estadoCuota(contrato, cuota, docs);
+  const falt = faltantes(contrato, cuota, docs);
+  const esPaga = contrato.sentido === 'paga';
+  const parte = _alqPartes.find(p => p.id === contrato.parte_id);
+
+  const badgeEstado = {
+    'Pendiente':     'badge-gris',
+    'Liquidada':     'badge-naranja',
+    'Facturada':     'badge-naranja',
+    'Con retención': 'badge-naranja',
+    'Pagada':        'badge-verde',
+    'Cobrada':       'badge-verde',
+  }[estado] || 'badge-gris';
+
+  // Cabecera + datos
+  let html = `
+  <div style="margin-bottom:16px">
+    <button class="btn-sm" onclick="alqVolverDesFicha()">← Volver</button>
+  </div>
+  <div class="card" style="padding:16px 20px;margin-bottom:16px">
+    <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:8px">
+      <div>
+        <div style="font-size:12px;color:var(--texto-suave)">${_esc(contrato.nombre)} › Cuota ${cuota.numero} · ${_alqFmtMes(cuota.mes)}</div>
+        <div style="font-size:11px;color:var(--texto-suave);margin-top:2px">${_esc(parte ? parte.nombre : '')}${parte && parte.cuit ? ' · ' + _esc(parte.cuit) : ''} · ${_esc(contrato.entidad)}</div>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap">
+        <span class="${badgeEstado}">${estado}</span>
+        ${falt.length ? `<span style="color:var(--rojo);font-size:12px;font-weight:600">Incompleta · falta${falt.length > 1 ? 'n' : ''} ${falt.length} documento${falt.length > 1 ? 's' : ''}</span>` : '<span style="color:var(--verde);font-size:12px;font-weight:600">✓ Completa</span>'}
+      </div>
+    </div>
+    <div style="display:flex;gap:24px;flex-wrap:wrap;margin-top:12px">
+      <div style="text-align:center">
+        <div style="font-size:11px;color:var(--texto-suave)">Kg</div>
+        <div style="font-size:18px;font-weight:700">${fmtNum(cuota.kg)}</div>
+      </div>
+      <div style="text-align:center">
+        <div style="font-size:11px;color:var(--texto-suave)">Índice (${_alqFmtMes(cuota.mes_indice)})</div>
+        <div style="font-size:18px;font-weight:700">${cuota.indice != null ? fmtNum(cuota.indice, 4) : '<span style="color:var(--texto-suave)">—</span>'}</div>
+      </div>
+      <div style="text-align:center">
+        <div style="font-size:11px;color:var(--texto-suave)">Total</div>
+        <div style="font-size:18px;font-weight:700">${cuota.total != null ? fmtPesos(cuota.total) : '<span style="color:var(--texto-suave)">—</span>'}</div>
+      </div>
+      <div style="text-align:center">
+        <div style="font-size:11px;color:var(--texto-suave)">Neto</div>
+        <div style="font-size:18px;font-weight:700;color:var(--bordo)">${cuota.neto != null ? fmtPesos(cuota.neto) : '<span style="color:var(--texto-suave)">—</span>'}</div>
+      </div>
+      ${cuota.neto != null && cuota.dolar ? `<div style="text-align:center">
+        <div style="font-size:11px;color:var(--texto-suave)">Neto USD</div>
+        <div style="font-size:18px;font-weight:700">U$D ${fmtNum(cuota.neto / cuota.dolar, 0)}</div>
+      </div>` : ''}
+    </div>
+  </div>`;
+
+  // Checklist
+  html += '<div class="card" style="padding:16px 20px"><h4 style="margin:0 0 12px;font-size:13px">Checklist de documentos</h4>';
+
+  const items = _alqChecklistItems(contrato, cuota, docs, indiceObj);
+  for (const item of items) {
+    html += _alqChecklistFila(item, contrato, cuota);
+  }
+  html += '</div>';
+
+  document.getElementById('alq-panel-ficha').innerHTML = html;
+}
+
+// Devuelve la lista de ítems del checklist según contrato
+function _alqChecklistItems(contrato, cuota, docs, indiceObj) {
+  const tiene = tipo => docs.find(d => d.tipo === tipo);
+  const esPaga = contrato.sentido === 'paga';
+  const items = [];
+
+  // Ítem 1: índice MAG (siempre)
+  items.push({
+    key: 'indice_mag',
+    titulo: `Índice MAG · ${_alqFmtMes(cuota.mes_indice)}`,
+    esDoc: false,
+    ok: cuota.indice != null,
+    detalle: cuota.indice != null
+      ? `${fmtNum(cuota.indice, 4)} $/kg · ${indiceObj ? _esc(indiceObj.fuente || '') : ''}`
+      : null,
+    urlCaptura: indiceObj ? indiceObj.captura_url : null,
+  });
+
+  if (esPaga) {
+    items.push({ key: 'liq_previa',  titulo: 'Liquidación previa',      esDoc: true, doc: tiene('liq_previa')  });
+    items.push({ key: 'factura',     titulo: 'Factura del locador',      esDoc: true, doc: tiene('factura')     });
+    if (contrato.requiere_retencion)
+      items.push({ key: 'retencion', titulo: 'Certificado de retención', esDoc: true, doc: tiene('retencion')  });
+    items.push({ key: 'liq_final',   titulo: 'Liquidación final',        esDoc: true, doc: tiene('liq_final')  });
+    // Comprobantes: puede haber varios
+    const comprobantes = docs.filter(d => d.tipo === 'comprobante');
+    items.push({ key: 'comprobante', titulo: 'Comprobante(s) de pago',   esDoc: true,
+      doc: comprobantes.length ? comprobantes[comprobantes.length - 1] : null,
+      todos: comprobantes });
+  } else {
+    items.push({ key: 'liq_previa',      titulo: 'Liquidación',               esDoc: true, doc: tiene('liq_previa') });
+    if (contrato.requiere_factura)
+      items.push({ key: 'factura_emitida', titulo: 'Factura emitida',           esDoc: true, doc: tiene('factura_emitida') });
+    const comprobantes = docs.filter(d => d.tipo === 'comprobante');
+    items.push({ key: 'comprobante', titulo: 'Comprobante(s) de cobro',         esDoc: true,
+      doc: comprobantes.length ? comprobantes[comprobantes.length - 1] : null,
+      todos: comprobantes });
+  }
+  return items;
+}
+
+function _alqChecklistFila(item, contrato, cuota) {
+  const cid = cuota.contrato_id;
+  const qid = cuota.id;
+
+  // Fila del índice MAG (no se sube, se toma de alquiler_indices)
+  if (!item.esDoc) {
+    const ok = item.ok;
+    return `
+    <div style="display:flex;align-items:flex-start;gap:12px;padding:10px 0;border-bottom:1px solid var(--gris-borde)">
+      <div style="width:22px;height:22px;border-radius:50%;background:${ok ? 'var(--verde,#2d7a1b)' : 'var(--rojo,#c0392b)'};color:white;display:flex;align-items:center;justify-content:center;font-size:12px;flex-shrink:0">${ok ? '✓' : '✕'}</div>
+      <div style="flex:1;min-width:0">
+        <div style="font-weight:600;font-size:13px">${item.titulo}</div>
+        ${ok
+          ? `<div style="font-size:12px;color:var(--texto-suave)">${item.detalle || ''}${item.urlCaptura ? ` · <a href="${item.urlCaptura}" target="_blank">Ver captura</a>` : ''}</div>`
+          : `<div style="font-size:12px;color:var(--rojo)">Sin índice cargado · <button class="btn-sm" onclick="alqSwitchTabYVolver('contratos')">Cargar índice de ${_alqFmtMes(cuota.mes_indice)}</button></div>`}
+      </div>
+    </div>`;
+  }
+
+  // Fila de documento(s)
+  const todos = item.todos || (item.doc ? [item.doc] : []);
+  const hayDocs = todos.length > 0;
+  const faltaEsteItem = !hayDocs;
+  const bgFila = faltaEsteItem ? 'background:var(--rojo-claro,#fde8e8);border-radius:8px;padding:10px;' : 'padding:10px 0;border-bottom:1px solid var(--gris-borde);';
+
+  let botonesCarga = '';
+  if (item.key === 'comprobante') {
+    // Siempre se puede agregar otro comprobante
+    botonesCarga = `<button class="btn-sm" onclick="alqSubirDoc('${cid}','${qid}','${item.key}')">+ Agregar comprobante</button>`;
+  } else if (faltaEsteItem) {
+    botonesCarga = `<button class="btn-sm" onclick="alqSubirDoc('${cid}','${qid}','${item.key}')">Subir</button>`;
+  } else {
+    botonesCarga = `<button class="btn-sm" onclick="alqSubirDoc('${cid}','${qid}','${item.key}',true)">Reemplazar</button>`;
+  }
+
+  let docsHTML = '';
+  for (const d of todos) {
+    const nombre = _esc(d.nombre || d.tipo);
+    const fecha  = d.fecha ? ` · ${fmtFecha(d.fecha)}` : '';
+    const monto  = d.monto != null ? ` · ${fmtPesos(d.monto)}` : '';
+    docsHTML += `<div style="font-size:12px;margin-top:4px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+      <span>${nombre}${fecha}${monto}</span>
+      ${d.archivo_url ? `<a href="${d.archivo_url}" target="_blank" class="btn-sm">Ver</a>
+        <a href="${d.archivo_url}" download="${_esc(d.nombre || d.tipo + '.pdf')}" class="btn-sm">Descargar</a>` : ''}
+      <button class="btn-sm btn-danger" onclick="alqBorrarDoc('${d.id}','${qid}')">Borrar</button>
+    </div>`;
+  }
+
+  return `
+  <div style="${bgFila}display:flex;align-items:flex-start;gap:12px;margin-bottom:4px">
+    <div style="width:22px;height:22px;border-radius:50%;background:${hayDocs ? 'var(--verde,#2d7a1b)' : 'var(--rojo,#c0392b)'};color:white;display:flex;align-items:center;justify-content:center;font-size:12px;flex-shrink:0;margin-top:2px">${hayDocs ? '✓' : '✕'}</div>
+    <div style="flex:1;min-width:0">
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px">
+        <span style="font-weight:600;font-size:13px;${faltaEsteItem ? 'color:var(--rojo)' : ''}">${item.titulo}</span>
+        <div style="display:flex;gap:6px;flex-wrap:wrap">${botonesCarga}</div>
+      </div>
+      ${docsHTML}
+    </div>
+  </div>`;
+}
+
+// Volver a contratos y abrir pestaña de índices
+function alqSwitchTabYVolver(tab) {
+  alqVolverDesFicha();
+  const btn = document.querySelector(`#alq-tabs .alq-tab:first-child`);
+  alqSwitchTab(tab, btn);
+}
+
+// ── Subida de documento ────────────────────────────────────────────────────────
+async function alqSubirDoc(cid, qid, tipo, esReemplazo) {
+  if (esReemplazo && !confirm('¿Reemplazar el documento ya cargado?')) return;
+
+  // Modal de subida
+  const titulo = {
+    liq_previa:      'Liquidación previa',
+    factura:         'Factura del locador',
+    factura_emitida: 'Factura emitida',
+    retencion:       'Certificado de retención',
+    liq_final:       'Liquidación final',
+    comprobante:     'Comprobante de pago/cobro',
+  }[tipo] || tipo;
+
+  const html = `
+  <div id="alq-modal-doc" class="modal-overlay" onclick="if(event.target===this)alqCerrarModalDoc()">
+    <div class="modal-box" style="max-width:480px">
+      <div class="modal-header">
+        <h3>Subir · ${titulo}</h3>
+        <button class="modal-close" onclick="alqCerrarModalDoc()">✕</button>
+      </div>
+      <div id="alq-doc-body" style="padding:16px;display:flex;flex-direction:column;gap:10px">
+        <div class="form-row">
+          <label>Archivo (PDF o imagen)</label>
+          <input id="alqdoc-file" type="file" accept="image/*,.pdf" onchange="alqdocFileChange(this,'${tipo}','${cid}','${qid}')">
+          <div id="alqdoc-ia-status" style="font-size:12px;color:var(--texto-suave);margin-top:4px"></div>
+        </div>
+        <div id="alqdoc-campos"></div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:4px">
+          <button class="btn-secondary" onclick="alqCerrarModalDoc()">Cancelar</button>
+          <button id="alqdoc-btn-guardar" class="btn-primary" onclick="alqGuardarDoc('${cid}','${qid}','${tipo}')">Guardar</button>
+        </div>
+      </div>
+    </div>
+  </div>`;
+  document.body.insertAdjacentHTML('beforeend', html);
+  _alqDocDatos = {}; // reset datos IA
+}
+
+let _alqDocDatos = {};
+
+async function alqdocFileChange(input, tipo, cid, qid) {
+  const file = input.files[0];
+  if (!file) return;
+  const st = document.getElementById('alqdoc-ia-status');
+  const campos = document.getElementById('alqdoc-campos');
+
+  // Tipos con procesamiento IA
+  const usaIA = ['factura', 'factura_emitida', 'retencion'].includes(tipo);
+
+  if (!usaIA) {
+    // Comprobante y liquidaciones: solo fecha + importe opcional
+    campos.innerHTML = _alqDocCamposManuales(tipo);
+    st.textContent = '';
+    return;
+  }
+
+  if (file.size > 3.5 * 1024 * 1024) {
+    st.innerHTML = `<span style="color:var(--rojo)">⚠ Archivo de ${(file.size/1048576).toFixed(1)} MB — máximo 3,5 MB. Cargá los datos a mano.</span>`;
+    campos.innerHTML = _alqDocCamposManualesTopo(tipo);
+    return;
+  }
+
+  st.textContent = '🤖 La IA está leyendo el documento…';
+  campos.innerHTML = '';
+  document.getElementById('alqdoc-btn-guardar').disabled = true;
+
+  try {
+    const cuota = _alqFicha.cuota;
+    let datos;
+    if (tipo === 'factura' || tipo === 'factura_emitida') {
+      datos = await extraerDocIA(file,
+        `Sos un asistente contable. Leé esta factura y extraé: número, fecha, CUIT del emisor, razón social del emisor, importe total (sin IVA), IVA, importe total con IVA, período que abarca. Devolvé SOLO este JSON: {"numero":"","fecha":"DD/MM/YYYY","cuit_emisor":"","razon_social":"","subtotal":0,"iva":0,"total":0,"periodo":""}`,
+        'Extraé los datos de esta factura.');
+    } else { // retencion
+      datos = await extraerDocIA(file,
+        `Sos un asistente contable. Leé este certificado de retención y extraé: número de certificado, fecha, régimen de retención, importe retenido, CUIT del agente de retención, razón social del agente. Devolvé SOLO este JSON: {"numero":"","fecha":"DD/MM/YYYY","regimen":"","importe":0,"cuit_agente":"","razon_agente":""}`,
+        'Extraé los datos del certificado de retención.');
+    }
+    _alqDocDatos = datos;
+    st.innerHTML = '<span style="color:var(--verde)">✓ Documento leído</span>';
+    campos.innerHTML = _alqDocCamposConIA(tipo, datos, cuota);
+  } catch(e) {
+    st.innerHTML = `<span style="color:var(--rojo)">⚠ ${_esc(e.message)} — completá los datos a mano.</span>`;
+    campos.innerHTML = _alqDocCamposManualesTopo(tipo);
+  }
+  document.getElementById('alqdoc-btn-guardar').disabled = false;
+}
+
+function _alqDocCamposConIA(tipo, datos, cuota) {
+  if (tipo === 'factura' || tipo === 'factura_emitida') {
+    const totalIA = Number(datos.total) || 0;
+    const totalCuota = cuota.total || 0;
+    const diff = Math.abs(totalIA - totalCuota);
+    const avisoImporte = diff > 1
+      ? `<div style="color:var(--rojo);font-size:12px;margin-top:4px">⚠ Importe IA ${fmtPesos(totalIA)} ≠ total cuota ${fmtPesos(totalCuota)} (diferencia ${fmtPesos(diff)}). Verificá antes de guardar.</div>` : '';
+    return `
+    <div class="form-row"><label>N° factura</label><input id="alqdoc-numero" value="${_esc(datos.numero||'')}" style="width:100%"></div>
+    <div class="form-row"><label>Fecha</label><input id="alqdoc-fecha" type="date" value="${parseFechaIA(datos.fecha||'')}" style="width:100%"></div>
+    <div class="form-row"><label>CUIT emisor</label><input id="alqdoc-cuit" value="${_esc(datos.cuit_emisor||'')}" style="width:100%"></div>
+    <div class="form-row"><label>Razón social</label><input id="alqdoc-rs" value="${_esc(datos.razon_social||'')}" style="width:100%"></div>
+    <div class="form-row"><label>Importe total</label><input id="alqdoc-monto" type="number" step="0.01" value="${datos.total||''}" style="width:100%">${avisoImporte}</div>`;
+  } else { // retencion
+    return `
+    <div class="form-row"><label>N° certificado</label><input id="alqdoc-numero" value="${_esc(datos.numero||'')}" style="width:100%"></div>
+    <div class="form-row"><label>Fecha</label><input id="alqdoc-fecha" type="date" value="${parseFechaIA(datos.fecha||'')}" style="width:100%"></div>
+    <div class="form-row"><label>Régimen</label><input id="alqdoc-regimen" value="${_esc(datos.regimen||'')}" style="width:100%"></div>
+    <div class="form-row"><label>Importe retenido</label><input id="alqdoc-monto" type="number" step="0.01" value="${datos.importe||''}" style="width:100%"></div>`;
+  }
+}
+
+function _alqDocCamposManualesTopo(tipo) {
+  if (tipo === 'factura' || tipo === 'factura_emitida') {
+    return `
+    <div class="form-row"><label>N° factura</label><input id="alqdoc-numero" style="width:100%"></div>
+    <div class="form-row"><label>Fecha</label><input id="alqdoc-fecha" type="date" style="width:100%"></div>
+    <div class="form-row"><label>CUIT emisor</label><input id="alqdoc-cuit" style="width:100%"></div>
+    <div class="form-row"><label>Razón social</label><input id="alqdoc-rs" style="width:100%"></div>
+    <div class="form-row"><label>Importe total</label><input id="alqdoc-monto" type="number" step="0.01" style="width:100%"></div>`;
+  } else if (tipo === 'retencion') {
+    return `
+    <div class="form-row"><label>N° certificado</label><input id="alqdoc-numero" style="width:100%"></div>
+    <div class="form-row"><label>Fecha</label><input id="alqdoc-fecha" type="date" style="width:100%"></div>
+    <div class="form-row"><label>Régimen</label><input id="alqdoc-regimen" style="width:100%"></div>
+    <div class="form-row"><label>Importe retenido</label><input id="alqdoc-monto" type="number" step="0.01" style="width:100%"></div>`;
+  }
+  return _alqDocCamposManuales(tipo);
+}
+
+function _alqDocCamposManuales(tipo) {
+  if (tipo === 'comprobante') {
+    const ultimoDolar = localStorage.getItem('dolar_cotiz') || '';
+    return `
+    <div class="form-row"><label>Fecha de pago</label><input id="alqdoc-fecha" type="date" style="width:100%"></div>
+    <div class="form-row"><label>Importe pagado</label><input id="alqdoc-monto" type="number" step="0.01" style="width:100%"></div>
+    <div class="form-row"><label>Dólar BNA vendedor (referencia)</label><input id="alqdoc-dolar" type="number" step="0.01" value="${_esc(ultimoDolar)}" style="width:100%" placeholder="opcional"></div>`;
+  }
+  // liq_previa, liq_final
+  return `<div class="form-row"><label>Fecha</label><input id="alqdoc-fecha" type="date" style="width:100%"></div>`;
+}
+
+function alqCerrarModalDoc() {
+  const m = document.getElementById('alq-modal-doc');
+  if (m) m.remove();
+  _alqDocDatos = {};
+}
+
+async function alqGuardarDoc(cid, qid, tipo) {
+  const fileEl = document.getElementById('alqdoc-file');
+  const file = fileEl ? fileEl.files[0] : null;
+
+  let archivo_url = null;
+  if (file) {
+    archivo_url = await subirArchivo(file, `alquileres/${cid}/${qid}`);
+    if (!archivo_url) return showToast('Error al subir el archivo', 'error');
+  }
+
+  const numero  = document.getElementById('alqdoc-numero')  ? document.getElementById('alqdoc-numero').value.trim()  : null;
+  const fechaEl = document.getElementById('alqdoc-fecha');
+  const fecha   = fechaEl ? fechaEl.value || null : null;
+  const montoEl = document.getElementById('alqdoc-monto');
+  const monto   = montoEl ? (parseFloat(montoEl.value) || null) : null;
+  const regimenEl = document.getElementById('alqdoc-regimen');
+  const regimen = regimenEl ? regimenEl.value.trim() : null;
+  const cuitEl  = document.getElementById('alqdoc-cuit');
+  const rsEl    = document.getElementById('alqdoc-rs');
+
+  // Datos extra que guardamos en jsonb `datos`
+  const datos = { ...(_alqDocDatos || {}) };
+  if (cuitEl)   datos.cuit_emisor   = cuitEl.value.trim();
+  if (rsEl)     datos.razon_social  = rsEl.value.trim();
+  if (regimen)  datos.regimen       = regimen;
+  if (numero)   datos.numero        = numero;
+
+  const docData = {
+    cuota_id:    qid,
+    tipo,
+    archivo_url,
+    nombre:      file ? file.name : (numero || tipo),
+    numero:      numero || null,
+    fecha:       fecha || null,
+    monto:       monto,
+    datos:       Object.keys(datos).length ? datos : null,
+  };
+
+  // Para retención: congelar índice/total y actualizar retencion/neto en cuota
+  if (tipo === 'retencion' && monto) {
+    const cuota = _alqFicha.cuota;
+    const contrato = _alqFicha.contrato;
+
+    // Verificar que el índice exista antes de congelar
+    const indiceObj = _alqIndices.find(x => x.mes === cuota.mes_indice);
+    if (!indiceObj && cuota.indice == null) {
+      showToast('⚠ No hay índice cargado para este mes. Cargá primero el índice MAG.', 'error');
+      return;
+    }
+    const indice = cuota.indice != null ? cuota.indice : (indiceObj ? indiceObj.promedio : null);
+    const total  = cuota.total  != null ? cuota.total  : totalCuota(cuota.kg, indice);
+    const neto   = netoCuota(total, monto);
+    await sb('PATCH', 'alquiler_cuotas', { retencion: monto, neto, indice, total }, `?id=eq.${qid}`);
+    _alqFicha.cuota = { ..._alqFicha.cuota, retencion: monto, neto, indice, total };
+  }
+
+  // Para liq_previa: congelar índice y total si no estaban
+  if (tipo === 'liq_previa') {
+    const cuota = _alqFicha.cuota;
+    if (cuota.indice == null) {
+      const indiceObj = _alqIndices.find(x => x.mes === cuota.mes_indice);
+      if (!indiceObj) {
+        showToast('⚠ No hay índice cargado para este mes. No se puede congelar el total. Cargá el índice MAG primero.', 'error');
+        return;
+      }
+      const indice = indiceObj.promedio;
+      const total  = totalCuota(cuota.kg, indice);
+      const neto   = netoCuota(total, cuota.retencion);
+      await sb('PATCH', 'alquiler_cuotas', { indice, total, neto }, `?id=eq.${qid}`);
+      _alqFicha.cuota = { ..._alqFicha.cuota, indice, total, neto };
+    }
+  }
+
+  // Para comprobante: registrar dólar y verificar si ya cubre el neto
+  if (tipo === 'comprobante') {
+    const dolarEl = document.getElementById('alqdoc-dolar');
+    const dolar = dolarEl ? (parseFloat(dolarEl.value) || null) : null;
+    if (dolar) {
+      localStorage.setItem('dolar_cotiz', String(dolar));
+      await sb('PATCH', 'alquiler_cuotas', { dolar }, `?id=eq.${qid}`);
+      _alqFicha.cuota = { ..._alqFicha.cuota, dolar };
+    }
+
+    // Verificar suma de comprobantes vs neto
+    const docsExistentes = await sb('GET', 'alquiler_documentos', '', `?cuota_id=eq.${qid}&tipo=eq.comprobante`) || [];
+    const sumaActual = docsExistentes.reduce((s, d) => s + (d.monto || 0), 0) + (monto || 0);
+    const neto = _alqFicha.cuota.neto;
+    if (neto != null && Math.abs(sumaActual - neto) > 1) {
+      showToast(`⚠ Suma de comprobantes ${fmtPesos(sumaActual)} ≠ neto ${fmtPesos(neto)}`, 'info');
+    } else if (neto != null && monto) {
+      // Marcar fecha_pago
+      if (fecha) {
+        await sb('PATCH', 'alquiler_cuotas', { fecha_pago: fecha }, `?id=eq.${qid}`);
+        _alqFicha.cuota = { ..._alqFicha.cuota, fecha_pago: fecha };
+      }
+    }
+  }
+
+  const r = await sb('POST', 'alquiler_documentos', docData);
+  if (!r || !r[0]) return showToast('Error al guardar el documento', 'error');
+
+  showToast('Documento guardado', 'ok');
+  alqCerrarModalDoc();
+
+  // Recargar documentos y rerenderizar la ficha
+  _alqFicha.docs = await sb('GET', 'alquiler_documentos', '', `?cuota_id=eq.${qid}&order=created_at.asc`) || [];
+  _alqFicha.indiceObj = _alqIndices.find(x => x.mes === _alqFicha.cuota.mes_indice) || null;
+  _alqRenderFicha();
+}
+
+// ── Borrar documento ───────────────────────────────────────────────────────────
+async function alqBorrarDoc(docId, qid) {
+  if (!confirm('¿Borrar este documento? (el archivo en Storage no se borra en esta fase)')) return;
+  await sb('DELETE', 'alquiler_documentos', '', `?id=eq.${docId}`);
+  showToast('Documento borrado', 'ok');
+  _alqFicha.docs = await sb('GET', 'alquiler_documentos', '', `?cuota_id=eq.${qid}&order=created_at.asc`) || [];
+  _alqRenderFicha();
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────────

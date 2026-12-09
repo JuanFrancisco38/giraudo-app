@@ -1,6 +1,7 @@
 // Tests de cálculos de alquileres
 // Ejecutar: node tests/test_alquileres.js
-const { kgCuota, mesCuota, mesIndice, campania, totalCuota, netoCuota, generarCuotas } =
+const { kgCuota, mesCuota, mesIndice, campania, totalCuota, netoCuota, generarCuotas,
+  estadoCuota, faltantes } =
   require('../js/contabilidad/alquileres_calc.js');
 
 let passed = 0, failed = 0;
@@ -49,6 +50,43 @@ console.log('\n── campaña ──');
 assert('sep 2026 → 2026/27', campania('2026-09-01'), '2026/27');
 assert('jun 2027 → 2026/27', campania('2027-06-01'), '2026/27');
 assert('jul 2027 → 2027/28', campania('2027-07-01'), '2027/28');
+
+// ── estadoCuota y faltantes ───────────────────────────────────────────────────
+const azContr = {
+  sentido: 'paga', requiere_factura: true, requiere_retencion: true
+};
+const azCuotaDic = { indice: 4165.759, total: 28952025.05, retencion: 1735105.50,
+  neto: 27216919.55, fecha_pago: null };
+const azCuotaDicSinIndice = { indice: null, total: null, retencion: null,
+  neto: null, fecha_pago: null };
+
+console.log('\n── estadoCuota ──');
+assert('sin docs → Pendiente',
+  estadoCuota(azContr, azCuotaDic, []), 'Pendiente');
+assert('solo liq_previa → Liquidada',
+  estadoCuota(azContr, azCuotaDic, [{tipo:'liq_previa'}]), 'Liquidada');
+assert('liq_previa + factura → Facturada',
+  estadoCuota(azContr, azCuotaDic, [{tipo:'liq_previa'},{tipo:'factura'}]), 'Facturada');
+assert('+ retencion → Con retención',
+  estadoCuota(azContr, azCuotaDic,
+    [{tipo:'liq_previa'},{tipo:'factura'},{tipo:'retencion'}]), 'Con retención');
+assert('+ fecha_pago → Pagada',
+  estadoCuota(azContr, {...azCuotaDic, fecha_pago:'2027-01-15'},
+    [{tipo:'liq_previa'},{tipo:'factura'},{tipo:'retencion'},{tipo:'liq_final'},{tipo:'comprobante'}]),
+  'Pagada');
+
+console.log('\n── faltantes ──');
+// Azcona dic con 4 primeros docs: liq_previa, factura, retencion, liq_final
+const docs4 = [{tipo:'liq_previa'},{tipo:'factura'},{tipo:'retencion'},{tipo:'liq_final'}];
+assert('Azcona dic 4 docs → estado Con retención',
+  estadoCuota(azContr, azCuotaDic, docs4), 'Con retención');
+assert('Azcona dic 4 docs → faltantes [comprobante]',
+  faltantes(azContr, azCuotaDic, docs4), ['comprobante']);
+assert('sin índice suma indice_mag a faltantes',
+  faltantes(azContr, azCuotaDicSinIndice, []).includes('indice_mag'), true);
+assert('contrato cobra sin requiere_factura no incluye factura_emitida',
+  faltantes({sentido:'cobra', requiere_factura:false}, {indice:1, fecha_pago:null}, [])
+    .includes('factura_emitida'), false);
 
 console.log(`\n${passed} pasados · ${failed} fallidos`);
 if (failed) process.exit(1);
