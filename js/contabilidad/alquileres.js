@@ -1133,7 +1133,13 @@ async function alqGuardarDoc(cid, qid, tipo) {
   if (tipo !== 'comprobante') {
     const existentes = await sb('GET', 'alquiler_documentos', '', `?cuota_id=eq.${qid}&tipo=eq.${tipo}`) || [];
     if (existentes.length) {
-      const r = await sb('PATCH', 'alquiler_documentos', docData, `?id=eq.${existentes[0].id}&select=*`);
+      // Si no se eligió archivo nuevo, no pisar archivo_url ni nombre del original
+      const patchData = { ...docData };
+      if (!file) {
+        delete patchData.archivo_url;
+        delete patchData.nombre;
+      }
+      const r = await sb('PATCH', 'alquiler_documentos', patchData, `?id=eq.${existentes[0].id}&select=*`);
       docGuardado = r && r[0] ? r[0] : existentes[0];
     }
   }
@@ -1159,8 +1165,7 @@ async function alqGuardarDoc(cid, qid, tipo) {
     cuotaPatch.total  = cuota.total  != null ? cuota.total  : totalCuota(cuota.kg, cuotaPatch.indice);
     cuotaPatch.retencion = monto;
     cuotaPatch.neto   = netoCuota(cuotaPatch.total, monto);
-    // Recalcular fecha_pago con la nueva retención (#4)
-    Object.assign(cuotaPatch, await _alqRecalcFechaPago(qid, cuota, cuotaPatch.neto, fecha));
+    Object.assign(cuotaPatch, await _alqRecalcFechaPago(qid, cuota, cuotaPatch.neto, null));
   }
 
   if (tipo === 'comprobante') {
@@ -1213,7 +1218,8 @@ async function alqBorrarDoc(docId, qid) {
   if (!confirm('¿Borrar este documento? (el archivo en Storage no se borra en esta fase)')) return;
 
   const doc = _alqFicha.docs.find(d => d.id === docId);
-  await sb('DELETE', 'alquiler_documentos', '', `?id=eq.${docId}`);
+  const delOk = await sb('DELETE', 'alquiler_documentos', '', `?id=eq.${docId}`);
+  if (delOk === null) return toast('Error al borrar el documento', 'var(--rojo)');
 
   // Recalcular cuota según el tipo borrado
   const cuota = _alqFicha.cuota;
