@@ -1065,10 +1065,12 @@ function _alqChecklistFila(item, contrato, cuota) {
     const fechaFmt = d.fecha ? ` · ${fmtFecha(d.fecha)}` : '';
     const montoFmt = d.monto != null ? ` · ${fmtPesos(d.monto)}` : '';
     const descarga = d.archivo_url ? `${d.archivo_url}${d.archivo_url.includes('?') ? '&' : '?'}download=${encodeURIComponent(d.nombre || (d.tipo + '.pdf'))}` : null;
+    const esComprobante = d.tipo === 'comprobante';
     docsHTML += `<div style="font-size:12px;margin-top:4px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
       <span>${nombre}${nroDoc}${fechaFmt}${montoFmt}</span>
       ${d.archivo_url ? `<a href="${d.archivo_url}" target="_blank" class="btn-sm">Ver</a>
         <a href="${descarga}" target="_blank" class="btn-sm">Descargar</a>` : ''}
+      ${esComprobante ? `<button class="btn-sm" onclick="alqEditarComprobante('${d.id}','${qid}')">Editar</button>` : ''}
       <button class="btn-sm btn-danger" onclick="alqBorrarDoc('${d.id}','${qid}')">Borrar</button>
     </div>`;
   }
@@ -1228,10 +1230,21 @@ function _alqDocCamposManualesTopo(tipo) {
 function _alqDocCamposManuales(tipo) {
   if (tipo === 'comprobante') {
     const ultimoDolar = localStorage.getItem('dolar_cotiz') || '';
+    const minFecha    = _alqFechaMinComprobante();
+    const neto        = _alqFicha ? _alqFicha.cuota.neto : null;
     return `
-    <div class="form-row"><label>Fecha de pago</label><input id="alqdoc-fecha" type="date" style="width:100%"></div>
-    <div class="form-row"><label>Importe pagado</label><input id="alqdoc-monto" type="number" step="0.01" style="width:100%"></div>
-    <div class="form-row"><label>Dólar BNA vendedor (referencia)</label><input id="alqdoc-dolar" type="number" step="0.01" value="${_esc(ultimoDolar)}" style="width:100%" placeholder="opcional"></div>`;
+    <div class="form-row"><label>Fecha de pago</label>
+      <input id="alqdoc-fecha" type="date" ${minFecha ? `min="${minFecha}"` : ''} style="width:100%">
+      ${minFecha ? `<div style="font-size:11px;color:var(--texto-suave);margin-top:2px">No anterior a la fecha de factura (${minFecha})</div>` : ''}
+    </div>
+    <div class="form-row"><label>Importe pagado</label>
+      <input id="alqdoc-monto" type="number" step="0.01" style="width:100%"
+        oninput="alqdocValidarMontoComprobante(this,${neto != null ? neto : 'null'})">
+      <div id="alqdoc-monto-aviso" style="font-size:12px;margin-top:4px"></div>
+    </div>
+    <div class="form-row"><label>Dólar BNA vendedor (referencia)</label>
+      <input id="alqdoc-dolar" type="number" step="0.01" value="${_esc(ultimoDolar)}" style="width:100%" placeholder="opcional">
+    </div>`;
   }
   // liq_previa, liq_final
   return `<div class="form-row"><label>Fecha</label><input id="alqdoc-fecha" type="date" style="width:100%"></div>`;
@@ -1241,6 +1254,104 @@ function alqCerrarModalDoc() {
   const m = document.getElementById('alq-modal-doc');
   if (m) m.remove();
   _alqDocDatos = {};
+}
+
+// Editar importe/fecha de un comprobante ya cargado (sin re-subir el archivo)
+function alqEditarComprobante(docId, qid) {
+  const doc   = _alqFicha.docs.find(d => d.id === docId);
+  const cuota = _alqFicha.cuota;
+  if (!doc) return;
+
+  const ultimoDolar = localStorage.getItem('dolar_cotiz') || '';
+  const neto  = cuota.neto;
+  const minFecha = _alqFechaMinComprobante();
+
+  const html = `
+  <div id="alq-modal-doc" class="modal-overlay" onclick="if(event.target===this)alqCerrarModalDoc()">
+    <div class="modal-box" style="max-width:420px">
+      <div class="modal-header">
+        <h3>Editar comprobante</h3>
+        <button class="modal-close" onclick="alqCerrarModalDoc()">✕</button>
+      </div>
+      <div style="padding:16px;display:flex;flex-direction:column;gap:10px">
+        <div class="form-row"><label>Fecha de pago</label>
+          <input id="alqdoc-fecha" type="date" value="${doc.fecha || ''}" ${minFecha ? `min="${minFecha}"` : ''} style="width:100%">
+        </div>
+        <div class="form-row"><label>Importe pagado</label>
+          <input id="alqdoc-monto" type="number" step="0.01" value="${doc.monto != null ? doc.monto : ''}" style="width:100%"
+            oninput="alqdocValidarMontoComprobante(this,${neto != null ? neto : 'null'})">
+          <div id="alqdoc-monto-aviso" style="font-size:12px;margin-top:4px"></div>
+        </div>
+        <div class="form-row"><label>Dólar BNA vendedor (referencia)</label>
+          <input id="alqdoc-dolar" type="number" step="0.01" value="${_esc(ultimoDolar)}" style="width:100%" placeholder="opcional">
+        </div>
+        <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:4px">
+          <button class="btn-secondary" onclick="alqCerrarModalDoc()">Cancelar</button>
+          <button class="btn-primary" onclick="alqGuardarDocEdicion('${docId}','${qid}')">Guardar</button>
+        </div>
+      </div>
+    </div>
+  </div>`;
+  document.body.insertAdjacentHTML('beforeend', html);
+}
+
+// Guarda solo fecha/monto/dolar en un comprobante existente (sin archivo)
+async function alqGuardarDocEdicion(docId, qid) {
+  const fechaEl = document.getElementById('alqdoc-fecha');
+  const montoEl = document.getElementById('alqdoc-monto');
+  const dolarEl = document.getElementById('alqdoc-dolar');
+  const fecha   = fechaEl ? fechaEl.value || null : null;
+  const monto   = montoEl ? (parseFloat(montoEl.value) || null) : null;
+  const dolar   = dolarEl ? (parseFloat(dolarEl.value) || null) : null;
+
+  const patch = {};
+  if (fecha !== undefined) patch.fecha = fecha;
+  if (monto !== null)      patch.monto = monto;
+
+  await sb('PATCH', 'alquiler_documentos', patch, `?id=eq.${docId}`);
+
+  if (dolar) localStorage.setItem('dolar_cotiz', String(dolar));
+
+  const cuota     = _alqFicha.cuota;
+  const cuotaPatch = {};
+  if (dolar) cuotaPatch.dolar = dolar;
+  const netoRef = cuota.neto;
+  Object.assign(cuotaPatch, await _alqRecalcFechaPago(qid, cuota, netoRef, fecha));
+  if (netoRef != null && cuotaPatch._sumaCierra === false) {
+    toast(`⚠ Suma de comprobantes ≠ neto ${fmtPesos(netoRef)}`);
+  }
+  delete cuotaPatch._sumaCierra;
+  if (Object.keys(cuotaPatch).length) {
+    await sb('PATCH', 'alquiler_cuotas', cuotaPatch, `?id=eq.${qid}`);
+    _alqFicha.cuota = { ..._alqFicha.cuota, ...cuotaPatch };
+  }
+
+  alqCerrarModalDoc();
+  _alqFicha.docs = await sb('GET', 'alquiler_documentos', '', `?cuota_id=eq.${qid}&order=created_at.asc`) || [];
+  await _alqSincronizarBoleta(_alqFicha.cuota, _alqFicha.contrato, _alqFicha.docs);
+  toast('Comprobante actualizado');
+  _alqRenderFicha();
+}
+
+// Devuelve la fecha mínima válida para un comprobante: fecha de la factura o null
+function _alqFechaMinComprobante() {
+  if (!_alqFicha) return null;
+  const docFact = _alqFicha.docs.find(d => d.tipo === 'factura' || d.tipo === 'factura_emitida');
+  return docFact && docFact.fecha ? docFact.fecha.slice(0, 10) : null;
+}
+
+// Validación en tiempo real del importe del comprobante
+function alqdocValidarMontoComprobante(input, netoRef) {
+  const aviso = document.getElementById('alqdoc-monto-aviso');
+  if (!aviso) return;
+  const v = parseFloat(input.value);
+  if (netoRef && !isNaN(v) && v > 0 && v < netoRef * 0.01) {
+    input.style.borderColor = 'var(--rojo)';
+    aviso.innerHTML = `<span style="color:var(--rojo)">⚠ ¿Seguro? El neto de la cuota es ${fmtPesos(netoRef)}</span>`;
+  } else {
+    input.style.borderColor = '';
+    aviso.textContent = '';
+  }
 }
 
 async function alqGuardarDoc(cid, qid, tipo) {
