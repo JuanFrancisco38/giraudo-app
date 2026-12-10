@@ -760,7 +760,7 @@ function _alqRenderFicha() {
     <button class="btn-sm" onclick="alqVolverDesFicha()">← Volver</button>
     <span style="flex:1"></span>
     <button id="alq-btn-gen-previa" class="btn-sm btn-outline" onclick="alqGenerarLiquidacion('previa')">Generar liquidación previa</button>
-    <button id="alq-btn-gen-final"  class="btn-sm btn-outline" onclick="alqGenerarLiquidacion('final')">Generar liquidación final</button>
+    ${contrato.sentido !== 'cobra' ? '<button id="alq-btn-gen-final" class="btn-sm btn-outline" onclick="alqGenerarLiquidacion(\'final\')">Generar liquidación final</button>' : ''}
   </div>
   <div class="card" style="padding:16px 20px;margin-bottom:16px">
     <div style="display:flex;justify-content:space-between;align-items:flex-start;flex-wrap:wrap;gap:8px">
@@ -841,6 +841,8 @@ function _alqChecklistItems(contrato, cuota, docs, indiceObj) {
       todos: comprobantes });
   } else {
     items.push({ key: 'liq_previa',      titulo: 'Liquidación',               esDoc: true, doc: tiene('liq_previa') });
+    if (tiene('liq_final'))
+      items.push({ key: 'liq_final',     titulo: 'Liquidación final',          esDoc: true, doc: tiene('liq_final') });
     if (contrato.requiere_factura)
       items.push({ key: 'factura_emitida', titulo: 'Factura emitida',           esDoc: true, doc: tiene('factura_emitida') });
     const comprobantes = docs.filter(d => d.tipo === 'comprobante');
@@ -1421,10 +1423,13 @@ async function alqGenerarLiquidacion(tipoLiq) {
       if (!r || !r[0]) throw new Error('Error al registrar el documento');
     }
 
-    toast('Liquidación ' + tipoLiq + ' generada');
     _alqFicha.docs = await sb('GET', 'alquiler_documentos', '', '?cuota_id=eq.' + cuotaFinal.id + '&order=created_at.asc') || [];
     _alqFicha.indiceObj = _alqIndices.find(x => x.mes === _alqFicha.cuota.mes_indice) || null;
     _alqRenderFicha();
+    const filaLabel = tipoLiq === 'previa'
+      ? (contrato.sentido === 'cobra' ? 'Liquidación' : 'Liquidación previa')
+      : 'Liquidación final';
+    toast('Liquidación guardada en el checklist como “' + filaLabel + '”');
 
   } catch(e) {
     toast('Error al generar: ' + e.message, 'var(--rojo)');
