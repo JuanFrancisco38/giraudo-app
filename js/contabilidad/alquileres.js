@@ -1316,9 +1316,9 @@ async function alqGenerarLiquidacion(tipoLiq) {
   const { contrato, cuota, docs, indiceObj } = _alqFicha;
   const esPaga = contrato.sentido === 'paga';
 
-  // Validar índice
-  const indiceRef = cuota.indice != null ? cuota.indice : (indiceObj ? indiceObj.promedio : null);
-  if (indiceRef == null) {
+  // Validar índice disponible (congelado o en la tabla de índices)
+  const _indiceDisp = cuota.indice != null || _alqIndices.some(x => x.mes === cuota.mes_indice);
+  if (!_indiceDisp) {
     toast('Cargá primero el índice de ' + _alqFmtMes(cuota.mes_indice), 'var(--rojo)');
     return;
   }
@@ -1345,15 +1345,20 @@ async function alqGenerarLiquidacion(tipoLiq) {
   if (btn) { btn.disabled = true; btn.textContent = 'Generando...'; }
 
   try {
-    // Congelar índice/total en PREVIA si aún no estaban
-    if (tipoLiq === 'previa' && cuota.indice == null) {
-      const indice = indiceObj.promedio;
+    // Congelar índice/total si aún no estaban (tanto previa como final)
+    if (cuota.indice == null) {
+      const idx = _alqIndices.find(x => x.mes === cuota.mes_indice);
+      if (!idx) throw new Error('Sin índice para ' + _alqFmtMes(cuota.mes_indice));
+      const indice = idx.promedio;
       const total  = totalCuota(cuota.kg, indice);
       const neto   = netoCuota(total, cuota.retencion);
       await sb('PATCH', 'alquiler_cuotas', { indice, total, neto }, '?id=eq.' + cuota.id);
       _alqFicha.cuota = { ..._alqFicha.cuota, indice, total, neto };
+      _alqFicha.indiceObj = idx;
     }
     const cuotaFinal = _alqFicha.cuota;
+    if (!(cuotaFinal.total > 0))
+      throw new Error('El total de la cuota es cero o no está calculado');
 
     // Cuotas de la misma campaña
     const todasCuotas = await sb('GET', 'alquiler_cuotas', '', '?contrato_id=eq.' + contrato.id + '&order=numero.asc') || [];
@@ -1551,7 +1556,9 @@ function _alqPdfFoot(doc, tipoLiq) {
   doc.line(_PDF_M, y - 5, _PDF_M + _PDF_CW, y - 5);
   doc.setFontSize(7); doc.setFont('Helvetica', 'normal'); doc.setTextColor(_PDF_SUAVE);
   doc.text('Grupo Giraudo · Giraudo SH', _PDF_M, y - 2);
-  const labelDer = tipoLiq === 'final' ? 'Liquidación final - neto de retenciones' : 'Liquidación previa';
+  const labelDer = tipoLiq === 'final'
+    ? 'Liquidación final – neto de retenciones'
+    : (datos.contrato.sentido === 'cobra' ? 'Liquidación de cobro' : 'Liquidación previa');
   doc.text(labelDer, _PDF_M + _PDF_CW, y - 2, { align: 'right' });
 }
 

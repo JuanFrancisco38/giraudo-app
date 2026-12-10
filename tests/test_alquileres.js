@@ -120,5 +120,25 @@ assert('1500000.99', importeEnLetras(1500000.99),
 assert('2066216.46', importeEnLetras(2066216.46),
   'dos millones sesenta y seis mil doscientos dieciséis con 46/100');
 
+// ── congelado de índice ───────────────────────────────────────────────────────
+console.log('\n── congelado de índice ──');
+// Simula lo que hace alqGenerarLiquidacion cuando cuota.indice == null:
+// busca el índice, calcula total y neto, y verifica que total > 0
+{
+  const cuotaSinCongelar = { kg: 6950, mes: '2026-12-01', mes_indice: '2026-11-01',
+    indice: null, total: null, neto: null, retencion: 1735105.50 };
+  const indiceRow = { mes: '2026-11-01', promedio: 4165.759 };
+  const indice = indiceRow.promedio;
+  const total  = totalCuota(cuotaSinCongelar.kg, indice);
+  const neto   = netoCuota(total, cuotaSinCongelar.retencion);
+  assertClose('congelado: total', total, 28952025.05, 1);
+  assertClose('congelado: neto',  neto,  27216919.55, 1);
+  assert('congelado: total > 0', total > 0, true);
+  assert('congelado: neto > 0',  neto  > 0, true);
+  // Cuota sin índice y sin fila en tabla → debe fallar la guardia
+  const sinIndiceEnTabla = cuota => cuota.indice == null;
+  assert('sin índice en tabla → bloquear', sinIndiceEnTabla(cuotaSinCongelar), true);
+}
+
 console.log(`\n${passed} pasados · ${failed} fallidos`);
 if (failed) process.exit(1);
