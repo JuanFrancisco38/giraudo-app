@@ -1418,6 +1418,11 @@ async function alqBorrarDoc(docId, qid) {
   _alqFicha.docs = await sb('GET', 'alquiler_documentos', '', `?cuota_id=eq.${qid}&order=created_at.asc`) || [];
   _alqFicha.indiceObj = _alqIndices.find(x => x.mes === _alqFicha.cuota.mes_indice) || null;
 
+  // Si se borró un comprobante, re-sincronizar boleta para actualizar estado pago/cobro
+  if (doc && doc.tipo === 'comprobante') {
+    await _alqSincronizarBoleta(_alqFicha.cuota, _alqFicha.contrato, _alqFicha.docs);
+  }
+
   toast('Documento borrado');
   _alqRenderFicha();
 }
@@ -1429,7 +1434,7 @@ async function alqBorrarDoc(docId, qid) {
 // Crea o actualiza la boleta de Facturas Recibidas/Emitidas para esta cuota.
 // Llama a armarBoletaDeAlquiler() (pure, en alquileres_calc.js).
 async function _alqSincronizarBoleta(cuota, contrato, docs) {
-  const docFact = docs.find(d => d.tipo === 'factura');
+  const docFact = docs.find(d => d.tipo === 'factura' || d.tipo === 'factura_emitida');
   if (!docFact) return;
 
   // Monto: importe confirmado en el doc, con cuota.total solo como respaldo
@@ -1482,8 +1487,7 @@ async function _alqSincronizarBoleta(cuota, contrato, docs) {
     const d0 = new Date(fechaDoc).getTime();
     boletaDup = todasBoletas.find(b => {
       try {
-        const o = JSON.parse(b.observaciones || '{}');
-        if (o.categoria !== 'Arrendamientos Rurales') return false;
+        if (b.categoria !== 'Arrendamientos Rurales') return false;
         const diff = Math.abs(new Date(b.fecha).getTime() - d0) / 86400000;
         return diff <= 3 && Math.abs((b.monto || 0) - monto) < 1;
       } catch (e) { return false; }
