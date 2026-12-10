@@ -83,7 +83,7 @@ function _alqRenderResumenCamp(el, contratos, cuotas, docs, camps, campSel) {
   // Faltantes solo para cuotas cuyo mes ya llegó
   const hoy = new Date();
   const mesHoyStr = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-01`;
-  const faltantesVencidas = r.cuotasFaltantes.filter(x => x.cuota.mes <= mesHoyStr);
+  const faltantesVencidas = r.cuotasFaltantes.filter(x => x.cuota.mes < mesHoyStr);
 
   // Cuotas de este mes y el próximo
   const mesProxStr = (() => {
@@ -193,7 +193,7 @@ function _alqRenderResumenCamp(el, contratos, cuotas, docs, camps, campSel) {
       ${faltantesVencidas.length ? `
         <div style="margin-top:8px;padding:8px 10px;background:var(--bordo-claro);border-radius:6px;font-size:12px">
           ⚠ Documentos faltantes en ${faltantesVencidas.length} cuota${faltantesVencidas.length > 1 ? 's' : ''} vencida${faltantesVencidas.length > 1 ? 's' : ''}:
-          ${faltantesVencidas.map(x => `<strong>${_esc(x.contrato.nombre)}</strong> c${x.cuota.numero}: <span style="color:var(--rojo)">${x.faltantes.join(', ')}</span>`).join(' · ')}
+          ${faltantesVencidas.map(x => `<strong>${_esc(x.contrato.nombre)}</strong> c${x.cuota.numero}: <span style="color:var(--rojo)">${x.faltantes.map(_alqNombreFaltante).join(', ')}</span>`).join(' · ')}
         </div>` : ''}
     </div>
 
@@ -916,6 +916,7 @@ function _alqRenderFicha() {
   <div style="margin-bottom:16px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
     <button class="btn-sm" onclick="alqVolverDesFicha()">← Volver</button>
     <span style="flex:1"></span>
+    <button class="btn-sm" onclick="alqSincronizarFicha()" title="Regularizar boleta y retención para esta cuota">↻ Sincronizar</button>
     <button id="alq-btn-gen-previa" class="btn-sm btn-outline" onclick="alqGenerarLiquidacion('previa')">Generar liquidación previa</button>
     ${contrato.sentido !== 'cobra' ? '<button id="alq-btn-gen-final" class="btn-sm btn-outline" onclick="alqGenerarLiquidacion(\'final\')">Generar liquidación final</button>' : ''}
   </div>
@@ -1086,6 +1087,18 @@ function _alqChecklistFila(item, contrato, cuota) {
       ${docsHTML}
     </div>
   </div>`;
+}
+
+// Regularizar boleta y retención de la ficha abierta (para datos cargados antes de Fase D)
+async function alqSincronizarFicha() {
+  if (!_alqFicha) return;
+  const { cuota, contrato, docs } = _alqFicha;
+  await _alqSincronizarBoleta(cuota, contrato, docs);
+  await _alqSincronizarRetencion(cuota, contrato, docs);
+  // Recargar docs para reflejar boleta_id/retencion_id recién asociados
+  _alqFicha.docs = await sb('GET', 'alquiler_documentos', '', `?cuota_id=eq.${cuota.id}&order=created_at.asc`) || [];
+  toast('Sincronizado con Facturas y Retenciones');
+  _alqRenderFicha();
 }
 
 // Volver a contratos y abrir pestaña de índices
@@ -1479,11 +1492,9 @@ async function alqGuardarDoc(cid, qid, tipo) {
   _alqFicha.docs = await sb('GET', 'alquiler_documentos', '', `?cuota_id=eq.${qid}&order=created_at.asc`) || [];
   _alqFicha.indiceObj = _alqIndices.find(x => x.mes === _alqFicha.cuota.mes_indice) || null;
 
-  // Fase D: sincronizar boleta y retención
+  // Fase D: sincronizar boleta y retención (idempotente — siempre)
   await _alqSincronizarBoleta(_alqFicha.cuota, _alqFicha.contrato, _alqFicha.docs);
-  if (tipo === 'retencion') {
-    await _alqSincronizarRetencion(_alqFicha.cuota, _alqFicha.contrato, _alqFicha.docs);
-  }
+  await _alqSincronizarRetencion(_alqFicha.cuota, _alqFicha.contrato, _alqFicha.docs);
 
   toast('Documento guardado');
   alqCerrarModalDoc();
@@ -1591,8 +1602,15 @@ async function _alqSincronizarBoleta(cuota, contrato, docs) {
     boletaData.observaciones = JSON.stringify(obsObj);
   }
 
-  // Buscar boleta_id ya asociado al doc de factura
-  const boletaId = docFact.boleta_id || null;
+  // Buscar boleta_id: en el doc, o buscar por alquiler_cuota_id en boletas (anti-duplicado)
+  let boletaId = docFact.boleta_id || null;
+  if (!boletaId) {
+    const existing = await sb('GET', 'boletas', '', `?observaciones=like.*"alquiler_cuota_id":"${cuota.id}"*&limit=1`) || [];
+    if (existing.length) {
+      boletaId = existing[0].id;
+      await sb('PATCH', 'alquiler_documentos', { boleta_id: boletaId }, `?id=eq.${docFact.id}`);
+    }
+  }
 
   if (boletaId) {
     await sb('PATCH', 'boletas', boletaData, `?id=eq.${boletaId}`);
@@ -1653,7 +1671,15 @@ async function _alqSincronizarRetencion(cuota, contrato, docs) {
   // parte: buscar por contrato.parte_id
   const parte = _alqPartes ? _alqPartes.find(p => p.id === contrato.parte_id) : null;
 
-  const retId = docRet.retencion_id || null;
+  // Anti-duplicado: si el doc no tiene retencion_id, buscar por alquiler_cuota_id
+  let retId = docRet.retencion_id || null;
+  if (!retId) {
+    const existentes = await sb('GET', 'retenciones', '', `?alquiler_cuota_id=eq.${cuota.id}&sentido=eq.practicada`) || [];
+    if (existentes.length) {
+      retId = existentes[0].id;
+      await sb('PATCH', 'alquiler_documentos', { retencion_id: retId }, `?id=eq.${docRet.id}`);
+    }
+  }
 
   const retData = {
     fecha:            docRet.fecha || cuota.mes,
@@ -1754,7 +1780,7 @@ function _alqRenderRetPracticadasCamp(bloque, retenciones, cuotasMap, camps, cam
       ? `<a href="${_esc(r.archivo_url)}" target="_blank" class="btn-sm">Ver</a>`
       : `<span style="color:var(--rojo);font-size:11px">Falta certificado</span>`;
     return `<tr>
-      <td>${r.fecha ? r.fecha.slice(0, 10) : '—'}</td>
+      <td>${r.fecha ? fmtFecha(r.fecha) : '—'}</td>
       <td>${_esc(r.contraparte || '—')}${r.cuit_contraparte ? `<br><span style="font-size:11px;color:var(--texto-suave)">${_esc(r.cuit_contraparte)}</span>` : ''}</td>
       <td>${origenHtml}</td>
       <td>${certHtml}</td>
@@ -1806,6 +1832,19 @@ async function alqAbrirFichaDesdeCuota(cuotaId) {
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
+const _ALQ_NOMBRES_FALTANTE = {
+  indice_mag:      'Índice MAG',
+  liq_previa:      'Liquidación previa',
+  factura:         'Factura del locador',
+  factura_emitida: 'Factura emitida',
+  retencion:       'Certificado de retención',
+  liq_final:       'Liquidación final',
+  comprobante:     'Comprobante de pago',
+};
+function _alqNombreFaltante(key) {
+  return _ALQ_NOMBRES_FALTANTE[key] || key;
+}
+
 function _alqFmtMes(mesStr) {
   if (!mesStr) return '—';
   const meses = ['ene','feb','mar','abr','may','jun','jul','ago','sep','oct','nov','dic'];
