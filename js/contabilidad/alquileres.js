@@ -1733,19 +1733,26 @@ function _alqArmarCuerpo(doc, datos) {
   }
   const letrasLines = doc.splitTextToSize(letras, CW);
   doc.text(letrasLines, M, y);
-  y += letrasLines.length * 4 + 4;
+  y += letrasLines.length * 4 + 3;
 
   // ── 7. Respaldo del índice ────────────────────────────────────────────────────
-  // Intentar que respaldo + tabla de cuotas queden en la misma página
-  const _altCaptura = capturaDataUrl ? 42 + 4 + 10 + 3 : (22);
-  const _altTablaCuotas = 5 + TH + (cuotasCampania.length * TH) + 20;
-  addPageIfNeeded(_altCaptura + _altTablaCuotas);
+  // Altura real del bloque según tipo de captura
+  // imagen: 5(título) + (imgH+4)(marco) + 2×3.5+3=10(fuente) = imgH+19
+  // PDF/sin: 5 + 14 + 10 = 29
+  const MAX_W = _PDF_CW, MAX_H = 38;
+  let _rImgH = MAX_H;
+  if (capturaDataUrl && capturaW > 0 && capturaH > 0) {
+    const sc = Math.min(MAX_W / capturaW, MAX_H / capturaH);
+    _rImgH = capturaH * sc;
+  }
+  const _altRespaldo = capturaDataUrl ? (5 + _rImgH + 4 + 10) : 29;
+  addPageIfNeeded(_altRespaldo);
+
   doc.setFont('Helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(_PDF_BORDO);
   doc.text('Respaldo del índice utilizado', M, y); y += 5;
 
   if (capturaDataUrl) {
-    const MAX_W = CW, MAX_H = 42;
-    let imgW = MAX_W, imgH = MAX_H;
+    let imgW = MAX_W, imgH = _rImgH;
     if (capturaW > 0 && capturaH > 0) {
       const sc = Math.min(MAX_W / capturaW, MAX_H / capturaH);
       imgW = capturaW * sc; imgH = capturaH * sc;
@@ -1790,6 +1797,9 @@ function _alqArmarCuerpo(doc, datos) {
   }
 
   // ── 8. Tabla cuotas de la campaña ─────────────────────────────────────────────
+  // Altura: 5(título) + TH(encabezado) + n×TH(filas) + 3 + 7(nota 2 líneas)
+  const _altTabla = 5 + TH * (cuotasCampania.length + 1) + 10;
+  addPageIfNeeded(_altTabla);
   doc.setFont('Helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(_PDF_BORDO);
   doc.text('Cuotas de la campaña ' + _alqPdfCampania(cuota.mes), M, y); y += 5;
 
