@@ -44,38 +44,141 @@ function _alqRenderTabs() {
   else _alqRenderResumen();
 }
 
-// ── Resumen (placeholder fase A) ───────────────────────────────────────────────
+// ── Resumen campaña (Fase D) ───────────────────────────────────────────────────
 async function _alqRenderResumen() {
   const el = document.getElementById('alq-panel-resumen');
   if (!el) return;
-  // Mes local sin toISOString para evitar corrimiento de zona horaria
+  el.innerHTML = '<p style="padding:24px;color:var(--texto-suave)">Cargando…</p>';
+
+  // Determinar campaña actual
   const hoy = new Date();
-  const mesHoy = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-01`;
-  const cuotas = await sb('GET', 'alquiler_cuotas', '',
-    '?order=mes.asc&mes=gte.' + mesHoy + '&limit=20&select=*,alquiler_contratos(nombre,sentido)');
-  if (!cuotas || !cuotas.length) {
-    el.innerHTML = '<p style="color:var(--texto-suave);padding:24px">Sin cuotas cargadas todavía. Cargá contratos en la pestaña correspondiente.</p>';
+  const campActual = campania(`${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-01`);
+
+  // Cargar todos los datos
+  const [contratos, todasCuotas, todosDocs] = await Promise.all([
+    sb('GET', 'alquiler_contratos', '', '?activo=eq.true&order=nombre.asc') || [],
+    sb('GET', 'alquiler_cuotas', '', '?order=mes.asc') || [],
+    sb('GET', 'alquiler_documentos', '', '?order=created_at.asc') || [],
+  ]);
+
+  if (!contratos || !todasCuotas) {
+    el.innerHTML = '<p style="color:var(--rojo);padding:24px">Error al cargar datos.</p>';
     return;
   }
+
+  // Campañas disponibles (de las cuotas)
+  const camps = [...new Set((todasCuotas || []).map(q => campania(q.mes)))].sort().reverse();
+  if (!camps.length) {
+    el.innerHTML = '<p style="color:var(--texto-suave);padding:24px">Sin cuotas cargadas.</p>';
+    return;
+  }
+  const campSel = camps.includes(campActual) ? campActual : camps[0];
+
+  _alqRenderResumenCamp(el, contratos, todasCuotas, todosDocs, camps, campSel);
+}
+
+function _alqRenderResumenCamp(el, contratos, cuotas, docs, camps, campSel) {
+  const r = resumenCampania(contratos, cuotas, docs, campSel);
+
+  const fila = (c, q) => {
+    const docsCuota = docs.filter(d => d.cuota_id === q.id);
+    const estado    = estadoCuota(c, q, docsCuota);
+    const f         = faltantes(c, q, docsCuota);
+    const badgeEst  = estado === 'Pagada'      ? 'badge-verde'
+                    : estado === 'Liquidada'   ? 'badge-verde'
+                    : estado === 'Con retención' ? 'badge-naranja'
+                    : estado === 'Facturada'   ? 'badge-naranja'
+                    : estado === 'Liquidada (previa)' ? 'badge-naranja'
+                    : 'badge-gris';
+    return `<tr>
+      <td>${_esc(c.nombre)}</td>
+      <td><span class="badge-${c.sentido === 'paga' ? 'rojo' : 'verde'}">${c.sentido === 'paga' ? 'Paga' : 'Cobra'}</span></td>
+      <td style="text-align:center">${q.numero}</td>
+      <td>${_alqFmtMes(q.mes)}</td>
+      <td style="text-align:right">${q.kg != null ? fmtNum(q.kg) : '—'}</td>
+      <td style="text-align:right">${q.total != null ? fmtPesos(q.total) : '<span style="color:var(--texto-suave)">sin índice</span>'}</td>
+      <td style="text-align:right">${q.neto != null ? fmtPesos(q.neto) : '—'}</td>
+      <td style="text-align:right">${q.retencion != null ? fmtPesos(q.retencion) : '—'}</td>
+      <td><span class="${badgeEst}">${estado}</span>${f.length ? `<br><span style="font-size:10px;color:var(--rojo)">Falta: ${f.join(', ')}</span>` : ''}</td>
+      <td style="text-align:center;color:var(--texto-suave);font-size:12px">${q.fecha_pago ? q.fecha_pago.slice(0, 10) : '—'}</td>
+    </tr>`;
+  };
+
+  const campOptions = camps.map(c =>
+    `<option value="${_esc(c)}"${c === campSel ? ' selected' : ''}>${_esc(c)}</option>`
+  ).join('');
+
+  const cuotasFiltradas = cuotas.filter(q => campania(q.mes) === campSel);
+  const contratosMap = {};
+  contratos.forEach(c => { contratosMap[c.id] = c; });
+
+  const filas = cuotasFiltradas.map(q => {
+    const c = contratosMap[q.contrato_id];
+    return c ? fila(c, q) : '';
+  }).join('');
+
   el.innerHTML = `
-    <div style="padding:4px 0 12px;font-size:13px;color:var(--texto-suave)">Vista completa disponible en la fase D. Próximas cuotas:</div>
-    <table class="tabla-base" style="width:100%">
-      <thead><tr>
-        <th>Contrato</th><th>Sentido</th><th>N°</th><th>Mes</th><th>Campaña</th><th>Kg</th><th>Total</th><th>Estado</th>
-      </tr></thead>
-      <tbody>
-        ${cuotas.map(c => `<tr>
-          <td>${_esc(c.alquiler_contratos ? c.alquiler_contratos.nombre : '—')}</td>
-          <td><span class="badge-${c.alquiler_contratos && c.alquiler_contratos.sentido === 'paga' ? 'rojo' : 'verde'}">${c.alquiler_contratos ? c.alquiler_contratos.sentido : '—'}</span></td>
-          <td>${c.numero}</td>
-          <td>${_alqFmtMes(c.mes)}</td>
-          <td>${c.campania || '—'}</td>
-          <td style="text-align:right">${fmtNum(c.kg)}</td>
-          <td style="text-align:right">${c.total != null ? fmtPesos(c.total) : '<span style="color:var(--texto-suave)">sin índice</span>'}</td>
-          <td>${c.fecha_pago ? '<span class="badge-verde">Pagada</span>' : (c.total != null ? '<span class="badge-naranja">Pendiente</span>' : '<span class="badge-gris">Sin liquidar</span>')}</td>
-        </tr>`).join('')}
-      </tbody>
-    </table>`;
+    <div style="display:flex;align-items:center;gap:12px;margin-bottom:14px">
+      <label style="font-size:13px;font-weight:600;color:var(--texto-suave)">Campaña:</label>
+      <select class="form-control" style="width:120px;font-size:13px" onchange="_alqCambiarCampResumen(this.value)">
+        ${campOptions}
+      </select>
+    </div>
+
+    <div class="resumen-box" style="margin-bottom:16px">
+      <h4 style="margin:0 0 10px;font-size:13px">📊 Resumen campaña ${_esc(campSel)}</h4>
+      <div class="resumen-grid">
+        <div class="resumen-item">
+          <div class="ri-label">Pagado (neto)</div>
+          <div class="ri-value">${fmtPesos(r.pagado)}</div>
+        </div>
+        <div class="resumen-item">
+          <div class="ri-label">Por pagar</div>
+          <div class="ri-value" style="${r.porPagar > 0 ? 'color:var(--rojo)' : ''}">${fmtPesos(r.porPagar)}</div>
+        </div>
+        <div class="resumen-item">
+          <div class="ri-label">Por cobrar</div>
+          <div class="ri-value" style="${r.porCobrar > 0 ? 'color:var(--verde)' : ''}">${fmtPesos(r.porCobrar)}</div>
+        </div>
+        <div class="resumen-item">
+          <div class="ri-label">Retenciones sufridas</div>
+          <div class="ri-value">${fmtPesos(r.retenciones)}</div>
+        </div>
+      </div>
+      ${r.cuotasFaltantes.length ? `
+        <div style="margin-top:8px;padding:8px 10px;background:var(--bordo-claro);border-radius:6px;font-size:12px">
+          ⚠ Documentos faltantes en ${r.cuotasFaltantes.length} cuota${r.cuotasFaltantes.length > 1 ? 's' : ''}:
+          ${r.cuotasFaltantes.map(x => `<strong>${_esc(x.contrato.nombre)}</strong> c${x.cuota.numero}: ${x.faltantes.join(', ')}`).join(' · ')}
+        </div>` : ''}
+    </div>
+
+    <div class="card">
+      <div class="card-header"><h3>Detalle por cuota — ${_esc(campSel)}</h3></div>
+      <div class="table-wrap">
+        <table class="tabla-base" style="width:100%">
+          <thead><tr>
+            <th>Contrato</th><th>Sentido</th><th>N°</th><th>Mes</th>
+            <th style="text-align:right">Kg</th>
+            <th style="text-align:right">Total</th>
+            <th style="text-align:right">Neto</th>
+            <th style="text-align:right">Retención</th>
+            <th>Estado</th>
+            <th style="text-align:center">Fecha pago</th>
+          </tr></thead>
+          <tbody>${filas || '<tr><td colspan="10" style="text-align:center;color:var(--texto-suave)">Sin cuotas en esta campaña</td></tr>'}</tbody>
+        </table>
+      </div>
+    </div>`;
+
+  // Guardar datos en el DOM para el selector de campaña
+  el._alqResumenData = { contratos, cuotas, docs, camps };
+}
+
+function _alqCambiarCampResumen(camp) {
+  const el = document.getElementById('alq-panel-resumen');
+  if (!el || !el._alqResumenData) return;
+  const { contratos, cuotas, docs, camps } = el._alqResumenData;
+  _alqRenderResumenCamp(el, contratos, cuotas, docs, camps, camp);
 }
 
 // ── Contratos ─────────────────────────────────────────────────────────────────
@@ -1194,10 +1297,18 @@ async function alqGuardarDoc(cid, qid, tipo) {
     _alqFicha.cuota = { ..._alqFicha.cuota, ...cuotaPatch };
   }
 
-  toast('Documento guardado');
-  alqCerrarModalDoc();
+  // Recargar docs antes de sincronizar (necesita boleta_id/retencion_id actualizados)
   _alqFicha.docs = await sb('GET', 'alquiler_documentos', '', `?cuota_id=eq.${qid}&order=created_at.asc`) || [];
   _alqFicha.indiceObj = _alqIndices.find(x => x.mes === _alqFicha.cuota.mes_indice) || null;
+
+  // Fase D: sincronizar boleta y retención
+  await _alqSincronizarBoleta(_alqFicha.cuota, _alqFicha.contrato, _alqFicha.docs);
+  if (tipo === 'retencion') {
+    await _alqSincronizarRetencion(_alqFicha.cuota, _alqFicha.contrato, _alqFicha.docs);
+  }
+
+  toast('Documento guardado');
+  alqCerrarModalDoc();
   _alqRenderFicha();
 }
 
@@ -1248,10 +1359,104 @@ async function alqBorrarDoc(docId, qid) {
     _alqFicha.cuota = { ..._alqFicha.cuota, ...patch };
   }
 
-  toast('Documento borrado');
   _alqFicha.docs = await sb('GET', 'alquiler_documentos', '', `?cuota_id=eq.${qid}&order=created_at.asc`) || [];
   _alqFicha.indiceObj = _alqIndices.find(x => x.mes === _alqFicha.cuota.mes_indice) || null;
+
+  // Fase D: re-sincronizar boleta (puede haber quedado huérfana o necesitar update)
+  await _alqSincronizarBoleta(_alqFicha.cuota, _alqFicha.contrato, _alqFicha.docs);
+  if (doc && doc.tipo === 'retencion') {
+    await _alqSincronizarRetencion(_alqFicha.cuota, _alqFicha.contrato, _alqFicha.docs);
+  }
+
+  toast('Documento borrado');
   _alqRenderFicha();
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// FASE D — Enganche con Facturas, Retenciones, Proyecciones
+// ══════════════════════════════════════════════════════════════════════════════
+
+// Crea o actualiza la boleta de Facturas Recibidas/Emitidas para esta cuota.
+// Llama a armarBoletaDeAlquiler() (pure, en alquileres_calc.js).
+async function _alqSincronizarBoleta(cuota, contrato, docs) {
+  // Solo si hay factura confirmada
+  const docFact = docs.find(d => d.tipo === 'factura');
+  if (!docFact) return;
+
+  const total = cuota.total;
+  if (!total) return;
+
+  // Buscar el doc existente en alquiler_documentos con boleta_id
+  const docConBoleta = docs.find(d => d.boleta_id);
+  const boletaId = docConBoleta ? docConBoleta.boleta_id : null;
+
+  // Armar datos de la boleta
+  const partes = _alqPartes ? _alqPartes.filter(p => p.contrato_id === contrato.id) : [];
+  const parte = partes.length ? partes[0] : null;
+
+  const datosFactura = {
+    numero: docFact.numero || null,
+    fecha:  docFact.fecha  || cuota.mes,
+    monto:  total,
+  };
+  const archivo_url = docFact.archivo_url || null;
+
+  const boletaData = armarBoletaDeAlquiler(contrato, cuota, parte, datosFactura, archivo_url);
+
+  if (boletaId) {
+    // Actualizar boleta existente
+    await sb('PATCH', 'boletas', boletaData, `?id=eq.${boletaId}`);
+    // Sincronizar pago según fecha_pago de cuota
+    const obs = JSON.parse(boletaData.observaciones);
+    if (cuota.fecha_pago) {
+      obs[contrato.sentido === 'paga' ? 'pago' : 'cobro'] =
+        contrato.sentido === 'paga' ? 'Paga' : 'Cobrada';
+      await sb('PATCH', 'boletas', { observaciones: JSON.stringify(obs) }, `?id=eq.${boletaId}`);
+    }
+  } else {
+    // Crear boleta nueva
+    const r = await sb('POST', 'boletas', boletaData);
+    if (!r || !r[0]) return;
+    const nuevaBoletaId = r[0].id;
+    // Asociar boleta_id al doc de factura
+    await sb('PATCH', 'alquiler_documentos', { boleta_id: nuevaBoletaId }, `?id=eq.${docFact.id}`);
+  }
+}
+
+// Crea o actualiza la fila en retenciones para la retención de esta cuota.
+async function _alqSincronizarRetencion(cuota, contrato, docs) {
+  if (contrato.sentido !== 'paga') return;
+  const docRet = docs.find(d => d.tipo === 'retencion');
+  if (!docRet || !cuota.retencion) return;
+
+  const docConRet = docs.find(d => d.retencion_id);
+  const retId = docConRet ? docConRet.retencion_id : null;
+
+  const partes = _alqPartes ? _alqPartes.filter(p => p.contrato_id === contrato.id) : [];
+  const parte  = partes.length ? partes[0] : null;
+
+  const retData = {
+    fecha:            docRet.fecha || cuota.mes,
+    tipo:             'Ret. IVA',
+    origen:           'Alquiler',
+    monto:            cuota.retencion,
+    comprobante:      docRet.numero || null,
+    observaciones:    `Cuota ${cuota.numero} – ${contrato.nombre}`,
+    sentido:          'sufrida',
+    contraparte:      parte ? parte.nombre : contrato.entidad,
+    cuit_contraparte: parte ? parte.cuit : null,
+    archivo_url:      docRet.archivo_url || null,
+    alquiler_cuota_id: cuota.id,
+  };
+
+  if (retId) {
+    await sb('PATCH', 'retenciones', retData, `?id=eq.${retId}`);
+  } else {
+    const r = await sb('POST', 'retenciones', retData);
+    if (!r || !r[0]) return;
+    const nuevaRetId = r[0].id;
+    await sb('PATCH', 'alquiler_documentos', { retencion_id: nuevaRetId }, `?id=eq.${docRet.id}`);
+  }
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────────

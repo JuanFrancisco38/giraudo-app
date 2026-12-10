@@ -183,9 +183,137 @@ function importeEnLetras(n) {
   return entStr + ' con ' + String(cents).padStart(2, '0') + '/100';
 }
 
+// ── Formato campaña corto (p.ej. 2026/27) ─────────────────────────────────────
+function campaniaCort(mesStr) {
+  const c = campania(mesStr); // '2026/27' ya
+  return c;
+}
+
+// ── Último día del mes ─────────────────────────────────────────────────────────
+function ultimoDiaMes(mesStr) {
+  // '2026-11-01' → '2026-11-30'
+  const [a, m] = mesStr.split('-');
+  const d = new Date(parseInt(a), parseInt(m), 0).getDate();
+  return `${a}-${m}-${String(d).padStart(2, '0')}`;
+}
+
+// ── Nombre de mes + año completos (para concepto) ─────────────────────────────
+const _MESES_ESP = ['enero','febrero','marzo','abril','mayo','junio',
+  'julio','agosto','septiembre','octubre','noviembre','diciembre'];
+function mesLargo(mesStr) {
+  const [a, m] = mesStr.split('-');
+  return _MESES_ESP[parseInt(m) - 1] + ' ' + a;
+}
+
+// ── armarBoletaDeAlquiler ──────────────────────────────────────────────────────
+// Devuelve el objeto `data` listo para sb('POST', 'boletas', data).
+// No hace red ni DOM.
+function armarBoletaDeAlquiler(contrato, cuota, parte, datosFactura, archivo_url) {
+  const esPaga = contrato.sentido === 'paga';
+  const mes    = mesLargo(cuota.mes);
+  const camp   = campaniaCort(cuota.mes);         // '2026/27'
+  const vto    = ultimoDiaMes(cuota.mes);         // último día del mes de la cuota
+  const monto  = datosFactura.monto;
+  const concepto = `Alquiler ${contrato.nombre} – cuota ${cuota.numero} ${mes}`;
+
+  if (esPaga) {
+    return {
+      fecha:      datosFactura.fecha || cuota.mes.slice(0, 10),
+      proveedor:  parte ? parte.nombre : contrato.entidad,
+      concepto,
+      campo:      contrato.campo || null,
+      monto,
+      categoria:  'Arrendamientos Rurales',
+      archivo_url,
+      observaciones: JSON.stringify({
+        tipo_factura:       'recibida',
+        firma:              contrato.entidad,
+        vencimiento:        vto,
+        cuit_proveedor:     parte ? parte.cuit : null,
+        numero_comprobante: datosFactura.numero || null,
+        tipo_cambio:        0,
+        campania:           camp,
+        pago:               'Impaga',
+        cantidad:           1,
+        unidad:             'cuota',
+        subtotal:           monto,
+        pct_iva:            0,
+        iva:                0,
+        destino:            '',
+        alquiler_cuota_id:  cuota.id,
+      }),
+    };
+  } else {
+    // cobra con requiere_factura: factura emitida
+    return {
+      fecha:      datosFactura.fecha || cuota.mes.slice(0, 10),
+      proveedor:  parte ? parte.nombre : contrato.entidad,
+      concepto,
+      campo:      contrato.campo || null,
+      monto,
+      categoria:  concepto,
+      archivo_url,
+      observaciones: JSON.stringify({
+        tipo_factura:       'emitida',
+        firma:              contrato.entidad,
+        vencimiento:        vto,
+        cuit_cliente:       parte ? parte.cuit : null,
+        numero_comprobante: datosFactura.numero || null,
+        tipo_cambio:        0,
+        campania:           camp,
+        cobro:              'Pendiente',
+        cantidad:           1,
+        unidad:             'cuota',
+        subtotal:           monto,
+        pct_iva:            0,
+        iva:                0,
+        destino:            '',
+        alquiler_cuota_id:  cuota.id,
+      }),
+    };
+  }
+}
+
+// ── resumenCampania ────────────────────────────────────────────────────────────
+// Pure: contratos[], cuotas[], docs[] (todos), campStr '2026/27'
+// Devuelve { pagado, porPagar, porCobrar, retenciones, cuotasFaltantes[] }
+function resumenCampania(contratos, cuotas, docs, campStr) {
+  const contratosMap = {};
+  contratos.forEach(c => { contratosMap[c.id] = c; });
+
+  let pagado = 0, porPagar = 0, porCobrar = 0, retenciones = 0;
+  const cuotasFaltantes = [];
+
+  cuotas.forEach(cuota => {
+    if (campania(cuota.mes) !== campStr) return;
+    const contrato = contratosMap[cuota.contrato_id];
+    if (!contrato) return;
+    const docsCuota = docs.filter(d => d.cuota_id === cuota.id);
+    const estado = estadoCuota(contrato, cuota, docsCuota);
+
+    if (contrato.sentido === 'paga') {
+      if (estado === 'Pagada') {
+        pagado += cuota.neto || cuota.total || 0;
+      } else if (cuota.total != null) {
+        porPagar += cuota.neto != null ? cuota.neto : cuota.total;
+      }
+      retenciones += cuota.retencion || 0;
+    } else {
+      if (estado !== 'Pagada' && cuota.total != null) {
+        porCobrar += cuota.total;
+      }
+    }
+
+    const f = faltantes(contrato, cuota, docsCuota);
+    if (f.length) cuotasFaltantes.push({ contrato, cuota, faltantes: f });
+  });
+
+  return { pagado, porPagar, porCobrar, retenciones, cuotasFaltantes };
+}
+
 // ── Export (node o browser) ───────────────────────────────────────────────────
 if (typeof module !== 'undefined') {
   module.exports = { kgCuota, mesCuota, mesIndice, campania, totalCuota, netoCuota,
     generarCuotas, sumarMeses, fmtPesos, CUIT_GIRAUDO_SH, estadoCuota, faltantes,
-    importeEnLetras };
+    importeEnLetras, ultimoDiaMes, mesLargo, armarBoletaDeAlquiler, resumenCampania };
 }

@@ -1,7 +1,8 @@
 // Tests de cálculos de alquileres
 // Ejecutar: node tests/test_alquileres.js
 const { kgCuota, mesCuota, mesIndice, campania, totalCuota, netoCuota, generarCuotas,
-  estadoCuota, faltantes, importeEnLetras } =
+  estadoCuota, faltantes, importeEnLetras,
+  ultimoDiaMes, mesLargo, armarBoletaDeAlquiler, resumenCampania } =
   require('../js/contabilidad/alquileres_calc.js');
 
 let passed = 0, failed = 0;
@@ -138,6 +139,87 @@ console.log('\n── congelado de índice ──');
   // Cuota sin índice y sin fila en tabla → debe fallar la guardia
   const sinIndiceEnTabla = cuota => cuota.indice == null;
   assert('sin índice en tabla → bloquear', sinIndiceEnTabla(cuotaSinCongelar), true);
+}
+
+// ── armarBoletaDeAlquiler ─────────────────────────────────────────────────────
+console.log('\n── armarBoletaDeAlquiler ──');
+{
+  const contrato = { id: 'c1', nombre: 'Pastaje lotes 1 y 2', sentido: 'paga',
+    entidad: 'Giraudo SH', campo: 'Pastaje', cantidad_cuotas: 4,
+    kg_por_ha: 100, hectareas: 278, base: 'anual', meses_entre_cuotas: 3 };
+  const cuota = { id: 'q1', contrato_id: 'c1', numero: 2, mes: '2026-12-01',
+    mes_indice: '2026-11-01', indice: 4165.759, kg: 6950,
+    total: 28952025.05, retencion: 1735105.50, neto: 27216919.55 };
+  const parte = { nombre: 'Rodolfo Azcona', cuit: '20-12345678-9' };
+  const datosFactura = { numero: '00003-00000063', fecha: '2026-12-05', monto: 28952025.05 };
+
+  const b = armarBoletaDeAlquiler(contrato, cuota, parte, datosFactura, 'https://url/factura.pdf');
+  const obs = JSON.parse(b.observaciones);
+
+  assert('boleta: categoria', b.categoria, 'Arrendamientos Rurales');
+  assert('boleta: firma', obs.firma, 'Giraudo SH');
+  assert('boleta: pago', obs.pago, 'Impaga');
+  assert('boleta: campania', obs.campania, '2026/27');
+  assert('boleta: vencimiento', obs.vencimiento, '2026-12-31');
+  assert('boleta: numero_comprobante', obs.numero_comprobante, '00003-00000063');
+  assert('boleta: pct_iva', obs.pct_iva, 0);
+  assertClose('boleta: monto', b.monto, 28952025.05, 0.01);
+  assert('boleta: tipo_factura', obs.tipo_factura, 'recibida');
+  assert('boleta: alquiler_cuota_id', obs.alquiler_cuota_id, 'q1');
+}
+
+// ── resumenCampania ───────────────────────────────────────────────────────────
+console.log('\n── resumenCampania ──');
+{
+  const azconaC = { id: 'ca', nombre: 'Pastaje lotes 1 y 2', sentido: 'paga',
+    entidad: 'Giraudo SH', campo: 'Pastaje', requiere_factura: true, requiere_retencion: true,
+    kg_por_ha: 100, hectareas: 278, base: 'anual', meses_entre_cuotas: 3, cantidad_cuotas: 4,
+    indice_mes: 'anterior' };
+  const mauricioC = { id: 'cm', nombre: 'Pastaje Mauricio', sentido: 'cobra',
+    entidad: 'Francisco J. Giraudo', campo: 'Pastaje', requiere_factura: false, requiere_retencion: false,
+    kg_por_ha: 16, hectareas: 31, base: 'mensual', meses_entre_cuotas: 1, cantidad_cuotas: 12,
+    indice_mes: 'mismo' };
+
+  const qSep  = { id: 'q1', contrato_id: 'ca', numero: 1, mes: '2026-09-01', mes_indice: '2026-08-01',
+    indice: 4373.77, kg: 6950, total: 30397701.50, retencion: 1883015.82, neto: 28514685.68,
+    fecha_pago: '2026-10-15' };
+  const qDic  = { id: 'q2', contrato_id: 'ca', numero: 2, mes: '2026-12-01', mes_indice: '2026-11-01',
+    indice: 4165.759, kg: 6950, total: 28952025.05, retencion: 1735105.50, neto: 27216919.55,
+    fecha_pago: null };
+  const qNov  = { id: 'q3', contrato_id: 'cm', numero: 1, mes: '2026-11-01', mes_indice: '2026-11-01',
+    indice: 4165.759, kg: 496, total: 2066216.46, retencion: null, neto: 2066216.46,
+    fecha_pago: null };
+
+  // Sep pagada: liq_previa + factura + retencion + liq_final + comprobante
+  const docsSep = [
+    { cuota_id: 'q1', tipo: 'liq_previa' },
+    { cuota_id: 'q1', tipo: 'factura' },
+    { cuota_id: 'q1', tipo: 'retencion' },
+    { cuota_id: 'q1', tipo: 'liq_final' },
+    { cuota_id: 'q1', tipo: 'comprobante' },
+  ];
+  // Dic: solo liq_previa + factura + retencion → Con retención, no pagada
+  const docsDic = [
+    { cuota_id: 'q2', tipo: 'liq_previa' },
+    { cuota_id: 'q2', tipo: 'factura' },
+    { cuota_id: 'q2', tipo: 'retencion' },
+  ];
+  // Nov: solo liq_previa → Liquidada
+  const docsNov = [{ cuota_id: 'q3', tipo: 'liq_previa' }];
+
+  const r = resumenCampania(
+    [azconaC, mauricioC],
+    [qSep, qDic, qNov],
+    [...docsSep, ...docsDic, ...docsNov],
+    '2026/27'
+  );
+
+  assertClose('resumen: pagado (sep neto)', r.pagado, 28514685.68, 1);
+  assertClose('resumen: porPagar (dic neto)', r.porPagar, 27216919.55, 1);
+  assertClose('resumen: porCobrar (nov total)', r.porCobrar, 2066216.46, 1);
+  assertClose('resumen: retenciones (sep+dic)', r.retenciones, 1883015.82 + 1735105.50, 1);
+  assert('resumen: ret total 3618121', Math.round(r.retenciones * 100) / 100, 3618121.32);
+  assert('resumen: faltantes dic (comprobante)', r.cuotasFaltantes.length > 0, true);
 }
 
 console.log(`\n${passed} pasados · ${failed} fallidos`);
