@@ -1605,7 +1605,7 @@ function _alqArmarCuerpo(doc, datos) {
     capturaDataUrl, capturaW, capturaH, capturaPdf } = datos;
   const esPaga = contrato.sentido === 'paga';
   const M = _PDF_M, CW = _PDF_CW;
-  const TH = 7; // row height mm
+  const TH = 6; // row height mm
   let y = M;
 
   function addPageIfNeeded(needed) {
@@ -1678,7 +1678,7 @@ function _alqArmarCuerpo(doc, datos) {
   doc.setFont('Helvetica', 'bold'); doc.text('Cuota:', derX, y + 13);
   doc.setFont('Helvetica', 'normal'); doc.text(mesCapit + ' (' + cuota.numero + ' de ' + nTotal + ')', derX + 20, y + 13);
   doc.setFont('Helvetica', 'bold'); doc.text('Índice:', derX, y + 19);
-  doc.setFont('Helvetica', 'normal'); doc.text('Promedio de ' + mesIdxLbl, derX + 20, y + 19);
+  doc.setFont('Helvetica', 'normal'); doc.text(mesIdxLbl, derX + 20, y + 19);
   y += CAJA_H + 6;
 
   // ── 4. Tabla detalle ─────────────────────────────────────────────────────────
@@ -1686,8 +1686,8 @@ function _alqArmarCuerpo(doc, datos) {
   doc.text('Detalle del cálculo', M, y); y += 5;
   doc.setFillColor(_PDF_BORDO); doc.rect(M, y, CW, TH, 'F');
   doc.setTextColor(_PDF_BLANCO); doc.setFont('Helvetica', 'bold'); doc.setFontSize(8);
-  doc.text('Concepto', M + 3, y + 5);
-  doc.text('Valor', M + CW - 3, y + 5, { align: 'right' });
+  doc.text('Concepto', M + 3, y + 4.5);
+  doc.text('Valor', M + CW - 3, y + 4.5, { align: 'right' });
   y += TH;
 
   const filas = _alqPdfFilasDetalle(contrato, cuota, tipoLiq, docFactura, docRetencion);
@@ -1700,15 +1700,15 @@ function _alqArmarCuerpo(doc, datos) {
     const valor    = filas[i][1];
     const maxW = CW * 0.65;
     const lineas = doc.splitTextToSize(concepto, maxW);
-    const h = Math.max(TH, lineas.length * 4 + 3);
+    const h = Math.max(TH, lineas.length * 4 + 2);
     if (lineas.length > 1) {
       doc.setFillColor(bg); doc.rect(M, y, CW, h, 'F');
     }
-    doc.text(lineas, M + 3, y + 5);
-    doc.text(valor,  M + CW - 3, y + 5, { align: 'right' });
+    doc.text(lineas, M + 3, y + 4.5);
+    doc.text(valor,  M + CW - 3, y + 4.5, { align: 'right' });
     y += h;
   }
-  y += 3;
+  y += 2;
 
   // ── 5. Barra de neto ─────────────────────────────────────────────────────────
   addPageIfNeeded(20);
@@ -1720,7 +1720,7 @@ function _alqArmarCuerpo(doc, datos) {
   doc.setTextColor(_PDF_BLANCO); doc.setFont('Helvetica', 'bold'); doc.setFontSize(11);
   doc.text(netoLabel, M + 5, y + 7);
   doc.text(netoValor != null ? fmtPesos(netoValor) : '-', M + CW - 5, y + 7, { align: 'right' });
-  y += 14;
+  y += 12;
 
   // ── 6. Importe en letras ──────────────────────────────────────────────────────
   doc.setFont('Helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(_PDF_SUAVE);
@@ -1733,10 +1733,10 @@ function _alqArmarCuerpo(doc, datos) {
   }
   const letrasLines = doc.splitTextToSize(letras, CW);
   doc.text(letrasLines, M, y);
-  y += letrasLines.length * 4 + 5;
+  y += letrasLines.length * 4 + 4;
 
   // ── 7. Respaldo del índice ────────────────────────────────────────────────────
-  addPageIfNeeded(capturaDataUrl ? 90 : 25);
+  addPageIfNeeded(capturaDataUrl ? 80 : 22);
   doc.setFont('Helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(_PDF_BORDO);
   doc.text('Respaldo del índice utilizado', M, y); y += 5;
 
@@ -1783,11 +1783,13 @@ function _alqArmarCuerpo(doc, datos) {
     const fLines = doc.splitTextToSize(fuenteStr, CW);
     doc.setFont('Helvetica','normal'); doc.setFontSize(7); doc.setTextColor(_PDF_SUAVE);
     doc.text(fLines, M + CW / 2, y, { align: 'center' });
-    y += fLines.length * 3.5 + 5;
+    y += fLines.length * 3.5 + 4;
   }
 
   // ── 8. Tabla cuotas de la campaña ─────────────────────────────────────────────
-  addPageIfNeeded(45);
+  // Altura necesaria: título (5) + encabezado (TH) + filas (n*TH) + nota (12) + margen (8)
+  const altTabla = 5 + TH + (cuotasCampania.length * TH) + 20;
+  addPageIfNeeded(altTabla);
   doc.setFont('Helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(_PDF_BORDO);
   doc.text('Cuotas de la campaña ' + _alqPdfCampania(cuota.mes), M, y); y += 5;
 
@@ -1804,8 +1806,8 @@ function _alqArmarCuerpo(doc, datos) {
   let cx = M;
   for (const col of COLS) {
     const w = CW * col.pct;
-    col.right ? doc.text(col.label, cx + w - 2, y + 5, { align: 'right' })
-              : doc.text(col.label, cx + 2, y + 5);
+    col.right ? doc.text(col.label, cx + w - 2, y + 4.5, { align: 'right' })
+              : doc.text(col.label, cx + 2, y + 4.5);
     cx += w;
   }
   y += TH;
@@ -1833,8 +1835,8 @@ function _alqArmarCuerpo(doc, datos) {
     cx = M;
     for (let j = 0; j < COLS.length; j++) {
       const w = CW * COLS[j].pct;
-      vals[j].right ? doc.text(vals[j].v, cx + w - 2, y + 5, { align: 'right' })
-                    : doc.text(vals[j].v, cx + 2, y + 5);
+      vals[j].right ? doc.text(vals[j].v, cx + w - 2, y + 4.5, { align: 'right' })
+                    : doc.text(vals[j].v, cx + 2, y + 4.5);
       cx += w;
     }
     y += TH;
