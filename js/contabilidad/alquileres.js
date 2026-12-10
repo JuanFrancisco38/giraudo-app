@@ -1990,7 +1990,7 @@ function _alqUltimoDiaMes(mesStr) {
   return a + '-' + m + '-' + String(ultimo).padStart(2, '0');
 }
 
-function _alqPdfFoot(doc, tipoLiq) {
+function _alqPdfFoot(doc, tipoLiq, contrato) {
   const y = 297 - _PDF_M;
   doc.setDrawColor(_PDF_BORDO); doc.setLineWidth(0.3);
   doc.line(_PDF_M, y - 5, _PDF_M + _PDF_CW, y - 5);
@@ -1998,7 +1998,7 @@ function _alqPdfFoot(doc, tipoLiq) {
   doc.text('Grupo Giraudo · Giraudo SH', _PDF_M, y - 2);
   const labelDer = tipoLiq === 'final'
     ? 'Liquidación final – neto de retenciones'
-    : (datos.contrato.sentido === 'cobra' ? 'Liquidación de cobro' : 'Liquidación previa');
+    : (contrato.sentido === 'cobra' ? 'Liquidación de cobro' : 'Liquidación previa');
   doc.text(labelDer, _PDF_M + _PDF_CW, y - 2, { align: 'right' });
 }
 
@@ -2062,7 +2062,7 @@ function _alqArmarCuerpo(doc, datos) {
 
   function addPageIfNeeded(needed) {
     if (y + needed > 297 - M - 6) {
-      _alqPdfFoot(doc, tipoLiq);
+      _alqPdfFoot(doc, tipoLiq, datos.contrato);
       doc.addPage();
       y = M;
     }
@@ -2318,5 +2318,5 @@ function _alqArmarCuerpo(doc, datos) {
   }
 
   // Footer de la última página
-  _alqPdfFoot(doc, tipoLiq);
+  _alqPdfFoot(doc, tipoLiq, datos.contrato);
 }
