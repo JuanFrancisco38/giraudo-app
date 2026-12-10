@@ -1609,7 +1609,7 @@ function _alqArmarCuerpo(doc, datos) {
   let y = M;
 
   function addPageIfNeeded(needed) {
-    if (y + needed > 297 - M - 10) {
+    if (y + needed > 297 - M - 6) {
       _alqPdfFoot(doc, tipoLiq);
       doc.addPage();
       y = M;
@@ -1720,7 +1720,7 @@ function _alqArmarCuerpo(doc, datos) {
   doc.setTextColor(_PDF_BLANCO); doc.setFont('Helvetica', 'bold'); doc.setFontSize(11);
   doc.text(netoLabel, M + 5, y + 7);
   doc.text(netoValor != null ? fmtPesos(netoValor) : '-', M + CW - 5, y + 7, { align: 'right' });
-  y += 12;
+  y += 14; // barra mide 10 mm → texto empieza 4 mm debajo del borde inferior
 
   // ── 6. Importe en letras ──────────────────────────────────────────────────────
   doc.setFont('Helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(_PDF_SUAVE);
@@ -1736,12 +1736,15 @@ function _alqArmarCuerpo(doc, datos) {
   y += letrasLines.length * 4 + 4;
 
   // ── 7. Respaldo del índice ────────────────────────────────────────────────────
-  addPageIfNeeded(capturaDataUrl ? 80 : 22);
+  // Intentar que respaldo + tabla de cuotas queden en la misma página
+  const _altCaptura = capturaDataUrl ? 42 + 4 + 10 + 3 : (22);
+  const _altTablaCuotas = 5 + TH + (cuotasCampania.length * TH) + 20;
+  addPageIfNeeded(_altCaptura + _altTablaCuotas);
   doc.setFont('Helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(_PDF_BORDO);
   doc.text('Respaldo del índice utilizado', M, y); y += 5;
 
   if (capturaDataUrl) {
-    const MAX_W = CW, MAX_H = 48;
+    const MAX_W = CW, MAX_H = 42;
     let imgW = MAX_W, imgH = MAX_H;
     if (capturaW > 0 && capturaH > 0) {
       const sc = Math.min(MAX_W / capturaW, MAX_H / capturaH);
@@ -1754,7 +1757,7 @@ function _alqArmarCuerpo(doc, datos) {
       doc.setFont('Helvetica','normal'); doc.setFontSize(8); doc.setTextColor('red');
       doc.text('No se pudo incrustar la imagen', M + CW / 2, y + (imgH / 2), { align: 'center' });
     }
-    y += imgH + 6;
+    y += imgH + 4;
   } else if (capturaPdf) {
     doc.setDrawColor('#cccccc'); doc.setLineWidth(0.3); doc.rect(M, y, CW, 12, 'S');
     doc.setFont('Helvetica','normal'); doc.setFontSize(8); doc.setTextColor(_PDF_SUAVE);
@@ -1783,13 +1786,10 @@ function _alqArmarCuerpo(doc, datos) {
     const fLines = doc.splitTextToSize(fuenteStr, CW);
     doc.setFont('Helvetica','normal'); doc.setFontSize(7); doc.setTextColor(_PDF_SUAVE);
     doc.text(fLines, M + CW / 2, y, { align: 'center' });
-    y += fLines.length * 3.5 + 4;
+    y += fLines.length * 3.5 + 3;
   }
 
   // ── 8. Tabla cuotas de la campaña ─────────────────────────────────────────────
-  // Altura necesaria: título (5) + encabezado (TH) + filas (n*TH) + nota (12) + margen (8)
-  const altTabla = 5 + TH + (cuotasCampania.length * TH) + 20;
-  addPageIfNeeded(altTabla);
   doc.setFont('Helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(_PDF_BORDO);
   doc.text('Cuotas de la campaña ' + _alqPdfCampania(cuota.mes), M, y); y += 5;
 
