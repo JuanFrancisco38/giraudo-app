@@ -1644,7 +1644,7 @@ function _alqArmarCuerpo(doc, datos) {
   y += 6;
 
   // ── 3. Caja de partes ────────────────────────────────────────────────────────
-  const CAJA_H = 28;
+  const CAJA_H = 25;
   doc.setFillColor(_PDF_ROSA); doc.rect(M, y, CW, CAJA_H, 'F');
   doc.setFillColor(_PDF_BORDO); doc.rect(M, y, 2.5, CAJA_H, 'F');
 
@@ -1679,7 +1679,7 @@ function _alqArmarCuerpo(doc, datos) {
   doc.setFont('Helvetica', 'normal'); doc.text(mesCapit + ' (' + cuota.numero + ' de ' + nTotal + ')', derX + 20, y + 13);
   doc.setFont('Helvetica', 'bold'); doc.text('Índice:', derX, y + 19);
   doc.setFont('Helvetica', 'normal'); doc.text(mesIdxLbl, derX + 20, y + 19);
-  y += CAJA_H + 6;
+  y += CAJA_H + 5;
 
   // ── 4. Tabla detalle ─────────────────────────────────────────────────────────
   doc.setFont('Helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(_PDF_BORDO);
@@ -1733,7 +1733,7 @@ function _alqArmarCuerpo(doc, datos) {
   }
   const letrasLines = doc.splitTextToSize(letras, CW);
   doc.text(letrasLines, M, y);
-  y += letrasLines.length * 4 + 3;
+  y += letrasLines.length * 4 + 2;
 
   // ── 7. Respaldo del índice ────────────────────────────────────────────────────
   // Altura real del bloque según tipo de captura
@@ -1745,7 +1745,7 @@ function _alqArmarCuerpo(doc, datos) {
     const sc = Math.min(MAX_W / capturaW, MAX_H / capturaH);
     _rImgH = capturaH * sc;
   }
-  const _altRespaldo = capturaDataUrl ? (5 + _rImgH + 4 + 10) : 29;
+  const _altRespaldo = capturaDataUrl ? (5 + _rImgH + 7 + 10) : 29; // +7 = marco(4) + gap(3)
   addPageIfNeeded(_altRespaldo);
 
   doc.setFont('Helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(_PDF_BORDO);
@@ -1764,7 +1764,7 @@ function _alqArmarCuerpo(doc, datos) {
       doc.setFont('Helvetica','normal'); doc.setFontSize(8); doc.setTextColor('red');
       doc.text('No se pudo incrustar la imagen', M + CW / 2, y + (imgH / 2), { align: 'center' });
     }
-    y += imgH + 4;
+    y += imgH + 7; // 4 (marco) + 3 (gap antes de fuente)
   } else if (capturaPdf) {
     doc.setDrawColor('#cccccc'); doc.setLineWidth(0.3); doc.rect(M, y, CW, 12, 'S');
     doc.setFont('Helvetica','normal'); doc.setFontSize(8); doc.setTextColor(_PDF_SUAVE);
@@ -1793,12 +1793,13 @@ function _alqArmarCuerpo(doc, datos) {
     const fLines = doc.splitTextToSize(fuenteStr, CW);
     doc.setFont('Helvetica','normal'); doc.setFontSize(7); doc.setTextColor(_PDF_SUAVE);
     doc.text(fLines, M + CW / 2, y, { align: 'center' });
-    y += fLines.length * 3.5 + 3;
+    y += fLines.length * 3.5 + 2;
   }
 
   // ── 8. Tabla cuotas de la campaña ─────────────────────────────────────────────
-  // Altura: 5(título) + TH(encabezado) + n×TH(filas) + 3 + 7(nota 2 líneas)
-  const _altTabla = 5 + TH * (cuotasCampania.length + 1) + 10;
+  // Altura: 5(título) + TH(encabezado) + n×TH(filas) + nota(si anual)
+  const _tieneNota = contrato.base === 'anual' && contrato.cantidad_cuotas > 1;
+  const _altTabla = 5 + TH * (cuotasCampania.length + 1) + (_tieneNota ? 13 : 3);
   addPageIfNeeded(_altTabla);
   doc.setFont('Helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(_PDF_BORDO);
   doc.text('Cuotas de la campaña ' + _alqPdfCampania(cuota.mes), M, y); y += 5;
