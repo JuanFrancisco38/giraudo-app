@@ -80,6 +80,51 @@ async function _alqRenderResumen() {
 function _alqRenderResumenCamp(el, contratos, cuotas, docs, camps, campSel) {
   const r = resumenCampania(contratos, cuotas, docs, campSel);
 
+  // Faltantes solo para cuotas cuyo mes ya llegó
+  const hoy = new Date();
+  const mesHoyStr = `${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-01`;
+  const faltantesVencidas = r.cuotasFaltantes.filter(x => x.cuota.mes <= mesHoyStr);
+
+  // Cuotas de este mes y el próximo
+  const mesProxStr = (() => {
+    const d = new Date(hoy.getFullYear(), hoy.getMonth() + 1, 1);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-01`;
+  })();
+  const contratosMap2 = {};
+  contratos.forEach(c => { contratosMap2[c.id] = c; });
+  const cuotasProximas = cuotas.filter(q => q.mes === mesHoyStr || q.mes === mesProxStr);
+
+  const proximasHtml = cuotasProximas.length ? (() => {
+    const filasPrx = cuotasProximas.map(q => {
+      const c = contratosMap2[q.contrato_id];
+      if (!c) return '';
+      const docsCuota = docs.filter(d => d.cuota_id === q.id);
+      const f = faltantes(c, q, docsCuota);
+      const estado = estadoCuota(c, q, docsCuota);
+      return `<tr>
+        <td>${_esc(c.nombre)}</td>
+        <td><span class="badge-${c.sentido === 'paga' ? 'rojo' : 'verde'}">${c.sentido === 'paga' ? 'Paga' : 'Cobra'}</span></td>
+        <td style="text-align:center">${q.numero}</td>
+        <td>${_alqFmtMes(q.mes)}</td>
+        <td style="text-align:right">${q.total != null ? fmtPesos(q.neto != null ? q.neto : q.total) : '—'}</td>
+        <td>${f.length ? `<span style="color:var(--rojo);font-size:12px">${f.join(', ')}</span>` : '<span style="color:var(--verde)">✓ OK</span>'}</td>
+        <td><button class="btn-sm" onclick="alqAbrirFicha('${_esc(c.id)}','${_esc(q.id)}');alqSwitchTab('ficha',null)">Abrir ficha</button></td>
+      </tr>`;
+    }).join('');
+    return `<div class="card" style="margin-bottom:16px">
+      <div class="card-header"><h3>Cuotas de este mes y el próximo</h3></div>
+      <div class="table-wrap">
+        <table class="tabla-base" style="width:100%">
+          <thead><tr>
+            <th>Contrato</th><th>Sentido</th><th>N°</th><th>Mes</th>
+            <th style="text-align:right">Importe</th><th>Qué falta</th><th></th>
+          </tr></thead>
+          <tbody>${filasPrx}</tbody>
+        </table>
+      </div>
+    </div>`;
+  })() : '';
+
   const fila = (c, q) => {
     const docsCuota = docs.filter(d => d.cuota_id === q.id);
     const estado    = estadoCuota(c, q, docsCuota);
@@ -141,16 +186,18 @@ function _alqRenderResumenCamp(el, contratos, cuotas, docs, camps, campSel) {
           <div class="ri-value" style="${r.porCobrar > 0 ? 'color:var(--verde)' : ''}">${fmtPesos(r.porCobrar)}</div>
         </div>
         <div class="resumen-item">
-          <div class="ri-label">Retenciones sufridas</div>
+          <div class="ri-label">Retenciones practicadas</div>
           <div class="ri-value">${fmtPesos(r.retenciones)}</div>
         </div>
       </div>
-      ${r.cuotasFaltantes.length ? `
+      ${faltantesVencidas.length ? `
         <div style="margin-top:8px;padding:8px 10px;background:var(--bordo-claro);border-radius:6px;font-size:12px">
-          ⚠ Documentos faltantes en ${r.cuotasFaltantes.length} cuota${r.cuotasFaltantes.length > 1 ? 's' : ''}:
-          ${r.cuotasFaltantes.map(x => `<strong>${_esc(x.contrato.nombre)}</strong> c${x.cuota.numero}: ${x.faltantes.join(', ')}`).join(' · ')}
+          ⚠ Documentos faltantes en ${faltantesVencidas.length} cuota${faltantesVencidas.length > 1 ? 's' : ''} vencida${faltantesVencidas.length > 1 ? 's' : ''}:
+          ${faltantesVencidas.map(x => `<strong>${_esc(x.contrato.nombre)}</strong> c${x.cuota.numero}: <span style="color:var(--rojo)">${x.faltantes.join(', ')}</span>`).join(' · ')}
         </div>` : ''}
     </div>
+
+    ${proximasHtml}
 
     <div class="card">
       <div class="card-header"><h3>Detalle por cuota — ${_esc(campSel)}</h3></div>
@@ -1359,14 +1406,17 @@ async function alqBorrarDoc(docId, qid) {
     _alqFicha.cuota = { ..._alqFicha.cuota, ...patch };
   }
 
+  // Fase D: desvincular / borrar registros relacionados ANTES de recargar
+  if (doc) {
+    if (doc.tipo === 'factura') {
+      await _alqDesvincularBoleta(doc);
+    } else if (doc.tipo === 'retencion') {
+      await _alqBorrarRetencionVinculada(doc);
+    }
+  }
+
   _alqFicha.docs = await sb('GET', 'alquiler_documentos', '', `?cuota_id=eq.${qid}&order=created_at.asc`) || [];
   _alqFicha.indiceObj = _alqIndices.find(x => x.mes === _alqFicha.cuota.mes_indice) || null;
-
-  // Fase D: re-sincronizar boleta (puede haber quedado huérfana o necesitar update)
-  await _alqSincronizarBoleta(_alqFicha.cuota, _alqFicha.contrato, _alqFicha.docs);
-  if (doc && doc.tipo === 'retencion') {
-    await _alqSincronizarRetencion(_alqFicha.cuota, _alqFicha.contrato, _alqFicha.docs);
-  }
 
   toast('Documento borrado');
   _alqRenderFicha();
@@ -1379,73 +1429,108 @@ async function alqBorrarDoc(docId, qid) {
 // Crea o actualiza la boleta de Facturas Recibidas/Emitidas para esta cuota.
 // Llama a armarBoletaDeAlquiler() (pure, en alquileres_calc.js).
 async function _alqSincronizarBoleta(cuota, contrato, docs) {
-  // Solo si hay factura confirmada
   const docFact = docs.find(d => d.tipo === 'factura');
   if (!docFact) return;
 
-  const total = cuota.total;
-  if (!total) return;
+  // Monto: importe confirmado en el doc, con cuota.total solo como respaldo
+  const monto = docFact.monto || cuota.total;
+  if (!monto) return;
 
-  // Buscar el doc existente en alquiler_documentos con boleta_id
-  const docConBoleta = docs.find(d => d.boleta_id);
-  const boletaId = docConBoleta ? docConBoleta.boleta_id : null;
-
-  // Armar datos de la boleta
-  const partes = _alqPartes ? _alqPartes.filter(p => p.contrato_id === contrato.id) : [];
-  const parte = partes.length ? partes[0] : null;
+  // parte: buscar por contrato.parte_id (no por contrato_id — partes no tiene esa columna)
+  const parte = _alqPartes ? _alqPartes.find(p => p.id === contrato.parte_id) : null;
 
   const datosFactura = {
     numero: docFact.numero || null,
     fecha:  docFact.fecha  || cuota.mes,
-    monto:  total,
+    monto,
   };
   const archivo_url = docFact.archivo_url || null;
+  const boletaData  = armarBoletaDeAlquiler(contrato, cuota, parte, datosFactura, archivo_url);
 
-  const boletaData = armarBoletaDeAlquiler(contrato, cuota, parte, datosFactura, archivo_url);
+  // Pago sincronizado según fecha_pago de cuota
+  const obsObj = JSON.parse(boletaData.observaciones);
+  if (cuota.fecha_pago) {
+    if (contrato.sentido === 'paga') obsObj.pago  = 'Paga';
+    else                             obsObj.cobro = 'Cobrada';
+    boletaData.observaciones = JSON.stringify(obsObj);
+  }
+
+  // Buscar boleta_id ya asociado al doc de factura
+  const boletaId = docFact.boleta_id || null;
 
   if (boletaId) {
-    // Actualizar boleta existente
     await sb('PATCH', 'boletas', boletaData, `?id=eq.${boletaId}`);
-    // Sincronizar pago según fecha_pago de cuota
-    const obs = JSON.parse(boletaData.observaciones);
-    if (cuota.fecha_pago) {
-      obs[contrato.sentido === 'paga' ? 'pago' : 'cobro'] =
-        contrato.sentido === 'paga' ? 'Paga' : 'Cobrada';
-      await sb('PATCH', 'boletas', { observaciones: JSON.stringify(obs) }, `?id=eq.${boletaId}`);
-    }
-  } else {
-    // Crear boleta nueva
-    const r = await sb('POST', 'boletas', boletaData);
-    if (!r || !r[0]) return;
-    const nuevaBoletaId = r[0].id;
-    // Asociar boleta_id al doc de factura
-    await sb('PATCH', 'alquiler_documentos', { boleta_id: nuevaBoletaId }, `?id=eq.${docFact.id}`);
+    return;
   }
+
+  // Buscar duplicados antes de crear
+  const numNorm = (docFact.numero || '').replace(/\D/g, '');
+  const fechaDoc = datosFactura.fecha ? datosFactura.fecha.slice(0, 10) : null;
+  const todasBoletas = await sb('GET', 'boletas', '', '?order=fecha.desc&limit=200') || [];
+
+  let boletaDup = null;
+  if (numNorm && parte) {
+    boletaDup = todasBoletas.find(b => {
+      try {
+        const o = JSON.parse(b.observaciones || '{}');
+        const nB = (o.numero_comprobante || '').replace(/\D/g, '');
+        return nB === numNorm && b.proveedor === (parte ? parte.nombre : contrato.entidad);
+      } catch (e) { return false; }
+    });
+  }
+  if (!boletaDup && fechaDoc) {
+    const d0 = new Date(fechaDoc).getTime();
+    boletaDup = todasBoletas.find(b => {
+      try {
+        const o = JSON.parse(b.observaciones || '{}');
+        if (o.categoria !== 'Arrendamientos Rurales') return false;
+        const diff = Math.abs(new Date(b.fecha).getTime() - d0) / 86400000;
+        return diff <= 3 && Math.abs((b.monto || 0) - monto) < 1;
+      } catch (e) { return false; }
+    });
+  }
+
+  if (boletaDup) {
+    if (!confirm(
+      `Ya existe una boleta similar (${boletaDup.proveedor || ''} · ${boletaDup.fecha || ''} · ${fmtPesos(boletaDup.monto || 0)}).\n¿Vincularla a esta cuota en lugar de crear una nueva?`
+    )) return;
+    // Vincular: agregar alquiler_cuota_id a sus observaciones sin pisar el resto
+    let obsVinc = {};
+    try { obsVinc = JSON.parse(boletaDup.observaciones || '{}'); } catch (e) { /**/ }
+    obsVinc.alquiler_cuota_id = cuota.id;
+    await sb('PATCH', 'boletas', { observaciones: JSON.stringify(obsVinc) }, `?id=eq.${boletaDup.id}`);
+    await sb('PATCH', 'alquiler_documentos', { boleta_id: boletaDup.id }, `?id=eq.${docFact.id}`);
+    return;
+  }
+
+  // Crear boleta nueva
+  const r = await sb('POST', 'boletas', boletaData);
+  if (!r || !r[0]) return;
+  await sb('PATCH', 'alquiler_documentos', { boleta_id: r[0].id }, `?id=eq.${docFact.id}`);
 }
 
-// Crea o actualiza la fila en retenciones para la retención de esta cuota.
+// Crea o actualiza la fila en retenciones (practicadas) para la retención de esta cuota.
 async function _alqSincronizarRetencion(cuota, contrato, docs) {
   if (contrato.sentido !== 'paga') return;
   const docRet = docs.find(d => d.tipo === 'retencion');
   if (!docRet || !cuota.retencion) return;
 
-  const docConRet = docs.find(d => d.retencion_id);
-  const retId = docConRet ? docConRet.retencion_id : null;
+  // parte: buscar por contrato.parte_id
+  const parte = _alqPartes ? _alqPartes.find(p => p.id === contrato.parte_id) : null;
 
-  const partes = _alqPartes ? _alqPartes.filter(p => p.contrato_id === contrato.id) : [];
-  const parte  = partes.length ? partes[0] : null;
+  const retId = docRet.retencion_id || null;
 
   const retData = {
     fecha:            docRet.fecha || cuota.mes,
-    tipo:             'Ret. IVA',
-    origen:           'Alquiler',
+    tipo:             'Ganancias',
+    origen:           'alquiler',
     monto:            cuota.retencion,
     comprobante:      docRet.numero || null,
     observaciones:    `Cuota ${cuota.numero} – ${contrato.nombre}`,
-    sentido:          'sufrida',
+    sentido:          'practicada',
     contraparte:      parte ? parte.nombre : contrato.entidad,
-    cuit_contraparte: parte ? parte.cuit : null,
-    archivo_url:      docRet.archivo_url || null,
+    cuit_contraparte: parte ? parte.cuit   : null,
+    archivo_url:      docRet.archivo_url   || null,
     alquiler_cuota_id: cuota.id,
   };
 
@@ -1454,9 +1539,135 @@ async function _alqSincronizarRetencion(cuota, contrato, docs) {
   } else {
     const r = await sb('POST', 'retenciones', retData);
     if (!r || !r[0]) return;
-    const nuevaRetId = r[0].id;
-    await sb('PATCH', 'alquiler_documentos', { retencion_id: nuevaRetId }, `?id=eq.${docRet.id}`);
+    await sb('PATCH', 'alquiler_documentos', { retencion_id: r[0].id }, `?id=eq.${docRet.id}`);
   }
+}
+
+// Elimina la fila de retenciones asociada al doc dado (con confirm).
+async function _alqBorrarRetencionVinculada(doc) {
+  const retId = doc.retencion_id;
+  if (!retId) return;
+  if (!confirm('¿Eliminar también la retención practicada registrada en Retenciones?')) return;
+  await sb('DELETE', 'retenciones', '', `?id=eq.${retId}`);
+}
+
+// Desvincula boleta del doc factura y ofrece eliminarla.
+async function _alqDesvincularBoleta(doc) {
+  if (!doc || !doc.boleta_id) return;
+  const boletaId = doc.boleta_id;
+  // Desvincular primero
+  await sb('PATCH', 'alquiler_documentos', { boleta_id: null }, `?id=eq.${doc.id}`);
+  if (confirm('¿Eliminar también la boleta de Facturas vinculada a esta cuota?')) {
+    await sb('DELETE', 'boletas', '', `?id=eq.${boletaId}`);
+  }
+}
+
+// ── D3.2: Bloque "Retenciones practicadas" en sección Retenciones ─────────────
+async function alqRenderRetPracticadas() {
+  const bloque = document.getElementById('ret-practicadas-bloque');
+  if (!bloque) return;
+  bloque.innerHTML = '<div style="padding:12px 0 4px;color:var(--texto-suave);font-size:12px">Cargando retenciones practicadas…</div>';
+
+  const hoy      = new Date();
+  const campAct  = campania(`${hoy.getFullYear()}-${String(hoy.getMonth() + 1).padStart(2, '0')}-01`);
+
+  // Solo retenciones practicadas (alquileres) — sentido='practicada'
+  const retenciones = await sb('GET', 'retenciones', '', '?sentido=eq.practicada&order=fecha.desc') || [];
+  if (!retenciones.length) {
+    bloque.innerHTML = '';
+    return;
+  }
+
+  // Campañas disponibles: inferir desde alquiler_cuota_id → cuota.mes
+  const cuotaIds = [...new Set(retenciones.filter(r => r.alquiler_cuota_id).map(r => r.alquiler_cuota_id))];
+  let cuotasMap = {};
+  if (cuotaIds.length) {
+    const cuotas = await sb('GET', 'alquiler_cuotas', '', `?id=in.(${cuotaIds.join(',')})`) || [];
+    cuotas.forEach(q => { cuotasMap[q.id] = q; });
+  }
+
+  const campDe = r => {
+    const q = r.alquiler_cuota_id ? cuotasMap[r.alquiler_cuota_id] : null;
+    return q ? campania(q.mes) : '—';
+  };
+
+  const camps = [...new Set(retenciones.map(campDe))].filter(c => c !== '—').sort().reverse();
+  const campSel = camps.includes(campAct) ? campAct : (camps[0] || '—');
+
+  _alqRenderRetPracticadasCamp(bloque, retenciones, cuotasMap, camps, campSel);
+}
+
+function _alqRenderRetPracticadasCamp(bloque, retenciones, cuotasMap, camps, campSel) {
+  const campDe = r => {
+    const q = r.alquiler_cuota_id ? cuotasMap[r.alquiler_cuota_id] : null;
+    return q ? campania(q.mes) : '—';
+  };
+
+  const filas = retenciones.filter(r => campDe(r) === campSel);
+  const total = filas.reduce((s, r) => s + (r.monto || 0), 0);
+
+  const campOptions = camps.map(c =>
+    `<option value="${_esc(c)}"${c === campSel ? ' selected' : ''}>${_esc(c)}</option>`
+  ).join('');
+
+  const tbodyHtml = filas.length ? filas.map(r => {
+    const q = r.alquiler_cuota_id ? cuotasMap[r.alquiler_cuota_id] : null;
+    const origenHtml = q
+      ? `<a href="#" onclick="alqAbrirFichaDesdeCuota('${_esc(q.id)}');return false" style="color:var(--link)">Cuota ${q.numero} – ${_alqFmtMes(q.mes)}</a>`
+      : _esc(r.origen || '—');
+    const certHtml = r.archivo_url
+      ? `<a href="${_esc(r.archivo_url)}" target="_blank" class="btn-sm">Ver</a>`
+      : `<span style="color:var(--rojo);font-size:11px">Falta certificado</span>`;
+    return `<tr>
+      <td>${r.fecha ? r.fecha.slice(0, 10) : '—'}</td>
+      <td>${_esc(r.contraparte || '—')}${r.cuit_contraparte ? `<br><span style="font-size:11px;color:var(--texto-suave)">${_esc(r.cuit_contraparte)}</span>` : ''}</td>
+      <td>${origenHtml}</td>
+      <td>${certHtml}</td>
+      <td style="text-align:right;font-weight:600">${fmtPesos(r.monto || 0)}</td>
+    </tr>`;
+  }).join('') : `<tr><td colspan="5" style="text-align:center;color:var(--texto-suave)">Sin retenciones practicadas en esta campaña</td></tr>`;
+
+  bloque.innerHTML = `
+    <div class="card" style="margin-top:4px">
+      <div class="card-header" style="display:flex;align-items:center;gap:12px;flex-wrap:wrap">
+        <h3 style="margin:0">📑 Retenciones practicadas — alquileres</h3>
+        <select class="form-control" style="width:120px;font-size:13px" onchange="_alqCambiarCampRetPrac(this.value)">
+          ${campOptions}
+        </select>
+        <span style="font-size:13px;color:var(--texto-suave)">Total ${_esc(campSel)}: <strong>${fmtPesos(total)}</strong></span>
+      </div>
+      <div class="table-wrap">
+        <table class="tabla-base" style="width:100%">
+          <thead><tr>
+            <th>Fecha</th><th>Sujeto retenido</th><th>Origen</th><th>Certificado</th>
+            <th style="text-align:right">Importe</th>
+          </tr></thead>
+          <tbody>${tbodyHtml}</tbody>
+        </table>
+      </div>
+    </div>`;
+
+  bloque._retData = { retenciones, cuotasMap, camps };
+}
+
+function _alqCambiarCampRetPrac(camp) {
+  const bloque = document.getElementById('ret-practicadas-bloque');
+  if (!bloque || !bloque._retData) return;
+  const { retenciones, cuotasMap, camps } = bloque._retData;
+  _alqRenderRetPracticadasCamp(bloque, retenciones, cuotasMap, camps, camp);
+}
+
+// Abre la ficha de una cuota dado su id (usado desde el bloque de retenciones).
+async function alqAbrirFichaDesdeCuota(cuotaId) {
+  // Asegurar que alquileres está cargado
+  if (!_alqContratos.length) await cargarAlquileres();
+  const cuota = await sb('GET', 'alquiler_cuotas', '', `?id=eq.${cuotaId}`) || [];
+  if (!cuota[0]) return;
+  const contrato = _alqContratos.find(c => c.id === cuota[0].contrato_id);
+  if (!contrato) return;
+  // Navegar a Alquileres y abrir ficha
+  showSection('alquileres', document.querySelector('.nav-item[onclick*="alquileres"]'));
+  alqAbrirFicha(contrato.id, cuotaId);
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────────

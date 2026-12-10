@@ -188,6 +188,7 @@ function showSection(id, el) {
   if (id === 'mantenimiento') cargarMantenimiento();
   if (id === 'liq_hacienda') cargarLiqHacienda();
   if (id === 'cheques') cargarTodosCheques();
+  if (id === 'retenciones') alqRenderRetPracticadas();
   if (id === 'dashboard') cargarDashboard();
   if (id === 'lluvias') cargarLluvias();
   document.getElementById('topbar-title').textContent = titles[id] || id;

@@ -144,28 +144,41 @@ console.log('\n── congelado de índice ──');
 // ── armarBoletaDeAlquiler ─────────────────────────────────────────────────────
 console.log('\n── armarBoletaDeAlquiler ──');
 {
+  // parte buscada por contrato.parte_id (corrección 2)
+  const parteId = 'p-azcona';
   const contrato = { id: 'c1', nombre: 'Pastaje lotes 1 y 2', sentido: 'paga',
     entidad: 'Giraudo SH', campo: 'Pastaje', cantidad_cuotas: 4,
-    kg_por_ha: 100, hectareas: 278, base: 'anual', meses_entre_cuotas: 3 };
+    kg_por_ha: 100, hectareas: 278, base: 'anual', meses_entre_cuotas: 3,
+    parte_id: parteId };
   const cuota = { id: 'q1', contrato_id: 'c1', numero: 2, mes: '2026-12-01',
     mes_indice: '2026-11-01', indice: 4165.759, kg: 6950,
     total: 28952025.05, retencion: 1735105.50, neto: 27216919.55 };
-  const parte = { nombre: 'Rodolfo Azcona', cuit: '20-12345678-9' };
+  // parte real de Azcona (id coincide con contrato.parte_id)
+  const parte = { id: parteId, nombre: 'Rodolfo Azcona', cuit: '20-12345678-9' };
+  // monto = docFact.monto (corrección 3)
   const datosFactura = { numero: '00003-00000063', fecha: '2026-12-05', monto: 28952025.05 };
 
   const b = armarBoletaDeAlquiler(contrato, cuota, parte, datosFactura, 'https://url/factura.pdf');
   const obs = JSON.parse(b.observaciones);
 
   assert('boleta: categoria', b.categoria, 'Arrendamientos Rurales');
+  assert('boleta: proveedor = parte.nombre', b.proveedor, 'Rodolfo Azcona');
+  assert('boleta: cuit_proveedor', obs.cuit_proveedor, '20-12345678-9');
   assert('boleta: firma', obs.firma, 'Giraudo SH');
   assert('boleta: pago', obs.pago, 'Impaga');
   assert('boleta: campania', obs.campania, '2026/27');
   assert('boleta: vencimiento', obs.vencimiento, '2026-12-31');
   assert('boleta: numero_comprobante', obs.numero_comprobante, '00003-00000063');
   assert('boleta: pct_iva', obs.pct_iva, 0);
-  assertClose('boleta: monto', b.monto, 28952025.05, 0.01);
+  assertClose('boleta: monto = datosFactura.monto', b.monto, 28952025.05, 0.01);
   assert('boleta: tipo_factura', obs.tipo_factura, 'recibida');
   assert('boleta: alquiler_cuota_id', obs.alquiler_cuota_id, 'q1');
+
+  // Sin parte: proveedor cae a contrato.entidad
+  const bSinParte = armarBoletaDeAlquiler(contrato, cuota, null, datosFactura, null);
+  assert('boleta sin parte: proveedor = entidad', bSinParte.proveedor, 'Giraudo SH');
+  const obsSP = JSON.parse(bSinParte.observaciones);
+  assert('boleta sin parte: cuit_proveedor null', obsSP.cuit_proveedor, null);
 }
 
 // ── resumenCampania ───────────────────────────────────────────────────────────
