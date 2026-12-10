@@ -1496,7 +1496,7 @@ async function _alqRecalcFechaPago(qid, cuota, netoRef, fechaNuevo) {
   if (netoRef == null) return {};
   const comprobantes = await sb('GET', 'alquiler_documentos', '', `?cuota_id=eq.${qid}&tipo=eq.comprobante`) || [];
   const suma = comprobantes.reduce((s, d) => s + (d.monto || 0), 0);
-  const cierra = Math.abs(suma - netoRef) <= 1;
+  const cierra = Math.abs(suma - netoRef) <= ALQ_TOLERANCIA_PAGO;
   if (cierra) {
     // Usar la fecha del último comprobante o la ingresada
     const ultimaFecha = fechaNuevo || (comprobantes.length ? comprobantes[comprobantes.length - 1].fecha : null);

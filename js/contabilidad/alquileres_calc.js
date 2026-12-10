@@ -4,6 +4,9 @@
 // CUIT de Giraudo SH — aparece en liquidaciones
 const CUIT_GIRAUDO_SH = '30-71599118-3';
 
+// Tolerancia para considerar que los comprobantes cubren el neto (pesos enteros vs. centavos)
+const ALQ_TOLERANCIA_PAGO = 10;
+
 // ── Fecha helpers ──────────────────────────────────────────────────────────────
 // Trabaja con strings 'YYYY-MM-01' para evitar corrimientos de zona horaria.
 
@@ -315,5 +318,6 @@ function resumenCampania(contratos, cuotas, docs, campStr) {
 if (typeof module !== 'undefined') {
   module.exports = { kgCuota, mesCuota, mesIndice, campania, totalCuota, netoCuota,
     generarCuotas, sumarMeses, fmtPesos, CUIT_GIRAUDO_SH, estadoCuota, faltantes,
-    importeEnLetras, ultimoDiaMes, mesLargo, armarBoletaDeAlquiler, resumenCampania };
+    importeEnLetras, ultimoDiaMes, mesLargo, armarBoletaDeAlquiler, resumenCampania,
+    ALQ_TOLERANCIA_PAGO };
 }

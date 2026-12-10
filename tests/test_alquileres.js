@@ -2,7 +2,8 @@
 // Ejecutar: node tests/test_alquileres.js
 const { kgCuota, mesCuota, mesIndice, campania, totalCuota, netoCuota, generarCuotas,
   estadoCuota, faltantes, importeEnLetras,
-  ultimoDiaMes, mesLargo, armarBoletaDeAlquiler, resumenCampania } =
+  ultimoDiaMes, mesLargo, armarBoletaDeAlquiler, resumenCampania,
+  ALQ_TOLERANCIA_PAGO } =
   require('../js/contabilidad/alquileres_calc.js');
 
 let passed = 0, failed = 0;
@@ -233,6 +234,29 @@ console.log('\n── resumenCampania ──');
   assertClose('resumen: retenciones (sep+dic)', r.retenciones, 1883015.82 + 1735105.50, 1);
   assert('resumen: ret total 3618121', Math.round(r.retenciones * 100) / 100, 3618121.32);
   assert('resumen: faltantes dic (comprobante)', r.cuotasFaltantes.length > 0, true);
+}
+
+// ── Tolerancia de pago ────────────────────────────────────────────────────────
+console.log('\n── ALQ_TOLERANCIA_PAGO ──');
+{
+  const neto = 28575855.41; // Sep Azcona real
+
+  // Diferencia $2.41: debe cerrar (transferencia en pesos enteros)
+  const dif241 = Math.abs(28575853.00 - neto);
+  assert('tol: dif $2.41 cierra', dif241 <= ALQ_TOLERANCIA_PAGO, true);
+
+  // Diferencia $0: cierra
+  assert('tol: dif $0 cierra', Math.abs(neto - neto) <= ALQ_TOLERANCIA_PAGO, true);
+
+  // Diferencia $9.99: cierra (dentro del límite)
+  assert('tol: dif $9.99 cierra', Math.abs(neto - 9.99 - neto) <= ALQ_TOLERANCIA_PAGO, true);
+
+  // Diferencia $50: no cierra
+  const dif50 = Math.abs(neto - 50 - neto);
+  assert('tol: dif $50 no cierra', dif50 <= ALQ_TOLERANCIA_PAGO, false);
+
+  // Constante exportada correctamente
+  assert('tol: valor = 10', ALQ_TOLERANCIA_PAGO, 10);
 }
 
 console.log(`\n${passed} pasados · ${failed} fallidos`);
