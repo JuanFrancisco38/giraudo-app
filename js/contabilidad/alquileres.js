@@ -812,6 +812,7 @@ async function alqGuardarIndice(id) {
 
   const promedio = parseFloat(promVal);
   if (isNaN(promedio) || promedio <= 0) return toast('Promedio inválido', 'var(--rojo)');
+  if (promedio < 100 && !confirm(`El promedio ingresado es ${promedio} $/kg, que parece muy bajo. ¿Confirmar?`)) return;
 
   const mes = mesVal + '-01';
 
@@ -846,6 +847,12 @@ async function alqGuardarIndice(id) {
   alqCerrarModalIndice();
   await _alqCargarIndices();
   _alqRenderIndices();
+
+  // Si hay ficha abierta cuyo mes_indice coincide, refrescar indiceObj
+  if (_alqFicha && _alqFicha.cuota && _alqFicha.cuota.mes_indice === mes) {
+    _alqFicha.indiceObj = _alqIndices.find(x => x.mes === mes) || null;
+    _alqRenderFicha();
+  }
 }
 
 // ══════════════════════════════════════════════════════════════════════════════
@@ -928,18 +935,27 @@ function _alqRenderFicha() {
         <div style="font-size:11px;color:var(--texto-suave)">Kg</div>
         <div style="font-size:18px;font-weight:700">${fmtNum(cuota.kg)}</div>
       </div>
+      ${(() => {
+        // Usar valores congelados si existen; si no, calcular en vivo desde indiceObj
+        const idx  = cuota.indice != null ? cuota.indice : (indiceObj ? indiceObj.promedio : null);
+        const tot  = cuota.total  != null ? cuota.total  : (idx != null ? totalCuota(cuota.kg, idx) : null);
+        const net  = cuota.neto   != null ? cuota.neto   : (tot != null ? netoCuota(tot, cuota.retencion) : null);
+        const est  = cuota.indice == null && idx != null; // estimado (no congelado)
+        const lbl  = est ? ' <span style="font-size:9px;color:var(--texto-suave);vertical-align:middle">est.</span>' : '';
+        return `
       <div style="text-align:center">
         <div style="font-size:11px;color:var(--texto-suave)">Índice (${_alqFmtMes(cuota.mes_indice)})</div>
-        <div style="font-size:18px;font-weight:700">${cuota.indice != null ? fmtNum(cuota.indice, 4) : '<span style="color:var(--texto-suave)">—</span>'}</div>
+        <div style="font-size:18px;font-weight:700">${idx != null ? fmtNum(idx, 4) + lbl : '<span style="color:var(--texto-suave)">—</span>'}</div>
       </div>
       <div style="text-align:center">
         <div style="font-size:11px;color:var(--texto-suave)">Total</div>
-        <div style="font-size:18px;font-weight:700">${cuota.total != null ? fmtPesos(cuota.total) : '<span style="color:var(--texto-suave)">—</span>'}</div>
+        <div style="font-size:18px;font-weight:700">${tot != null ? fmtPesos(tot) + lbl : '<span style="color:var(--texto-suave)">—</span>'}</div>
       </div>
       <div style="text-align:center">
         <div style="font-size:11px;color:var(--texto-suave)">Neto</div>
-        <div style="font-size:18px;font-weight:700;color:var(--bordo)">${cuota.neto != null ? fmtPesos(cuota.neto) : '<span style="color:var(--texto-suave)">—</span>'}</div>
-      </div>
+        <div style="font-size:18px;font-weight:700;color:var(--bordo)">${net != null ? fmtPesos(net) + lbl : '<span style="color:var(--texto-suave)">—</span>'}</div>
+      </div>`;
+      })()}
       ${cuota.neto != null && cuota.dolar ? `<div style="text-align:center">
         <div style="font-size:11px;color:var(--texto-suave)">Neto USD</div>
         <div style="font-size:18px;font-weight:700">U$D ${fmtNum(cuota.neto / cuota.dolar, 0)}</div>
@@ -966,13 +982,17 @@ function _alqChecklistItems(contrato, cuota, docs, indiceObj) {
   const items = [];
 
   // Ítem 1: índice MAG (siempre)
+  // ok si la cuota tiene índice congelado O si indiceObj ya está cargado en alquiler_indices
+  const indiceVivo = cuota.indice != null ? cuota.indice : (indiceObj ? indiceObj.promedio : null);
+  const congelado  = cuota.indice != null;
   items.push({
     key: 'indice_mag',
     titulo: `Índice MAG · ${_alqFmtMes(cuota.mes_indice)}`,
     esDoc: false,
-    ok: cuota.indice != null,
-    detalle: cuota.indice != null
-      ? `${fmtNum(cuota.indice, 4)} $/kg · ${indiceObj ? _esc(indiceObj.fuente || '') : ''}`
+    ok: indiceVivo != null,
+    congelado,
+    detalle: indiceVivo != null
+      ? `${fmtNum(indiceVivo, 4)} $/kg · ${indiceObj ? _esc(indiceObj.fuente || '') : ''}${!congelado ? ' · <em style="color:var(--texto-suave)">estimado — se congela al generar liquidación</em>' : ''}`
       : null,
     urlCaptura: indiceObj ? indiceObj.captura_url : null,
   });
@@ -1017,7 +1037,7 @@ function _alqChecklistFila(item, contrato, cuota) {
         <div style="font-weight:600;font-size:13px">${item.titulo}</div>
         ${ok
           ? `<div style="font-size:12px;color:var(--texto-suave)">${item.detalle || ''}${item.urlCaptura ? ` · <a href="${item.urlCaptura}" target="_blank">Ver captura</a>` : ''}</div>`
-          : `<div style="font-size:12px;color:var(--rojo)">Sin índice cargado · <button class="btn-sm" onclick="alqSwitchTabYVolver('contratos')">Cargar índice de ${_alqFmtMes(cuota.mes_indice)}</button></div>`}
+          : `<div style="font-size:12px;color:var(--rojo)">Sin índice cargado · <button class="btn-sm" onclick="alqNuevoIndiceParaMes('${cuota.mes_indice}')">Cargar índice de ${_alqFmtMes(cuota.mes_indice)}</button></div>`}
       </div>
     </div>`;
   }
