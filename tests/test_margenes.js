@@ -1092,5 +1092,37 @@ console.log('\n── C1-7: Sugerencia alquiler desde boletas ──');
   assert('C1-7: sugerencia existe', datosFallback.sugerencia != null, true);
 }
 
+// C1-7b: Doña Vica / Sant-Yago — filtro de campaña
+console.log('\n── C1-7b: DV/SY filtro por campaña ──');
+{
+  // Boletas del pool DV+SY (proveedor sin "azcona") en 25/26 y 26/27
+  const boletasDV = [
+    { id: 10, fecha: '2026-04-01', concepto: 'Arriendo 25/26', monto: 3000000,
+      proveedor: 'Est. La Norteña', categoria: 'Arrendamientos Rurales',
+      observaciones: JSON.stringify({ tipo_factura: 'recibida', campania: '25/26' }) },
+    { id: 11, fecha: '2026-10-01', concepto: 'Arriendo 26/27', monto: 4000000,
+      proveedor: 'Est. La Norteña', categoria: 'Arrendamientos Rurales',
+      observaciones: JSON.stringify({ tipo_factura: 'recibida', campania: '26/27' }) },
+  ];
+
+  // 26/27: debe devolver faltante aunque existan boletas (regla: solo < 26)
+  const dv2627 = mgAlquilerCampoCampania('Doña Vica', '26/27', [], [], [], [],
+    { tcDolar: 1050, boletas: boletasDV });
+  assert('C1-7b: DV 26/27 con boletas → faltante', dv2627.origen, 'faltante');
+  assert('C1-7b: DV 26/27 totalArs null', dv2627.totalArs, null);
+
+  const sy2627 = mgAlquilerCampoCampania('Sant-Yago', '26/27', [], [], [], [],
+    { tcDolar: 1050, boletas: boletasDV });
+  assert('C1-7b: SY 26/27 con boletas → faltante', sy2627.origen, 'faltante');
+
+  // 25/26: debe devolver sugerido_boletas
+  const dv2526 = mgAlquilerCampoCampania('Doña Vica', '25/26', [], [], [], [],
+    { tcDolar: 1050, boletas: boletasDV });
+  assert('C1-7b: DV 25/26 con boletas → sugerido_boletas', dv2526.origen, 'sugerido_boletas');
+  assert('C1-7b: DV 25/26 estimado true', dv2526.estimado, true);
+  assert('C1-7b: DV 25/26 sugerencia totalPool = 3.000.000', dv2526.sugerencia && dv2526.sugerencia.totalPool, 3000000);
+  assert('C1-7b: DV 25/26 hectareasTotales = 490', dv2526.sugerencia && dv2526.sugerencia.hectareasTotales, 490);
+}
+
 console.log(`\n${passed} pasados · ${failed} fallidos`);
 if (failed) process.exit(1);

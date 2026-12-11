@@ -975,11 +975,10 @@ function mgAlquilerCampoCampania(campo, campania, contratos, cuotas, manuales, i
     return { totalArs: manual.monto_total_ars, totalUsd: null,
              hectareasBase: manual.hectareas_base, origen: 'manual', estimado: false };
   }
-  if (opts && opts.boletas) {
+  const campAnioDV = parseInt(campN.split('/')[0], 10);
+  if (campAnioDV < 26 && opts && opts.boletas) {
     const sug = mgSugerirAlquilerDeBoletas(campoN, campN, opts.boletas);
     if (sug) {
-      // Para Doña Vica/Sant-Yago el totalPool es del pool completo; sin hectáreas del lote
-      // → devolver el total del pool y las hectáreas del pool; margenes.js calculará la proporción
       return { totalArs: null, totalUsd: null, hectareasBase: null,
                origen: 'sugerido_boletas', estimado: true, sugerencia: sug };
     }
