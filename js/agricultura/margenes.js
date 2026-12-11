@@ -63,97 +63,202 @@ async function cargarMargenes() {
 
 // ── Diagnóstico legacy ────────────────────────────────────────────────────────
 
-// Palabras clave para detectar campos propios en trabajos_agricolas.campo
 const _MG_CAMPOS_PROPIOS_RE = /azcona|don\s*alfredo|doña?\s*vica|sant[\s-]?yago/i;
 
-async function _mgCargarDiagnosticoLegacy() {
-  // trabajos_agricolas: solo campos propios, columnas mínimas para diagnóstico
-  const legAll = await sb('GET', 'trabajos_agricolas', '',
-    '?select=id,campo,lote,contratista,cliente,campania,tipo,cultivo' +
-    '&order=campania.asc') || [];
-
-  // Filtrar propios: campo coincide con alias OR contratista='Propio' (sin cliente = cobro propio)
-  const propios = legAll.filter(r =>
-    _MG_CAMPOS_PROPIOS_RE.test(r.campo || '') ||
-    ((r.contratista || '').toLowerCase() === 'propio' && !r.cliente)
-  );
-
-  // IDs de trabajos_agricolas ya migrados (tienen origen_id en tabla trabajos)
-  // Usamos los trabajos ya cargados en _mgTodosTrabajos que tienen origen_id
-  const migradosSet = new Set(
-    _mgTodosTrabajos.map(t => t.origen_id).filter(Boolean)
-  );
-
-  // Trabajos sin lote_id — añadir campos legacy para mostrarlos
-  const sinLoteId = _mgTodosTrabajos.filter(t => !t.lote_id);
-  // Enriquecer con datos legacy si tienen origen_id
-  const legMap = Object.fromEntries(legAll.map(r => [r.id, r]));
-  const sinLoteIdEnriquecidos = sinLoteId.map(t => ({
-    ...t,
-    _leg: t.origen_id ? (legMap[t.origen_id] || null) : null,
-  }));
-
-  return { propios, migradosSet, sinLoteIdEnriquecidos };
+// Deduce campaña de una fecha (string 'YYYY-MM-DD')
+function _mgCampaniaDeFechaStr(f) {
+  if (!f) return null;
+  const d = new Date(f + 'T12:00:00');
+  if (isNaN(d)) return null;
+  const y = d.getFullYear(), m = d.getMonth() + 1;
+  return m >= 7
+    ? `${String(y).slice(-2)}/${String(y+1).slice(-2)}`
+    : `${String(y-1).slice(-2)}/${String(y).slice(-2)}`;
 }
 
-function _mgActualizarDiagnosticoLegacy({ propios, migradosSet, sinLoteIdEnriquecidos }) {
-  // ── A) Por campaña: trabajos_agricolas propios vs migrados ──────────────────
+// Intenta resolver lote_id cruzando campo+lote texto contra _mgLotes
+function _mgResolverLoteId(campoTexto, loteTexto) {
+  if (!campoTexto && !loteTexto) return { loteId: null, ambiguo: true };
+  const campoCanon = mgNombreCanonCampo(campoTexto || '');
+  const candidatos = _mgLotes.filter(l => {
+    const lCanon = mgNombreCanonCampo(l.campo);
+    if (campoCanon && lCanon !== campoCanon) return false;
+    if (loteTexto) {
+      const lt = String(loteTexto).trim().toLowerCase();
+      const ll = String(l.lote || '').trim().toLowerCase();
+      return lt === ll || lt === ll.replace(/^lote\s*/i, '') || ll === lt.replace(/^lote\s*/i, '');
+    }
+    return true;
+  });
+  if (candidatos.length === 1) return { loteId: candidatos[0].id, lote: candidatos[0], ambiguo: false };
+  if (candidatos.length === 0) return { loteId: null, ambiguo: false };  // no encontrado
+  return { loteId: null, ambiguo: true, candidatos };
+}
+
+async function _mgCargarDiagnosticoLegacy() {
+  // Cargar todos los registros legacy con paginación
+  const PAGE = 900;
+  let legAll = [], offset = 0;
+  while (true) {
+    const p = await sb('GET', 'trabajos_agricolas', '',
+      `?select=id,campo,lote,contratista,cliente,campania,tipo,cultivo,fecha,hectareas&order=campania.asc,fecha.asc&offset=${offset}&limit=${PAGE}`) || [];
+    legAll = legAll.concat(p);
+    if (p.length < PAGE) break;
+    offset += PAGE;
+  }
+
+  // Propios = campo coincide con alias de campo propio
+  const propios = legAll.filter(r => _MG_CAMPOS_PROPIOS_RE.test(r.campo || ''));
+
+  // --- Cruce origen_id ---
+  // trabajos.origen_id es TEXT que guarda el UUID del registro en trabajos_agricolas
+  // Construimos el set con String() para garantizar comparación de strings
+  const migradosSet = new Set(
+    _mgTodosTrabajos.map(t => t.origen_id ? String(t.origen_id).trim() : null).filter(Boolean)
+  );
+
+  // Debug: cuántos trabajos tienen origen_id vs cuántos propios tienen match
+  const propiosConMatch = propios.filter(r => migradosSet.has(String(r.id).trim()));
+
+  return { propios, migradosSet, propiosConMatch, legAll };
+}
+
+function _mgActualizarDiagnosticoLegacy({ propios, migradosSet, propiosConMatch, legAll }) {
+  // ── A) Separar migrados y sin migrar ──────────────────────────────────────
+  const propiosMigrados    = propios.filter(r => migradosSet.has(String(r.id).trim()));
+  const propiosSinMigrar   = propios.filter(r => !migradosSet.has(String(r.id).trim()));
+
+  // ── B) Tabla por campaña ──────────────────────────────────────────────────
+  // Para sin campaña: deducirla de la fecha
+  function _campConDeduccion(r) {
+    if (r.campania) return mgNormalizarCampania(r.campania);
+    return _mgCampaniaDeFechaStr(r.fecha) || '(sin fecha)';
+  }
+
   const porCampLeg = {};
   propios.forEach(r => {
-    const c = mgNormalizarCampania(r.campania || '—');
+    const c = _campConDeduccion(r);
     if (!porCampLeg[c]) porCampLeg[c] = { total: 0, migrados: 0 };
     porCampLeg[c].total++;
-    if (migradosSet.has(r.id)) porCampLeg[c].migrados++;
+    if (migradosSet.has(String(r.id).trim())) porCampLeg[c].migrados++;
   });
 
-  // ── B) Por campaña: trabajos con lote_id válido ───────────────────────────
+  // trabajos propios con lote_id por campaña
   const porCampNuevo = {};
   _mgTrabajos.forEach(t => {
     const c = mgNormalizarCampania(t.campania || '—');
     porCampNuevo[c] = (porCampNuevo[c] || 0) + 1;
   });
 
-  // ── C) Enriquecer tabla de sin lote_id con texto legacy ───────────────────
-  // (actualizar el contenedor de diagnóstico en el informe)
+  // ── C) Vista previa de migración para sin migrar ──────────────────────────
+  // Enriquecer cada registro sin migrar con: campaña deducida, lote_id propuesto
+  // Cultivo: si falta, buscar en trabajos_agricolas del mismo lote+campaña
+  const legPorLoteCamp = {};
+  legAll.forEach(r => {
+    if (!r.campo || !r.lote) return;
+    const k = `${mgNombreCanonCampo(r.campo)}|${String(r.lote).trim().toLowerCase()}|${_mgCampaniaDeFechaStr(r.fecha) || ''}`;
+    if (!legPorLoteCamp[k]) legPorLoteCamp[k] = [];
+    legPorLoteCamp[k].push(r);
+  });
 
+  const prevMig = propiosSinMigrar.map(r => {
+    const campDeducida = _campConDeduccion(r);
+    const { loteId, lote: loteObj, ambiguo } = _mgResolverLoteId(r.campo, r.lote);
+
+    // Si falta cultivo, buscar en otros registros del mismo lote+campaña
+    let cultivo = r.cultivo || '';
+    if (!cultivo && r.campo && r.lote) {
+      const k = `${mgNombreCanonCampo(r.campo)}|${String(r.lote).trim().toLowerCase()}|${campDeducida}`;
+      const otros = (legPorLoteCamp[k] || []).filter(x => x.cultivo && x.id !== r.id);
+      if (otros.length) cultivo = otros[0].cultivo;
+    }
+
+    return { r, campDeducida, loteId, loteObj, ambiguo, cultivo };
+  });
+
+  // ── D) Resumen por campaña de la vista previa ─────────────────────────────
+  const prevPorCamp = {};
+  prevMig.forEach(p => {
+    const c = p.campDeducida;
+    if (!prevPorCamp[c]) prevPorCamp[c] = { total: 0, resueltos: 0, ambiguos: 0, sinLote: 0, sinCultivo: 0 };
+    prevPorCamp[c].total++;
+    if (p.loteId)         prevPorCamp[c].resueltos++;
+    else if (p.ambiguo)   prevPorCamp[c].ambiguos++;
+    else                  prevPorCamp[c].sinLote++;
+    if (!p.cultivo)       prevPorCamp[c].sinCultivo++;
+  });
+
+  // ── E) Lista de ambiguos ──────────────────────────────────────────────────
+  const ambiguos = prevMig.filter(p => p.ambiguo);
+
+  // ── F) HTML ───────────────────────────────────────────────────────────────
   const campañas = [...new Set([...Object.keys(porCampLeg), ...Object.keys(porCampNuevo)])].sort().reverse();
-
   const tabCampHtml = campañas.map(c => {
-    const leg = porCampLeg[c] || { total: 0, migrados: 0 };
+    const leg  = porCampLeg[c]  || { total: 0, migrados: 0 };
     const nuevo = porCampNuevo[c] || 0;
-    const sinMigrar = leg.total - leg.migrados;
+    const sinM = leg.total - leg.migrados;
     return `<tr>
       <td>${_esc(c)}</td>
       <td style="text-align:right">${leg.total}</td>
       <td style="text-align:right">${leg.migrados}</td>
-      <td style="text-align:right${sinMigrar > 0 ? ';color:var(--rojo);font-weight:600' : ''}">${sinMigrar}</td>
+      <td style="text-align:right${sinM > 0 ? ';color:var(--rojo);font-weight:600' : ''}">${sinM}</td>
       <td style="text-align:right">${nuevo}</td>
     </tr>`;
-  }).join('') || '<tr><td colspan="5" style="text-align:center;color:var(--texto-suave)">Sin datos</td></tr>';
+  }).join('') || '<tr><td colspan="5" style="color:var(--texto-suave);text-align:center">Sin datos</td></tr>';
 
-  // ── D) Texto legacy de trabajos sin lote_id ───────────────────────────────
-  const sinLoteHtml = sinLoteIdEnriquecidos.map(t => {
-    const leg = t._leg;
-    const campoLeg = leg ? `campo: "${_esc(leg.campo || '—')}" · lote: "${_esc(leg.lote || '—')}" · contratista: "${_esc(leg.contratista || '—')}" · cliente: "${_esc(leg.cliente || '—')}"` : '(sin origen_id)';
-    return `<li style="font-size:11px;margin-bottom:2px">${_esc(mgNormalizarCampania(t.campania||'?'))} · ${_esc(t.tipo_labor||'?')} · ${_esc(t.cultivo||'?')} — <span style="color:var(--texto-suave)">${campoLeg}</span></li>`;
-  }).join('') || '<li style="color:var(--texto-suave)">Ninguno</li>';
+  const prevCampañas = [...new Set(prevMig.map(p => p.campDeducida))].sort().reverse();
+  const tabPrevHtml = prevCampañas.map(c => {
+    const s = prevPorCamp[c];
+    return `<tr>
+      <td>${_esc(c)}</td>
+      <td style="text-align:right">${s.total}</td>
+      <td style="text-align:right;color:var(--verde)">${s.resueltos}</td>
+      <td style="text-align:right${s.ambiguos > 0 ? ';color:#e67e22;font-weight:600' : ''}">${s.ambiguos}</td>
+      <td style="text-align:right${s.sinLote > 0 ? ';color:var(--rojo)' : ''}">${s.sinLote}</td>
+      <td style="text-align:right${s.sinCultivo > 0 ? ';color:var(--rojo)' : ''}">${s.sinCultivo}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="6" style="color:var(--texto-suave);text-align:center">Sin datos</td></tr>';
+
+  const ambiguosHtml = ambiguos.length
+    ? ambiguos.map(p => `<tr>
+        <td>${_esc(p.campDeducida)}</td>
+        <td>${_esc(p.r.fecha || '—')}</td>
+        <td>${_esc(p.r.tipo || p.r.tipo_labor || '—')}</td>
+        <td>${_esc(mgNombreCanonCampo(p.r.campo || '—'))}</td>
+        <td>${_esc(p.r.lote || '—')}</td>
+        <td style="text-align:right">${p.r.hectareas || '—'}</td>
+        <td>${_esc(p.cultivo || '—')}</td>
+      </tr>`).join('')
+    : '<tr><td colspan="7" style="color:var(--texto-suave);text-align:center">Ninguno</td></tr>';
+
+  // Diagnóstico de cruce origen_id
+  const totalConOrigenId = _mgTodosTrabajos.filter(t => t.origen_id).length;
+  const cruceInfo = `<div style="font-size:11px;color:var(--texto-suave);margin-bottom:6px">
+    <code>trabajos</code> con <code>origen_id</code>: ${totalConOrigenId} de ${_mgTodosTrabajos.length} ·
+    propios en legacy: ${propios.length} ·
+    cruce exitoso: ${propiosMigrados.length}
+    ${propiosMigrados.length === 0 && totalConOrigenId > 0
+      ? '<span style="color:var(--rojo)"> ⚠ cruce da 0 pese a haber origen_id — revisar tipo de dato</span>'
+      : ''}
+  </div>`;
 
   const contenedor = document.getElementById('mg-diag-legacy');
   if (!contenedor) return;
   contenedor.innerHTML = `
     <details style="margin-bottom:12px" open>
       <summary style="cursor:pointer;font-size:13px;font-weight:600">
-        📊 Historial legacy (trabajos_agricolas propios: ${propios.length} registros)
+        📊 Historial legacy — ${propios.length} registros propios en <code>trabajos_agricolas</code>
       </summary>
-      <div style="font-size:12px;margin:6px 0 4px">
-        <strong>Propios</strong> = campo coincide con Azcona/Doña Vica/Sant-Yago, o contratista=Propio sin cliente.<br>
-        <strong>Migrados</strong> = tienen un registro en <code>trabajos</code> con ese <code>origen_id</code>.<br>
-        <strong>Sin migrar</strong> = aún solo en legacy; no aparecen en "Detectar ciclos".
+      ${cruceInfo}
+      <div style="font-size:11px;margin-bottom:6px;color:var(--texto-suave)">
+        <strong>Propios</strong> = campo ~ Azcona/Doña Vica/Sant-Yago ·
+        <strong>Migrados</strong> = tienen <code>origen_id</code> apuntando a este registro en <code>trabajos</code> ·
+        <strong>Sin migrar</strong> = aún solo en legacy
       </div>
-      <div class="table-wrap"><table>
+      <div class="table-wrap" style="margin-bottom:10px"><table>
         <thead><tr>
           <th>Campaña</th>
-          <th style="text-align:right">Legacy total</th>
+          <th style="text-align:right">Legacy</th>
           <th style="text-align:right">Migrados</th>
           <th style="text-align:right">Sin migrar</th>
           <th style="text-align:right">En <code>trabajos</code> c/lote</th>
@@ -162,12 +267,36 @@ function _mgActualizarDiagnosticoLegacy({ propios, migradosSet, sinLoteIdEnrique
       </table></div>
     </details>
 
-    <details style="margin-bottom:12px">
+    <details style="margin-bottom:12px" open>
       <summary style="cursor:pointer;font-size:13px;font-weight:600">
-        Trabajos en <code>trabajos</code> sin lote_id (${sinLoteIdEnriquecidos.length})
+        🔎 Vista previa de migración — ${propiosSinMigrar.length} sin migrar
       </summary>
-      <ul style="margin:6px 0 0 16px">${sinLoteHtml}</ul>
+      <div style="font-size:11px;color:var(--texto-suave);margin-bottom:6px">
+        Campaña deducida de fecha cuando falta · lote_id cruzando campo+lote texto · cultivo tomado de otros registros del mismo lote si falta
+      </div>
+      <div class="table-wrap" style="margin-bottom:10px"><table>
+        <thead><tr>
+          <th>Campaña</th>
+          <th style="text-align:right">Total</th>
+          <th style="text-align:right">Resueltos</th>
+          <th style="text-align:right">Ambiguos</th>
+          <th style="text-align:right">Sin lote</th>
+          <th style="text-align:right">Sin cultivo</th>
+        </tr></thead>
+        <tbody>${tabPrevHtml}</tbody>
+      </table></div>
     </details>
+
+    ${ambiguos.length ? `
+    <details style="margin-bottom:12px">
+      <summary style="cursor:pointer;font-size:13px;font-weight:600;color:#e67e22">
+        ⚠ Ambiguos para revisión (${ambiguos.length})
+      </summary>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Campaña</th><th>Fecha</th><th>Tipo</th><th>Campo</th><th>Lote (texto)</th><th>Ha</th><th>Cultivo</th></tr></thead>
+        <tbody>${ambiguosHtml}</tbody>
+      </table></div>
+    </details>` : ''}
   `;
 }
 
@@ -318,7 +447,15 @@ function _mgRenderInformeRelevamiento() {
   const lotesPropiosIds  = new Set(_mgLotes.map(l => l.id));
   const todoLoteMap      = Object.fromEntries(_mgTodosLotes.map(l => [l.id, l]));
 
-  const noVinculados = _mgTodosTrabajos.filter(t => !lotesPropiosIds.has(t.lote_id));
+  // Solo mostrar trabajos no vinculados que NO son de lotes de terceros
+  const noVinculados = _mgTodosTrabajos.filter(t => {
+    if (lotesPropiosIds.has(t.lote_id)) return false;
+    if (t.lote_id) {
+      const lote = todoLoteMap[t.lote_id];
+      if (lote && lote.propietario_id) return false;  // excluir terceros
+    }
+    return true;
+  });
 
   // Clasificar por motivo
   const noVinclasif = noVinculados.map(t => {
@@ -329,15 +466,13 @@ function _mgRenderInformeRelevamiento() {
       const lote = todoLoteMap[t.lote_id];
       if (!lote) {
         motivo = 'lote_id no encontrado en lotes';
-      } else if (lote.propietario_id) {
-        motivo = `lote de tercero (propietario_id: ${lote.propietario_id})`;
-        loteDesc = `${lote.campo || '?'} — Lote ${lote.lote || '?'}`;
+        loteDesc = '—';
       } else if (lote.activo === false) {
         motivo = 'lote inactivo';
-        loteDesc = `${lote.campo || '?'} — Lote ${lote.lote || '?'}`;
+        loteDesc = `${mgNombreCanonCampo(lote.campo) || '?'} — Lote ${lote.lote || '?'}`;
       } else {
         motivo = 'otro';
-        loteDesc = `${lote.campo || '?'} — Lote ${lote.lote || '?'}`;
+        loteDesc = `${mgNombreCanonCampo(lote.campo) || '?'} — Lote ${lote.lote || '?'}`;
       }
     }
     const camp = mgNormalizarCampania(t.campania || '—');
