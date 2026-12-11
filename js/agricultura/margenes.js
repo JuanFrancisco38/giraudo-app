@@ -960,7 +960,8 @@ function _mgRenderFichaCiclo() {
     const costoReal = maqRow.cobro_total_pesos != null
       ? fmtMonto(maqRow.cobro_total_pesos, 'ARS')
       : '<span style="color:var(--texto-suave)">—</span>';
-    const tarifaRef = t.tarifa_ha != null && t.hectareas
+    const esContratista = !!(contRow.partes?.nombre || (t.trabajo_contratista || []).length > 0);
+    const tarifaRef = !esContratista && t.tarifa_ha != null && t.hectareas
       ? fmtMonto(t.tarifa_ha * t.hectareas, 'ARS')
       : '<span style="color:var(--texto-suave)">—</span>';
     return `<tr>
@@ -987,7 +988,7 @@ function _mgRenderFichaCiclo() {
       <td>${ins._fecha || '—'}</td>
       <td>${_esc(ins.insumo || '—')}</td>
       <td>${_esc(ins._labor || '—')}</td>
-      <td style="text-align:right">${_esc(ins.cantidad || '—')}</td>
+      <td style="text-align:right">${ins.cantidad != null ? fmtNum(ins.cantidad, 2) : '—'}</td>
       <td style="text-align:right">${costoHtml}</td>
     </tr>`;
   }).join('');
