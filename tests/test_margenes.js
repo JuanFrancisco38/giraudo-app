@@ -12,7 +12,7 @@ const {
   mgAjustarLinea, mgRecalcularLinea,
   mgArsAUsd, mgMontosLinea,
   mgDiasEnCampania, mgDiasTemporada, mgCostoAlquilerCiclo,
-  mgNombreCanonCampo, mgAlquilerCampoCampania,
+  mgNombreCanonCampo, mgAlquilerCampoCampania, mgResolverTarifaLabor,
 } = require('../js/agricultura/margenes_calc.js');
 
 let passed = 0, failed = 0;
@@ -701,18 +701,25 @@ console.log('\n── C-5: Totales ficha == totales margen ──');
     },
   ];
 
-  // ── Totales desde ficha técnica (simulado) ──
-  // Labores propias: tarifa_ha × ha donde no hay contratista
-  const laboresPropias = trabajos.filter(t =>
-    (t.trabajo_maquinaria && t.trabajo_maquinaria.length > 0) &&
-    !(t.trabajo_contratista && t.trabajo_contratista.length > 0)
-  );
-  const sumTarifaRef = laboresPropias.reduce((s, t) => s + (t.tarifa_ha && t.hectareas ? t.tarifa_ha * t.hectareas : 0), 0);
+  // Helper que simula lo que hace la ficha (mgResolverTarifaLabor)
+  function simFicha(trajs, tars) {
+    const labProp = trajs.filter(t =>
+      (t.trabajo_maquinaria && t.trabajo_maquinaria.length > 0) &&
+      !(t.trabajo_contratista && t.trabajo_contratista.length > 0)
+    );
+    return labProp.reduce((s, t) => {
+      const res = mgResolverTarifaLabor(t, tars);
+      return s + (res.tarifaHa != null && t.hectareas ? res.tarifaHa * t.hectareas : 0);
+    }, 0);
+  }
+
+  const tarifas5 = [];
+  const sumTarifaRef = simFicha(trabajos, tarifas5);
   const sumCostoCont = trabajos.flatMap(t => t.trabajo_contratista).reduce((s, c) => s + (c.costo || 0), 0);
   const sumInsumos = trabajos.flatMap(t => t.trabajo_insumos).reduce((s, ins) => s + (ins.costo_total || 0), 0);
 
   // ── Totales desde margen (mgCalcularLineasCiclo) ──
-  const r = mgCalcularLineasCiclo(ciclo, trabajos, [], [], [], {});
+  const r = mgCalcularLineasCiclo(ciclo, trabajos, [], [], tarifas5, {});
   const lineasActivas = r.lineas.filter(l => !l.excluida);
 
   const costoLaboresMargen = lineasActivas
@@ -728,9 +735,41 @@ console.log('\n── C-5: Totales ficha == totales margen ──');
   assertCerca('C-5: labores propias ficha == margen', costoLaboresMargen, sumTarifaRef, 0.01);
   assertCerca('C-5: contratistas ficha == margen', costoContrMargen, sumCostoCont, 0.01);
   assertCerca('C-5: insumos ficha == margen', costoInsumosMargen, sumInsumos, 0.01);
-  // Total costo
   const { costo: costoTotal } = mgCalcularMargen(r.lineas, 100);
   assertCerca('C-5: costo total = labores+cont+insumos', costoTotal, sumTarifaRef + sumCostoCont + sumInsumos, 0.01);
+}
+
+// C-5b: labores propias con movimiento_suelos (sin tarifa_ha) — ficha y margen coinciden
+console.log('\n── C-5b: Labores con movimiento_suelos sin tarifa_ha directa ──');
+{
+  const ciclo = { id: 1, lote_id: 1, cultivo: 'Girasol', campania: '26/27', hectareas: 23,
+                  fecha_inicio: '2026-07-01', fecha_fin: '2027-04-01' };
+  const mkMaq = nombre => ({ maquinaria: { nombre } });
+  const trabajos = [
+    { id: 1, lote_id: 1, cultivo: 'Girasol', campania: '26/27', tipo_labor: 'movimiento_suelos',
+      fecha: '2026-08-01', hectareas: 23, rendimiento: 0, tarifa_ha: null,
+      trabajo_insumos: [], trabajo_maquinaria: [mkMaq('Desencontrada')], trabajo_contratista: [] },
+    { id: 2, lote_id: 1, cultivo: 'Girasol', campania: '26/27', tipo_labor: 'movimiento_suelos',
+      fecha: '2026-08-10', hectareas: 23, rendimiento: 0, tarifa_ha: null,
+      trabajo_insumos: [], trabajo_maquinaria: [mkMaq('Cincel')], trabajo_contratista: [] },
+    { id: 3, lote_id: 1, cultivo: 'Girasol', campania: '26/27', tipo_labor: 'siembra',
+      fecha: '2026-09-01', hectareas: 23, rendimiento: 0, tarifa_ha: null,
+      trabajo_insumos: [], trabajo_maquinaria: [mkMaq('Sembradora')], trabajo_contratista: [] },
+  ];
+  const tarifas = [{ tipo: 'Doble acción', tarifa_ha: 20000 }, { tipo: 'Cincel', tarifa_ha: 25000 },
+                   { tipo: 'Siembra', tarifa_ha: 18000 }];
+
+  // Simular ficha
+  const sumFicha = trabajos.filter(t => t.trabajo_maquinaria.length > 0 && !t.trabajo_contratista.length)
+    .reduce((s, t) => { const res = mgResolverTarifaLabor(t, tarifas); return s + (res.tarifaHa||0)*t.hectareas; }, 0);
+  // 23×20000 (desenc) + 23×25000 (cincel) + 23×18000 (siembra) = 460000+575000+414000 = 1449000
+  assert('C-5b: suma ficha correcta', sumFicha, 1449000);
+
+  // Margen
+  const r = mgCalcularLineasCiclo(ciclo, trabajos, [], [], tarifas, {});
+  const costoLab = r.lineas.filter(l => l.tipo==='costo' && l.rubro==='labores')
+    .reduce((s, l) => s + (l.monto_ars||0), 0);
+  assertCerca('C-5b: ficha == margen con movimiento_suelos', costoLab, sumFicha, 0.01);
 }
 
 // ── Fase C1: alquiler y ocupación ─────────────────────────────────────────────

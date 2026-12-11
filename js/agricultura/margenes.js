@@ -891,6 +891,7 @@ let _mgTcUsd        = null; // TC de referencia (localStorage)
 let _mgMoneda       = 'ARS'; // selector de moneda
 let _mgKgCosechaActual = 0; // kgCosecha del ciclo abierto (para re-render al cambiar moneda)
 let _mgSinPrecioActual = false; // sinPrecioEstimado del ciclo abierto
+let _mgTarifasCache      = []; // tarifas_trabajos cargadas (para ficha técnica)
 let _mgAlqContratosCache = []; // alquiler_contratos cargados en la sesión de la ficha
 let _mgAlqCuotasCache    = []; // alquiler_cuotas cargados en la sesión de la ficha
 let _mgAlqIndicesCache   = []; // alquiler_indices cargados en la sesión de la ficha
@@ -1045,7 +1046,12 @@ function _mgRenderFichaCiclo() {
       ? fmtMonto(maqRow.cobro_total_pesos, 'ARS')
       : '<span style="color:var(--texto-suave)">—</span>';
     const esContratista = !!(contRow.partes?.nombre || (t.trabajo_contratista || []).length > 0);
-    const tarifaRefVal = !esContratista && t.tarifa_ha != null && t.hectareas ? t.tarifa_ha * t.hectareas : null;
+    // Usar misma lógica de resolución de tarifa que el margen
+    let tarifaRefVal = null;
+    if (!esContratista && t.hectareas) {
+      const res = mgResolverTarifaLabor(t, _mgTarifasCache || []);
+      if (res.tarifaHa != null) tarifaRefVal = res.tarifaHa * t.hectareas;
+    }
     const costoCont = contRow.costo != null ? contRow.costo : null;
     if (t.hectareas) sumHaLab += t.hectareas;
     if (tarifaRefVal != null) sumTarifaRef += tarifaRefVal;
@@ -1234,6 +1240,7 @@ async function _mgRenderTabMargen(cont, ciclo, lote, headerHtml) {
   const ocupacion = mgCalcularOcupacion(ciclo, cicloAnterior);
 
   const modoAlquiler = ciclo.modo_alquiler || 'auto';
+  _mgTarifasCache = tarifas || [];
 
   const { lineas: lineasCalc, estado, kgCosecha, sinPrecioEstimado } =
     mgCalcularLineasCiclo(ciclo, trabajosCiclo, liquidaciones, precios, tarifas || [],
@@ -1719,6 +1726,7 @@ async function mgRecalcularMargen() {
   const idx2 = ciclosDelLote2.findIndex(c => c.id === ciclo.id);
   const ocupacion2 = mgCalcularOcupacion(ciclo, idx2 > 0 ? ciclosDelLote2[idx2 - 1] : null);
 
+  _mgTarifasCache = tarifas || [];
   const { lineas: lineasCalc, estado, kgCosecha, sinPrecioEstimado } =
     mgCalcularLineasCiclo(ciclo, trabajosCiclo, liquidaciones, precios, tarifas || [],
       { tcUsd: _mgTcUsd, kgTotalCultivo: kgTotalCultivo2 || undefined,

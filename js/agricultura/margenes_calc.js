@@ -400,6 +400,59 @@ const _MTR_TIPO_A_LABEL = {
   doble_accion:        'Doble acción',
 };
 
+// Resuelve la tarifa de referencia para un trabajo de labor propia.
+// trabajo: registro de trabajos con trabajo_maquinaria[] (cada item puede tener .maquinaria.nombre)
+// tarifas: array de {tipo, tarifa_ha} de tarifas_trabajos
+// Devuelve { labelTarifa, tarifaHa, concepto, nota }
+function mgResolverTarifaLabor(trabajo, tarifas) {
+  const t = trabajo;
+  const tipo = t.tipo_labor;
+  if (t.tarifa_ha) return { labelTarifa: tipo, tarifaHa: t.tarifa_ha, concepto: null, nota: null };
+
+  const findTar = (...labels) => {
+    for (const lbl of labels) {
+      const tar = (tarifas || []).find(r => _mgNorm(r.tipo || '') === _mgNorm(lbl));
+      if (tar) return { label: lbl, tarifaHa: tar.tarifa_ha };
+    }
+    return null;
+  };
+
+  if (tipo === 'movimiento_suelos') {
+    const nomMaq = (t.trabajo_maquinaria || [])
+      .map(m => _mgNorm(m.maquinaria ? m.maquinaria.nombre || '' : m.nombre || ''))
+      .join(' ');
+    let tryLabels, labelConcepto;
+    if (nomMaq.includes('cincel')) {
+      tryLabels = ['Cincel', 'Doble acción', 'Labranza'];
+      labelConcepto = 'Labranza cincel';
+    } else {
+      tryLabels = ['Doble acción', 'Cincel', 'Labranza'];
+      labelConcepto = 'Labranza doble acción';
+    }
+    const found = findTar(...tryLabels);
+    if (found) {
+      const notaCincel = nomMaq.includes('cincel') && found.label !== 'Cincel'
+        ? `Sin tarifa 'Cincel' — se usó '${found.label}'` : null;
+      return { labelTarifa: found.label, tarifaHa: found.tarifaHa, concepto: labelConcepto, nota: notaCincel };
+    }
+    return { labelTarifa: 'Doble acción', tarifaHa: null, concepto: labelConcepto,
+             nota: "Cargá la tarifa 'Doble acción' (o 'Cincel') en Agronomía → Trabajos → Tarifas propias" };
+  }
+
+  if (tipo === 'rastrillado') {
+    const found = findTar('Rastrillo', 'Doble acción');
+    if (found) return { labelTarifa: found.label, tarifaHa: found.tarifaHa, concepto: 'Rastrillado', nota: null };
+    return { labelTarifa: 'Rastrillo', tarifaHa: null, concepto: 'Rastrillado',
+             nota: "Cargá la tarifa 'Rastrillo' en Agronomía → Trabajos → Tarifas propias" };
+  }
+
+  const label = _MTR_TIPO_A_LABEL[tipo] || tipo;
+  const found = findTar(label);
+  if (found) return { labelTarifa: label, tarifaHa: found.tarifaHa, concepto: null, nota: null };
+  return { labelTarifa: label, tarifaHa: null, concepto: null,
+           nota: `Cargá la tarifa '${label}' en Agronomía → Trabajos → Tarifas propias` };
+}
+
 // precios: registros de margen_precios (tipo='estimado', campania, cultivo, precio_ars_tn o precio_usd_tn)
 // tarifas: registros de tarifas_trabajos
 // opts: { tcUsd }
@@ -487,63 +540,10 @@ function mgCalcularLineasCiclo(ciclo, trabajos, liquidaciones, precios, tarifas,
     !(t.trabajo_contratista && t.trabajo_contratista.length > 0)
   );
 
-  // Para cada trabajo resuelve {labelTarifa, tarifaHa, conceptoLinea, nota}
-  function _resolverTarifaLabor(t) {
-    const tipo = t.tipo_labor;
-    if (t.tarifa_ha) return { labelTarifa: tipo, tarifaHa: t.tarifa_ha, concepto: null, nota: null };
-    const findTar = (...labels) => {
-      for (const lbl of labels) {
-        const tar = (tarifas || []).find(r => _mgNorm(r.tipo || '') === _mgNorm(lbl));
-        if (tar) return { label: lbl, tarifaHa: tar.tarifa_ha };
-      }
-      return null;
-    };
-
-    if (tipo === 'movimiento_suelos') {
-      // Intentar inferir por nombre de máquina
-      const nomMaq = (t.trabajo_maquinaria || [])
-        .map(m => _mgNorm(m.maquinaria ? m.maquinaria.nombre || '' : m.nombre || ''))
-        .join(' ');
-      let tryLabels, labelConcepto;
-      if (nomMaq.includes('cincel')) {
-        tryLabels = ['Cincel', 'Doble acción', 'Labranza'];
-        labelConcepto = 'Labranza cincel';
-      } else {
-        // desencontrada, doble, disco o genérico
-        tryLabels = ['Doble acción', 'Cincel', 'Labranza'];
-        labelConcepto = 'Labranza doble acción';
-      }
-      const found = findTar(...tryLabels);
-      if (found) {
-        const usedLabel = found.label;
-        // Si pidió cincel pero hubo que usar doble acción, avisar
-        const notaCincel = nomMaq.includes('cincel') && usedLabel !== 'Cincel'
-          ? `Sin tarifa 'Cincel' — se usó '${usedLabel}'` : null;
-        return { labelTarifa: usedLabel, tarifaHa: found.tarifaHa, concepto: labelConcepto, nota: notaCincel };
-      }
-      return { labelTarifa: 'Doble acción', tarifaHa: null, concepto: labelConcepto,
-               nota: "Cargá la tarifa 'Doble acción' (o 'Cincel') en Agronomía → Trabajos → Tarifas propias" };
-    }
-
-    if (tipo === 'rastrillado') {
-      const found = findTar('Rastrillo', 'Doble acción');
-      if (found) return { labelTarifa: found.label, tarifaHa: found.tarifaHa, concepto: 'Rastrillado', nota: null };
-      return { labelTarifa: 'Rastrillo', tarifaHa: null, concepto: 'Rastrillado',
-               nota: "Cargá la tarifa 'Rastrillo' en Agronomía → Trabajos → Tarifas propias" };
-    }
-
-    // Resto: búsqueda directa por label del mapa
-    const label = _MTR_TIPO_A_LABEL[tipo] || tipo;
-    const found = findTar(label);
-    if (found) return { labelTarifa: label, tarifaHa: found.tarifaHa, concepto: null, nota: null };
-    return { labelTarifa: label, tarifaHa: null, concepto: null,
-             nota: `Cargá la tarifa '${label}' en Agronomía → Trabajos → Tarifas propias` };
-  }
-
   // Agrupar por (tipo_labor, labelTarifa) → una línea por grupo
   const porGrupoLabor = {};
   laboresPropias.forEach(t => {
-    const { labelTarifa, tarifaHa, concepto, nota } = _resolverTarifaLabor(t);
+    const { labelTarifa, tarifaHa, concepto, nota } = mgResolverTarifaLabor(t, tarifas);
     const clave = `${t.tipo_labor}__${labelTarifa}`;
     if (!porGrupoLabor[clave]) {
       porGrupoLabor[clave] = { tipo: t.tipo_labor, labelTarifa, tarifaHa, concepto, nota, pasadas: 0, haTotal: 0 };
@@ -926,6 +926,6 @@ if (typeof module !== 'undefined') {
     mgAjustarLinea, mgRecalcularLinea,
     mgArsAUsd, mgMontosLinea,
     mgDiasEnCampania, mgDiasTemporada, mgCostoAlquilerCiclo,
-    mgNombreCanonCampo, mgAlquilerCampoCampania,
+    mgNombreCanonCampo, mgAlquilerCampoCampania, mgResolverTarifaLabor,
   };
 }
