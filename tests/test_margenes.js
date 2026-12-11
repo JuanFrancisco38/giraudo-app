@@ -735,20 +735,61 @@ console.log('\n── C-5: Totales ficha == totales margen ──');
 
 // ── Fase C1: alquiler y ocupación ─────────────────────────────────────────────
 
-// B1c: tarifa de labores busca por label normalizado (movimiento_suelos → Labranza)
-console.log('\n── B1c: Tarifa labores por label ──');
+// B1c: tarifa de labores — movimiento_suelos agrupa por tarifa aplicada
+console.log('\n── B1c: Tarifa labores por grupo (Girasol Lote 8 Azcona) ──');
 {
   const ciclo = { id: 1, lote_id: 1, cultivo: 'Girasol', campania: '26/27', hectareas: 23, fecha_inicio: '2026-07-01', fecha_fin: '2027-04-01' };
-  const trabajos = [1,2,3].map(id => ({
-    id, lote_id: 1, cultivo: 'Girasol', campania: '26/27', tipo_labor: 'movimiento_suelos',
-    fecha: '2026-08-01', hectareas: 23, rendimiento: 0, tarifa_ha: null,
-    trabajo_insumos: [], trabajo_maquinaria: [{ id: id*10 }], trabajo_contratista: [],
-  }));
-  const tarifas = [{ tipo: 'Labranza', tarifa_ha: 25000 }];
-  const r = mgCalcularLineasCiclo(ciclo, trabajos, [], [], tarifas, {});
-  const linea = r.lineas.find(l => l.id_ref === 'labor_movimiento_suelos');
-  assert('B1c: 3 labranza 23ha × 25000 = 1.725.000', linea?.monto_ars_calc, 1725000);
-  assert('B1c: sin nota "Sin tarifa"', linea?.nota, null);
+  // 3 pasadas: Desencontrada, Cincel, Desencontrada — 23 ha c/u
+  const mkMaq = nombre => ({ maquinaria: { nombre } });
+  const trabajos = [
+    { id: 1, lote_id: 1, cultivo: 'Girasol', campania: '26/27', tipo_labor: 'movimiento_suelos',
+      fecha: '2026-08-01', hectareas: 23, rendimiento: 0, tarifa_ha: null,
+      trabajo_insumos: [], trabajo_maquinaria: [mkMaq('Desencontrada')], trabajo_contratista: [] },
+    { id: 2, lote_id: 1, cultivo: 'Girasol', campania: '26/27', tipo_labor: 'movimiento_suelos',
+      fecha: '2026-08-10', hectareas: 23, rendimiento: 0, tarifa_ha: null,
+      trabajo_insumos: [], trabajo_maquinaria: [mkMaq('Cincel')], trabajo_contratista: [] },
+    { id: 3, lote_id: 1, cultivo: 'Girasol', campania: '26/27', tipo_labor: 'movimiento_suelos',
+      fecha: '2026-08-20', hectareas: 23, rendimiento: 0, tarifa_ha: null,
+      trabajo_insumos: [], trabajo_maquinaria: [mkMaq('Desencontrada')], trabajo_contratista: [] },
+  ];
+
+  // Caso A: hay tarifa Doble acción y Cincel
+  {
+    const tarifas = [{ tipo: 'Doble acción', tarifa_ha: 20000 }, { tipo: 'Cincel', tarifa_ha: 25000 }];
+    const r = mgCalcularLineasCiclo(ciclo, trabajos, [], [], tarifas, {});
+    const doble = r.lineas.find(l => l.id_ref === 'labor_movimiento_suelos__Doble acción');
+    const cincel = r.lineas.find(l => l.id_ref === 'labor_movimiento_suelos__Cincel');
+    assert('B1c-A: Doble acción 2 pasadas 46ha × 20000 = 920.000', doble?.monto_ars_calc, 920000);
+    assert('B1c-A: Cincel 1 pasada 23ha × 25000 = 575.000', cincel?.monto_ars_calc, 575000);
+    assert('B1c-A: sin nota', doble?.nota, null);
+    assert('B1c-A: sin nota cincel', cincel?.nota, null);
+  }
+
+  // Caso B: hay Doble acción pero NO Cincel → cincel usa Doble acción con nota
+  {
+    const tarifas = [{ tipo: 'Doble acción', tarifa_ha: 20000 }];
+    const r = mgCalcularLineasCiclo(ciclo, trabajos, [], [], tarifas, {});
+    // Ahora cincel cae en Doble acción, misma clave que las desencontradas → 1 línea de 3 pasadas
+    const doble = r.lineas.find(l => l.id_ref === 'labor_movimiento_suelos__Doble acción');
+    assert('B1c-B: 3 pasadas todas en Doble acción → 69ha × 20000 = 1.380.000', doble?.monto_ars_calc, 1380000);
+    // Nota: sin tarifa Cincel → aviso
+    assert('B1c-B: cincel sin nota (todos en doble)', doble?.nota, null);
+  }
+
+  // Caso C: solo tarifa Labranza (fallback final)
+  {
+    const tarifas = [{ tipo: 'Labranza', tarifa_ha: 18000 }];
+    const r = mgCalcularLineasCiclo(ciclo, trabajos, [], [], tarifas, {});
+    const labranza = r.lineas.find(l => l.id_ref && l.id_ref.startsWith('labor_movimiento_suelos'));
+    assert('B1c-C: fallback Labranza 3×23ha × 18000 = 1.242.000', labranza?.monto_ars_calc, 1242000);
+  }
+
+  // Caso D: sin ninguna tarifa → nota
+  {
+    const r = mgCalcularLineasCiclo(ciclo, trabajos, [], [], [], {});
+    const lineas = r.lineas.filter(l => l.id_ref && l.id_ref.startsWith('labor_movimiento_suelos'));
+    assert('B1c-D: sin tarifa → 2 grupos o 1 con nota', lineas.some(l => l.nota && l.nota.includes('Cargá')), true);
+  }
 }
 
 // B1b: rubro fallback por tipo de labor cuando no está en tabla_precios

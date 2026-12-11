@@ -482,38 +482,89 @@ function mgCalcularLineasCiclo(ciclo, trabajos, liquidaciones, precios, tarifas,
   });
 
   // ── C) Labores propias (con maquinaria propia, no contratista) ────────────
-  // Agrupar por tipo_labor para mostrar una línea por tipo con cantidad de pasadas
   const laboresPropias = (trabajos || []).filter(t =>
     (t.trabajo_maquinaria && t.trabajo_maquinaria.length > 0) &&
     !(t.trabajo_contratista && t.trabajo_contratista.length > 0)
   );
-  const porTipoLabor = {};
-  laboresPropias.forEach(t => {
+
+  // Para cada trabajo resuelve {labelTarifa, tarifaHa, conceptoLinea, nota}
+  function _resolverTarifaLabor(t) {
     const tipo = t.tipo_labor;
-    if (!porTipoLabor[tipo]) porTipoLabor[tipo] = { pasadas: 0, haTotal: 0, tarifaHa: null, trabajos: [] };
-    porTipoLabor[tipo].pasadas++;
-    porTipoLabor[tipo].haTotal += (t.hectareas || ha);
-    // Tarifa: del trabajo, o de tarifas_trabajos buscando por label normalizado
-    if (t.tarifa_ha) {
-      porTipoLabor[tipo].tarifaHa = t.tarifa_ha;
-    } else if (!porTipoLabor[tipo].tarifaHa) {
-      const label = _mgNorm(_MTR_TIPO_A_LABEL[tipo] || tipo);
-      const tar = (tarifas || []).find(r => _mgNorm(r.tipo || '') === label);
-      if (tar) porTipoLabor[tipo].tarifaHa = tar.tarifa_ha;
+    if (t.tarifa_ha) return { labelTarifa: tipo, tarifaHa: t.tarifa_ha, concepto: null, nota: null };
+    const findTar = (...labels) => {
+      for (const lbl of labels) {
+        const tar = (tarifas || []).find(r => _mgNorm(r.tipo || '') === _mgNorm(lbl));
+        if (tar) return { label: lbl, tarifaHa: tar.tarifa_ha };
+      }
+      return null;
+    };
+
+    if (tipo === 'movimiento_suelos') {
+      // Intentar inferir por nombre de máquina
+      const nomMaq = (t.trabajo_maquinaria || [])
+        .map(m => _mgNorm(m.maquinaria ? m.maquinaria.nombre || '' : m.nombre || ''))
+        .join(' ');
+      let tryLabels, labelConcepto;
+      if (nomMaq.includes('cincel')) {
+        tryLabels = ['Cincel', 'Doble acción', 'Labranza'];
+        labelConcepto = 'Labranza cincel';
+      } else {
+        // desencontrada, doble, disco o genérico
+        tryLabels = ['Doble acción', 'Cincel', 'Labranza'];
+        labelConcepto = 'Labranza doble acción';
+      }
+      const found = findTar(...tryLabels);
+      if (found) {
+        const usedLabel = found.label;
+        // Si pidió cincel pero hubo que usar doble acción, avisar
+        const notaCincel = nomMaq.includes('cincel') && usedLabel !== 'Cincel'
+          ? `Sin tarifa 'Cincel' — se usó '${usedLabel}'` : null;
+        return { labelTarifa: usedLabel, tarifaHa: found.tarifaHa, concepto: labelConcepto, nota: notaCincel };
+      }
+      return { labelTarifa: 'Doble acción', tarifaHa: null, concepto: labelConcepto,
+               nota: "Cargá la tarifa 'Doble acción' (o 'Cincel') en Agronomía → Trabajos → Tarifas propias" };
     }
-    porTipoLabor[tipo].trabajos.push(t);
+
+    if (tipo === 'rastrillado') {
+      const found = findTar('Rastrillo', 'Doble acción');
+      if (found) return { labelTarifa: found.label, tarifaHa: found.tarifaHa, concepto: 'Rastrillado', nota: null };
+      return { labelTarifa: 'Rastrillo', tarifaHa: null, concepto: 'Rastrillado',
+               nota: "Cargá la tarifa 'Rastrillo' en Agronomía → Trabajos → Tarifas propias" };
+    }
+
+    // Resto: búsqueda directa por label del mapa
+    const label = _MTR_TIPO_A_LABEL[tipo] || tipo;
+    const found = findTar(label);
+    if (found) return { labelTarifa: label, tarifaHa: found.tarifaHa, concepto: null, nota: null };
+    return { labelTarifa: label, tarifaHa: null, concepto: null,
+             nota: `Cargá la tarifa '${label}' en Agronomía → Trabajos → Tarifas propias` };
+  }
+
+  // Agrupar por (tipo_labor, labelTarifa) → una línea por grupo
+  const porGrupoLabor = {};
+  laboresPropias.forEach(t => {
+    const { labelTarifa, tarifaHa, concepto, nota } = _resolverTarifaLabor(t);
+    const clave = `${t.tipo_labor}__${labelTarifa}`;
+    if (!porGrupoLabor[clave]) {
+      porGrupoLabor[clave] = { tipo: t.tipo_labor, labelTarifa, tarifaHa, concepto, nota, pasadas: 0, haTotal: 0 };
+    }
+    porGrupoLabor[clave].pasadas++;
+    porGrupoLabor[clave].haTotal += (t.hectareas || ha);
+    // Si una pasada posterior tiene tarifa directa (tarifa_ha), usarla
+    if (t.tarifa_ha && !porGrupoLabor[clave].tarifaHa) porGrupoLabor[clave].tarifaHa = t.tarifa_ha;
   });
 
-  Object.entries(porTipoLabor).forEach(([tipo, g]) => {
+  Object.entries(porGrupoLabor).forEach(([clave, g]) => {
     const montoArs = g.tarifaHa != null ? g.haTotal * g.tarifaHa : null;
+    const conceptoBase = g.concepto || (g.tipo.replace(/_/g, ' '));
     lineas.push({
-      id_ref: `labor_${tipo}`, origen: 'calculado', tipo: 'costo', rubro: 'labores',
-      concepto: `${tipo} (${g.pasadas} pasada${g.pasadas > 1 ? 's' : ''})`,
+      id_ref: `labor_${clave}`, origen: 'calculado', tipo: 'costo', rubro: 'labores',
+      concepto: `${conceptoBase} (${g.pasadas} pasada${g.pasadas > 1 ? 's' : ''})`,
       cantidad: g.haTotal, unidad: 'ha', precio_unitario: g.tarifaHa,
-      costo_real: null, // mgCostoRealLabor: siempre null en Fase B
+      costo_real: null,
       ...mgMontosLinea(montoArs, null, tcUsd),
       es_estimado: false, ajustada: false, excluida: false,
-      nota: montoArs == null ? `Cargá la tarifa '${_MTR_TIPO_A_LABEL[tipo] || tipo}' en Gestionar lotes y tarifas` : null,
+      nota: montoArs == null ? g.nota : null,
     });
   });
 
