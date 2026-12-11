@@ -447,7 +447,7 @@ function mgCalcularLineasCiclo(ciclo, trabajos, liquidaciones, precios, tarifas,
       const montoArs = ins.costo_total != null ? ins.costo_total : null;
       lineas.push({
         id_ref: `ins_${t.id}_${ins.insumo}`, origen: 'calculado', tipo: 'costo',
-        rubro: _mgRubroInsumo(ins.insumo),
+        rubro: _mgRubroInsumo(ins.insumo, opts && opts.catalogoInsumos),
         concepto: ins.insumo, cantidad: ins.cantidad, unidad: null,
         precio_unitario: null,
         ...mgMontosLinea(montoArs, null, tcUsd),
@@ -539,15 +539,22 @@ function _mgBuscarPrecioEstimado(precios, cultivo, campania, tcUsd) {
   return null;
 }
 
-// Infiere el rubro de un insumo por su nombre.
-function _mgRubroInsumo(nombre) {
+// Infiere el rubro de un insumo.
+// catalogo: array de {nombre, categoria} de la tabla insumos_catalogo (puede ser vacío).
+// Busca en el catálogo primero (match exacto ignorando mayúsculas) y cae al regex si no encuentra.
+function _mgRubroInsumo(nombre, catalogo) {
   if (!nombre) return 'otros';
+  if (catalogo && catalogo.length) {
+    const n = nombre.toLowerCase().trim();
+    const found = catalogo.find(c => (c.nombre || '').toLowerCase().trim() === n);
+    if (found && found.categoria) return found.categoria;
+  }
   const n = nombre.toLowerCase();
-  if (/semilla|soja|trigo|maiz|girasol|sorgo/.test(n)) return 'semilla';
-  if (/herbicida|glifosato|atrazina|2,4-d/.test(n))    return 'herbicida';
-  if (/fungicida|epoxiconazol|trifloxistrobin/.test(n)) return 'fungicida';
-  if (/insecticida|clorpirifos|lambda/.test(n))         return 'insecticida';
-  if (/fertilizante|urea|fosfato|sulfato|nitro/.test(n)) return 'fertilizante';
+  if (/semilla|soja|trigo|maiz|girasol|sorgo/.test(n)) return 'Semillas';
+  if (/herbicida|glifosato|atrazina|2,4-d/.test(n))    return 'Agroquímicos';
+  if (/fungicida|epoxiconazol|trifloxistrobin/.test(n)) return 'Agroquímicos';
+  if (/insecticida|clorpirifos|lambda/.test(n))         return 'Agroquímicos';
+  if (/fertilizante|urea|fosfato|sulfato|nitro/.test(n)) return 'Fertilizantes';
   return 'otros';
 }
 

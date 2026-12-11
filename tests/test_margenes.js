@@ -566,5 +566,84 @@ console.log('\n── Corr C-4: Normalización de campaña en liquidaciones ─�
   assert('C-4: kgVendidos = 80000 (50k + 30k)', r.kgVendidos, 80000);
 }
 
+// ── Ajustes visuales B1–B4 (lógica pura) ─────────────────────────────────────
+
+// B1: _mgRubroInsumo con catálogo (ítem 4)
+// Importamos la función internamente mediante require con acceso al módulo
+{
+  // Recargamos el módulo para acceder a _mgRubroInsumo; no está exportada pero
+  // podemos verificarla indirectamente vía mgCalcularLineasCiclo con catalogoInsumos.
+  console.log('\n── B1: Rubro insumo desde catálogo ──');
+  const ciclo = { id: 1, lote_id: 1, cultivo: 'Soja', campania: '26/27', hectareas: 100, fecha_fin: '2027-04-01' };
+  const trabajos = [{
+    id: 101, lote_id: 1, cultivo: 'Soja', campania: '26/27', tipo_labor: 'pulverizacion',
+    hectareas: 100, rendimiento: 0, tarifa_ha: null,
+    trabajo_insumos: [{ insumo: 'Basagran', cantidad: 5, costo_total: 50000 }],
+    trabajo_maquinaria: [], trabajo_contratista: [],
+  }];
+  const catalogoInsumos = [{ nombre: 'Basagran', categoria: 'Agroquímicos' }];
+  const r1 = mgCalcularLineasCiclo(ciclo, trabajos, [], [], [], { catalogoInsumos });
+  const lineaIns = r1.lineas.find(l => l.concepto === 'Basagran');
+  assert('B1: rubro tomado del catálogo', lineaIns?.rubro, 'Agroquímicos');
+
+  // Sin catálogo → usa regex
+  const r2 = mgCalcularLineasCiclo(ciclo, trabajos, [], [], [], {});
+  const lineaIns2 = r2.lineas.find(l => l.concepto === 'Basagran');
+  assert('B1: sin catálogo → rubro fallback "otros"', lineaIns2?.rubro, 'otros');
+
+  // Semilla detectada por regex
+  const trabajoSem = [{ ...trabajos[0], trabajo_insumos: [{ insumo: 'Semilla soja DM5958', cantidad: 1, costo_total: 100000 }] }];
+  const r3 = mgCalcularLineasCiclo(ciclo, trabajoSem, [], [], [], {});
+  const lineaSem = r3.lineas.find(l => l.concepto === 'Semilla soja DM5958');
+  assert('B1: semilla detectada por regex', lineaSem?.rubro, 'Semillas');
+}
+
+// B2: unidad de precio para labores y granos
+console.log('\n── B2: Unidad de precio por línea ──');
+{
+  const ciclo = { id: 1, lote_id: 1, cultivo: 'Soja', campania: '26/27', hectareas: 100, fecha_fin: '2027-04-01' };
+  const trabajos = [{
+    id: 1, lote_id: 1, cultivo: 'Soja', campania: '26/27', tipo_labor: 'siembra',
+    hectareas: 100, rendimiento: 0, tarifa_ha: 5000,
+    trabajo_insumos: [], trabajo_contratista: [],
+    trabajo_maquinaria: [{ tarifa_gasoil: null, cobro_total_pesos: null, maquinaria: { nombre: 'Tractor' }, empleados: { nombre: 'Juan' } }],
+  }];
+  const r = mgCalcularLineasCiclo(ciclo, trabajos, [], [], [], {});
+  const laborLinea = r.lineas.find(l => l.rubro === 'labores');
+  assert('B2: línea de labor tiene unidad "ha"', laborLinea?.unidad, 'ha');
+  // granos usan 'kg'
+  const trabajosCosecha = [{
+    id: 2, lote_id: 1, cultivo: 'Soja', campania: '26/27', tipo_labor: 'cosecha',
+    hectareas: 100, rendimiento: 300000,
+    trabajo_insumos: [], trabajo_maquinaria: [], trabajo_contratista: [],
+  }];
+  const liq = [{ grano: 'soja', campania: '26/27', kg: 300000, subtotal: 90000000, precio_tt: 300 }];
+  const r2 = mgCalcularLineasCiclo(ciclo, trabajosCosecha, liq, [], [], {});
+  const granoLinea = r2.lineas.find(l => l.tipo === 'ingreso');
+  assert('B2: línea de granos tiene unidad "kg"', granoLinea?.unidad, 'kg');
+}
+
+// B3: estado del margen "Estimado" cuando hay ingreso estimado
+console.log('\n── B3: Estado "Estimado" con ingreso estimado ──');
+{
+  const ciclo = { id: 1, lote_id: 1, cultivo: 'Soja', campania: '26/27', hectareas: 100, fecha_fin: '2027-04-01' };
+  const trabajos = [{
+    id: 1, lote_id: 1, cultivo: 'Soja', campania: '26/27', tipo_labor: 'cosecha',
+    hectareas: 100, rendimiento: 300000,
+    trabajo_insumos: [], trabajo_maquinaria: [], trabajo_contratista: [],
+  }];
+  // Sin liquidaciones → todo el grano sin vender → precio estimado falta → sinPrecioEstimado=true
+  const r = mgCalcularLineasCiclo(ciclo, trabajos, [], [], [], {});
+  assert('B3: estado "en_curso" cuando no hay cosecha',
+    mgCalcularLineasCiclo({...ciclo, fecha_fin: null}, [], [], [], [], {}).estado, 'en_curso');
+  // Con fecha_fin pero sin precio estimado → sinPrecioEstimado=true, estado='incompleto'
+  assert('B3: estado incompleto cuando falta precio estimado', r.estado, 'incompleto');
+  // Con precio estimado en USD → es_estimado=true en la línea de ingreso
+  const precios = [{ producto: 'Soja', campania: '26/27', tipo: 'estimado', precio: 300, unidad: 'usd_tn' }];
+  const r2 = mgCalcularLineasCiclo(ciclo, trabajos, [], precios, [], { tcUsd: 1500 });
+  const ingresoLine = r2.lineas.find(l => l.tipo === 'ingreso');
+  assert('B3: ingreso sin vender es_estimado=true', ingresoLine?.es_estimado, true);
+}
+
 console.log(`\n${passed} pasados · ${failed} fallidos`);
 if (failed) process.exit(1);
