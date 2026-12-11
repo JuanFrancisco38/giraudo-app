@@ -101,6 +101,7 @@ async function headersClaude() {
 // ── Mapa secciones → módulos ──────────────────────────────────────────────────
 
 const SECCION_MODULO = {
+  lotes:         'admin',
   lluvias:       'lluvias',
   manga:         'ganaderia',
   pastoreos:     'ganaderia',

@@ -228,7 +228,7 @@ tr:hover td{background:var(--gris)}
   <div class="sidebar-section" onclick="toggleNav(this)">Agronomía <span class="nav-chevron">▾</span></div>
   <div class="sidebar-group">
     <div class="nav-item" onclick="showSection('trabajos_agri',this)">🌾 Trabajos</div>
-    <div class="nav-item" onclick="showSection('lotes',this)">🗺️ Historial lotes</div>
+    <div class="nav-item" onclick="showSection('lotes',this)">💹 Márgenes por lote</div>
     <div class="nav-item" onclick="showSection('maquinaria',this)">🚜 Maquinaria</div>
   </div>
 
@@ -1446,43 +1446,52 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
       </div>
     </div>
 
-    <!-- LOTES -->
+    <!-- MÁRGENES POR LOTE -->
     <div id="section-lotes" class="section">
 
-      <!-- Gestión de establecimientos/lotes -->
-      <div class="card" style="margin-bottom:14px">
-        <div class="card-header">
-          <h3>⚙️ Establecimientos y lotes</h3>
-          <button class="btn btn-primary" onclick="toggleForm('form-lote-nuevo')" style="font-size:13px">+ Nuevo lote</button>
-        </div>
-        <div id="form-lote-nuevo" style="display:none;padding:14px 16px;border-top:1px solid var(--gris-borde)">
-          <div class="form-grid">
-            <div class="form-group"><label>Campo / Establecimiento</label><input type="text" id="lnuevo-campo" placeholder="Ej: Doña Vica"></div>
-            <div class="form-group"><label>Lote</label><input type="text" id="lnuevo-lote" placeholder="Ej: 1A"></div>
-            <div class="form-group"><label>Hectáreas</label><input type="number" id="lnuevo-has" placeholder="Ej: 120"></div>
-            <div class="form-group"><label>Cultivo actual (opcional)</label><input type="text" id="lnuevo-cultivo"></div>
-          </div>
-          <div class="form-actions">
-            <button class="btn btn-primary" onclick="guardarLoteNuevo()">Guardar</button>
-            <button class="btn btn-secondary" onclick="toggleForm('form-lote-nuevo')">Cancelar</button>
-          </div>
-        </div>
-        <div class="card-body" style="padding:10px 16px">
-          <div id="lotes-gestion-lista" style="font-size:13px"></div>
-        </div>
-      </div>
+      <!-- Contenido principal: resumen de campaña + ciclos -->
+      <div id="mg-main"></div>
+      <div id="mg-informe-relevamiento"></div>
 
-      <div class="card">
-        <div class="card-header"><h3>🗺️ Lotes por campo</h3>
-          <select id="lotes-campania" onchange="renderLotes()" style="padding:6px 10px;border:1px solid var(--gris-borde);border-radius:6px;font-size:13px">
-            <option value="25/26">Campaña 25/26</option>
-            <option value="24/25">Campaña 24/25</option>
-            <option value="26/27">Campaña 26/27</option>
-          </select>
+      <!-- Gestionar lotes y tarifas (oculto por defecto) -->
+      <div style="margin-top:16px">
+        <button id="mg-btn-gestionar" class="btn btn-secondary" style="font-size:13px" onclick="mgToggleGestionar()">▼ Gestionar lotes y tarifas</button>
+      </div>
+      <div id="mg-gestionar-wrap" style="display:none;margin-top:12px">
+        <div class="card" style="margin-bottom:14px">
+          <div class="card-header">
+            <h3>⚙️ Establecimientos y lotes</h3>
+            <button class="btn btn-primary" onclick="toggleForm('form-lote-nuevo')" style="font-size:13px">+ Nuevo lote</button>
+          </div>
+          <div id="form-lote-nuevo" style="display:none;padding:14px 16px;border-top:1px solid var(--gris-borde)">
+            <div class="form-grid">
+              <div class="form-group"><label>Campo / Establecimiento</label><input type="text" id="lnuevo-campo" placeholder="Ej: Doña Vica"></div>
+              <div class="form-group"><label>Lote</label><input type="text" id="lnuevo-lote" placeholder="Ej: 1A"></div>
+              <div class="form-group"><label>Hectáreas</label><input type="number" id="lnuevo-has" placeholder="Ej: 120"></div>
+              <div class="form-group"><label>Cultivo actual (opcional)</label><input type="text" id="lnuevo-cultivo"></div>
+            </div>
+            <div class="form-actions">
+              <button class="btn btn-primary" onclick="guardarLoteNuevo()">Guardar</button>
+              <button class="btn btn-secondary" onclick="toggleForm('form-lote-nuevo')">Cancelar</button>
+            </div>
+          </div>
+          <div class="card-body" style="padding:10px 16px">
+            <div id="lotes-gestion-lista" style="font-size:13px"></div>
+          </div>
         </div>
-        <div class="card-body">
-          <div id="lotes-cards" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px"></div>
-          <div id="lotes-detalle" style="margin-top:18px"></div>
+
+        <div class="card">
+          <div class="card-header"><h3>🗺️ Historial lotes (vista antigua)</h3>
+            <select id="lotes-campania" onchange="renderLotes()" style="padding:6px 10px;border:1px solid var(--gris-borde);border-radius:6px;font-size:13px">
+              <option value="25/26">Campaña 25/26</option>
+              <option value="24/25">Campaña 24/25</option>
+              <option value="26/27">Campaña 26/27</option>
+            </select>
+          </div>
+          <div class="card-body">
+            <div id="lotes-cards" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px"></div>
+            <div id="lotes-detalle" style="margin-top:18px"></div>
+          </div>
         </div>
       </div>
     </div>
@@ -2796,7 +2805,9 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
 <script src="js/agricultura/reporte_trabajos.js"></script>
 <script src="js/agricultura/tabla-precios.js"></script>
 <script src="js/agricultura/agro-dashboard.js"></script>
+<script src="js/agricultura/margenes_calc.js"></script>
 <script src="js/agricultura/lotes.js"></script>
+<script src="js/agricultura/margenes.js"></script>
 <script src="js/agricultura/certificaciones.js"></script>
 <script src="js/maquinaria.js"></script>
 <script src="js/contabilidad/liq-hacienda.js"></script>

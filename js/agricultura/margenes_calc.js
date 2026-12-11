@@ -1,0 +1,355 @@
+// margenes_calc.js — Funciones puras para márgenes brutos por lote
+// Compatible con Node.js (tests) y browser (cargado como script).
+
+// ── Utilidades de campaña ─────────────────────────────────────────────────────
+
+function mgNormalizarCampania(c) {
+  return (c || '').split('/').map(p => p.trim().slice(-2)).join('/');
+}
+
+function mgCampaniaDeFecha(fechaStr) {
+  if (!fechaStr) return null;
+  const d = new Date(fechaStr + 'T12:00:00');
+  const y = d.getFullYear(), m = d.getMonth() + 1;
+  if (m >= 7) return `${String(y).slice(-2)}/${String(y + 1).slice(-2)}`;
+  return `${String(y - 1).slice(-2)}/${String(y).slice(-2)}`;
+}
+
+// Devuelve '2025-07-01' para el inicio de una campaña '25/26'
+function mgInicioTemporada(campania) {
+  const partes = mgNormalizarCampania(campania).split('/');
+  if (partes.length < 2) return null;
+  const anio = 2000 + parseInt(partes[0], 10);
+  return `${anio}-07-01`;
+}
+
+// Devuelve '2026-06-30' para el fin de campaña '25/26'
+function mgFinTemporada(campania) {
+  const partes = mgNormalizarCampania(campania).split('/');
+  if (partes.length < 2) return null;
+  const anio = 2000 + parseInt(partes[1], 10);
+  return `${anio}-06-30`;
+}
+
+// ── Cultivos ──────────────────────────────────────────────────────────────────
+
+function mgNormalizarCultivo(cultivo) {
+  const s = (cultivo || '').toLowerCase().trim()
+    .normalize('NFD').replace(/[̀-ͯ]/g, '');
+  if (s.includes('soja') && (s.includes('segunda') || s.includes('2da') || s.includes('2°'))) return 'soja_segunda';
+  if (s.includes('soja')) return 'soja';
+  if (s.includes('maiz') || s.includes('mais')) return 'maiz';
+  if (s.includes('trigo')) return 'trigo';
+  if (s.includes('girasol')) return 'girasol';
+  if (s.includes('sorgo')) return 'sorgo';
+  if (s.includes('alfalfa')) return 'alfalfa';
+  if (s.includes('grama') || s.includes('rhodes')) return 'grama_rhodes';
+  if (s.includes('pastura') || s.includes('forrajera')) return 'pastura';
+  return s.replace(/\s+/g, '_');
+}
+
+function mgEsAlfalfa(cultivo) { return mgNormalizarCultivo(cultivo) === 'alfalfa'; }
+function mgEsPasturaPermanente(cultivo) {
+  const n = mgNormalizarCultivo(cultivo);
+  return n === 'grama_rhodes' || n === 'pastura';
+}
+function mgEsPluranual(cultivo) { return mgEsAlfalfa(cultivo) || mgEsPasturaPermanente(cultivo); }
+
+// ── Tiempo ────────────────────────────────────────────────────────────────────
+
+function mgDuracionDias(desdeStr, hastaStr) {
+  if (!desdeStr || !hastaStr) return null;
+  const d1 = new Date(desdeStr + 'T12:00:00');
+  const d2 = new Date(hastaStr + 'T12:00:00');
+  return Math.round((d2 - d1) / 86400000);
+}
+
+// ── Período de ocupación ──────────────────────────────────────────────────────
+
+// Calcula ocupacion_desde para un ciclo dado el ciclo anterior del mismo lote.
+// Si no hay ciclo anterior: 1 de julio de la campaña anterior a la del ciclo.
+function mgOcupacionDesde(ciclo, cicloAnterior) {
+  if (cicloAnterior && cicloAnterior.fecha_fin) return cicloAnterior.fecha_fin;
+  // Sin ciclo anterior: inicio de la temporada de la campaña actual
+  return mgInicioTemporada(ciclo.campania);
+}
+
+function mgOcupacionHasta(ciclo) {
+  return ciclo.fecha_fin || new Date().toISOString().slice(0, 10);
+}
+
+// Devuelve { desde, hasta } respetando los valores editados por Juan si existen
+function mgCalcularOcupacion(ciclo, cicloAnterior) {
+  return {
+    desde: ciclo.ocupacion_desde || mgOcupacionDesde(ciclo, cicloAnterior),
+    hasta: ciclo.ocupacion_hasta || mgOcupacionHasta(ciclo),
+  };
+}
+
+// ── Pasadas por tipo de labor ─────────────────────────────────────────────────
+
+function mgPasadasPorLabor(trabajos) {
+  const resultado = {};
+  (trabajos || []).forEach(t => {
+    const tipo = t.tipo_labor || 'sin_tipo';
+    resultado[tipo] = (resultado[tipo] || 0) + 1;
+  });
+  return resultado;
+}
+
+// ── Detección de ciclos ───────────────────────────────────────────────────────
+
+// Agrupa trabajos en ciclos propuestos.
+// trabajos: [{id, lote_id, tipo_labor, cultivo, campania, fecha, rendimiento, cantidad_rollos}]
+// lotes: [{id, campo, lote, hectareas}]
+// existentes: ciclos ya guardados en DB [{lote_id, cultivo(normalizado), campania}]
+// Devuelve: { ciclosPropuestos, sinCiclo }
+function mgAgruparCiclos(trabajos, lotes, existentes) {
+  const lotesActivos = new Set((lotes || []).map(l => l.id));
+  const existentesSet = new Set(
+    (existentes || []).map(c => `${c.lote_id}|${mgNormalizarCampania(c.campania)}|${mgNormalizarCultivo(c.cultivo)}`)
+  );
+
+  // Separar trabajos con y sin ciclo posible
+  const conDatos = [];
+  const sinCiclo = [];
+
+  (trabajos || []).forEach(t => {
+    if (!t.lote_id || !lotesActivos.has(t.lote_id)) return;
+    if (!t.campania || !t.cultivo) { sinCiclo.push(t); return; }
+    conDatos.push(t);
+  });
+
+  // Agrupar por lote + campaña + cultivo normalizado
+  const grupos = {};
+  conDatos.forEach(t => {
+    const cultNorm = mgNormalizarCultivo(t.cultivo);
+    const campNorm = mgNormalizarCampania(t.campania);
+    const key = `${t.lote_id}|${campNorm}|${cultNorm}`;
+    if (!grupos[key]) grupos[key] = { lote_id: t.lote_id, campania: campNorm, cultivo: cultNorm, trabajos: [] };
+    grupos[key].trabajos.push(t);
+  });
+
+  const ciclosPropuestos = [];
+  const llavesPlurianual = new Set();
+
+  // Plurianuales: alfalfa y pasturas permanentes → un solo ciclo por lote+cultivo
+  const porLoteCultivo = {};
+  Object.values(grupos).forEach(g => {
+    if (!mgEsPluranual(g.cultivo)) return;
+    const k = `${g.lote_id}|${g.cultivo}`;
+    if (!porLoteCultivo[k]) porLoteCultivo[k] = [];
+    porLoteCultivo[k].push(g);
+  });
+
+  Object.values(porLoteCultivo).forEach(lista => {
+    lista.sort((a, b) => a.campania.localeCompare(b.campania));
+    const campImplantacion = lista[0].campania;
+    const todosTrabajos = lista.flatMap(g => g.trabajos);
+    const fechaSiembra = todosTrabajos.find(t => t.tipo_labor === 'siembra')?.fecha
+      || todosTrabajos.map(t => t.fecha).filter(Boolean).sort()[0]
+      || null;
+    const esPermanente = mgEsPasturaPermanente(lista[0].cultivo);
+    const lote = lotes.find(l => l.id === lista[0].lote_id);
+
+    // No duplicar si ya existe un ciclo con la campaña de implantación
+    const keyExist = `${lista[0].lote_id}|${campImplantacion}|${lista[0].cultivo}`;
+    if (!existentesSet.has(keyExist)) {
+      ciclosPropuestos.push({
+        lote_id:              lista[0].lote_id,
+        cultivo:              lista[0].cultivo,
+        campania:             campImplantacion,
+        campania_implantacion: campImplantacion,
+        plurianual:           true,
+        vida_util_campanias:  esPermanente ? null : 4,
+        uso:                  esPermanente ? 'pastoreo' : 'mixto',
+        hectareas:            lote ? lote.hectareas : null,
+        hectareas_ganaderia:  esPermanente ? (lote ? lote.hectareas : null) : 0,
+        fecha_inicio:         fechaSiembra,
+        fecha_fin:            null,
+        estado:               'abierto',
+        _campanias:           lista.map(g => g.campania),
+        _trabajos:            todosTrabajos,
+        _lote:                lote,
+      });
+    }
+
+    lista.forEach(g => {
+      llavesPlurianual.add(`${g.lote_id}|${g.campania}|${g.cultivo}`);
+    });
+  });
+
+  // Anuales
+  Object.entries(grupos).forEach(([key, g]) => {
+    if (llavesPlurianual.has(key)) return;
+    if (existentesSet.has(key)) return; // ya existe
+    const lote = lotes.find(l => l.id === g.lote_id);
+    const fechasSiembra = g.trabajos.filter(t => t.tipo_labor === 'siembra').map(t => t.fecha).filter(Boolean).sort();
+    const fechasCosecha = g.trabajos.filter(t => t.tipo_labor === 'cosecha').map(t => t.fecha).filter(Boolean).sort();
+    ciclosPropuestos.push({
+      lote_id:     g.lote_id,
+      cultivo:     g.cultivo,
+      campania:    g.campania,
+      plurianual:  false,
+      vida_util_campanias: null,
+      uso:         'agricola',
+      hectareas:   lote ? lote.hectareas : null,
+      hectareas_ganaderia: 0,
+      fecha_inicio: fechasSiembra[0] || g.trabajos.map(t => t.fecha).filter(Boolean).sort()[0] || null,
+      fecha_fin:   fechasCosecha[fechasCosecha.length - 1] || null,
+      estado:      fechasCosecha.length ? 'cerrado' : 'abierto',
+      _trabajos:   g.trabajos,
+      _lote:       lote,
+    });
+  });
+
+  return { ciclosPropuestos, sinCiclo };
+}
+
+// ── Precio ponderado de granos ────────────────────────────────────────────────
+
+// liquidaciones: [{grano, campania, kg, precio_tt, subtotal, comision_civa, flete_puerto_civa}]
+// precio_tt es $/tn; subtotal es el importe bruto de la liquidación
+function mgPrecioGranoPonderado(liquidaciones, grano, campania) {
+  const campNorm = mgNormalizarCampania(campania);
+  const filas = (liquidaciones || []).filter(l =>
+    mgNormalizarCultivo(l.grano) === mgNormalizarCultivo(grano) &&
+    mgNormalizarCampania(l.campania) === campNorm &&
+    l.kg > 0
+  );
+  if (!filas.length) return null;
+  const totalKg  = filas.reduce((s, l) => s + (l.kg || 0), 0);
+  const totalArs = filas.reduce((s, l) => s + (l.subtotal || (l.kg * (l.precio_tt || 0) / 1000) || 0), 0);
+  return totalKg > 0 ? totalArs / totalKg : null; // $/kg
+}
+
+// ── Distribución vendido / sin vender ────────────────────────────────────────
+
+// Devuelve { kgVendidos, kgSinVender, precioRealKg }
+function mgDistribuirGrano(kgCosecha, liquidaciones, grano, campania) {
+  const campNorm = mgNormalizarCampania(campania);
+  const filas = (liquidaciones || []).filter(l =>
+    mgNormalizarCultivo(l.grano) === mgNormalizarCultivo(grano) &&
+    mgNormalizarCampania(l.campania) === campNorm
+  );
+  const kgLiquidados = filas.reduce((s, l) => s + (l.kg || 0), 0);
+  const kgCosechaTotal = kgCosecha || 0;
+  const proporcion = kgCosechaTotal > 0 ? Math.min(1, kgLiquidados / kgCosechaTotal) : 0;
+  const kgVendidos = Math.round(kgCosechaTotal * proporcion);
+  return {
+    kgVendidos,
+    kgSinVender: kgCosechaTotal - kgVendidos,
+    precioRealKg: mgPrecioGranoPonderado(liquidaciones, grano, campania),
+  };
+}
+
+// ── Prorrateo de implantación de alfalfa ─────────────────────────────────────
+
+function mgImplantacionPorCampania(costoTotal, vidaUtilCampanias) {
+  if (!vidaUtilCampanias || vidaUtilCampanias <= 0) return 0;
+  return costoTotal / vidaUtilCampanias;
+}
+
+function mgRedistribuirImplantacion(costoTotal, campaniasCursadas) {
+  if (!campaniasCursadas || campaniasCursadas <= 0) return 0;
+  return costoTotal / campaniasCursadas;
+}
+
+// ── Margen bruto ──────────────────────────────────────────────────────────────
+
+// Calcula el margen a partir de las líneas.
+// lineas: [{ tipo, monto_ars, excluida }]
+function mgCalcularMargen(lineas, hectareas) {
+  let ingreso = 0, costo = 0, incompleto = false;
+  (lineas || []).forEach(l => {
+    if (l.excluida) return;
+    if (l.monto_ars == null) { incompleto = true; return; }
+    if (l.tipo === 'ingreso') ingreso += l.monto_ars;
+    if (l.tipo === 'costo')  costo  += l.monto_ars;
+  });
+  const margen = ingreso - costo;
+  const margenHa = hectareas > 0 ? margen / hectareas : null;
+  return { ingreso, costo, margen, margenHa, incompleto };
+}
+
+// ── Ajuste de línea ───────────────────────────────────────────────────────────
+
+// Aplica un ajuste manual a una línea y la marca como ajustada.
+function mgAjustarLinea(linea, montoArs, nota) {
+  return {
+    ...linea,
+    monto_ars: montoArs,
+    ajustada:  true,
+    nota:      nota || linea.nota || null,
+  };
+}
+
+// Al recalcular: solo actualiza monto_*_calc; respeta monto_ars si ajustada o linea manual.
+function mgRecalcularLinea(linea, nuevoMontoArsCalc, nuevoMontoUsdCalc) {
+  const actualizado = { ...linea, monto_ars_calc: nuevoMontoArsCalc, monto_usd_calc: nuevoMontoUsdCalc };
+  if (!linea.ajustada && linea.origen !== 'manual') {
+    actualizado.monto_ars = nuevoMontoArsCalc;
+    actualizado.monto_usd = nuevoMontoUsdCalc;
+  }
+  return actualizado;
+}
+
+// ── Alquiler por días ─────────────────────────────────────────────────────────
+
+// diasEnCampania: cuántos días del período [desde, hasta) caen en la campaña dada
+function mgDiasEnCampania(desdeStr, hastaStr, campania) {
+  if (!desdeStr || !hastaStr) return 0;
+  const ini = mgInicioTemporada(campania);
+  const fin = mgFinTemporada(campania);
+  if (!ini || !fin) return 0;
+  const d0 = new Date(desdeStr + 'T12:00:00');
+  const d1 = new Date(hastaStr  + 'T12:00:00');
+  const c0 = new Date(ini + 'T12:00:00');
+  const c1 = new Date(fin + 'T12:00:00');
+  const solapDesde = d0 > c0 ? d0 : c0;
+  const solapHasta = d1 < c1 ? d1 : c1;
+  const dias = Math.round((solapHasta - solapDesde) / 86400000);
+  return dias > 0 ? dias : 0;
+}
+
+// diasTotalesDeTemporada: 1 julio al 30 junio
+function mgDiasTemporada(campania) {
+  const ini = mgInicioTemporada(campania);
+  const fin = mgFinTemporada(campania);
+  if (!ini || !fin) return 365;
+  return mgDuracionDias(ini, fin) + 1;
+}
+
+// Calcula el costo de alquiler de un ciclo dado el alquiler total por campaña.
+// alquileresCampania: { '25/26': { totalArs, hectareasBase }, '26/27': ... }
+// ocupacion: { desde, hasta }
+// hectareasCiclo: hectáreas del ciclo
+function mgCostoAlquilerCiclo(alquileresCampania, ocupacion, hectareasCiclo) {
+  if (!alquileresCampania || !ocupacion) return { total: 0, detalle: [] };
+  let total = 0;
+  const detalle = [];
+  Object.entries(alquileresCampania).forEach(([camp, datos]) => {
+    if (!datos || !datos.totalArs || !datos.hectareasBase) return;
+    const tasaHaDia = datos.totalArs / datos.hectareasBase / mgDiasTemporada(camp);
+    const dias = mgDiasEnCampania(ocupacion.desde, ocupacion.hasta, camp);
+    if (dias <= 0) return;
+    const costo = hectareasCiclo * tasaHaDia * dias;
+    total += costo;
+    detalle.push({ campania: camp, dias, tasaHaDia, costo });
+  });
+  return { total, detalle };
+}
+
+// ── Node exports ──────────────────────────────────────────────────────────────
+if (typeof module !== 'undefined') {
+  module.exports = {
+    mgNormalizarCampania, mgCampaniaDeFecha, mgInicioTemporada, mgFinTemporada,
+    mgNormalizarCultivo, mgEsAlfalfa, mgEsPasturaPermanente, mgEsPluranual,
+    mgDuracionDias, mgOcupacionDesde, mgOcupacionHasta, mgCalcularOcupacion,
+    mgPasadasPorLabor, mgAgruparCiclos,
+    mgPrecioGranoPonderado, mgDistribuirGrano,
+    mgImplantacionPorCampania, mgRedistribuirImplantacion,
+    mgCalcularMargen, mgAjustarLinea, mgRecalcularLinea,
+    mgDiasEnCampania, mgDiasTemporada, mgCostoAlquilerCiclo,
+  };
+}

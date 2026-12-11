@@ -1,0 +1,643 @@
+// margenes.js — UI de Márgenes brutos por lote (Fase A)
+
+// ── Estado global ─────────────────────────────────────────────────────────────
+let _mgLotes       = [];  // lotes propios activos
+let _mgTrabajos    = [];  // trabajos de lotes propios
+let _mgCiclos      = [];  // ciclos guardados en DB
+let _mgCampSel     = '';  // campaña seleccionada en el resumen
+let _mgCicloFicha  = null; // ciclo abierto en la ficha
+
+// Campos propios (filtro para lotes sin propietario)
+const MG_CAMPOS_PROPIOS = ['Doña Vica', 'Sant-Yago', 'Don Alfredo (Azcona)'];
+
+// ── Carga principal ───────────────────────────────────────────────────────────
+
+async function cargarMargenes() {
+  const hoy = new Date();
+  const mes = hoy.getMonth() + 1;
+  const ano = hoy.getFullYear();
+  _mgCampSel = mes >= 7
+    ? `${String(ano).slice(-2)}/${String(ano + 1).slice(-2)}`
+    : `${String(ano - 1).slice(-2)}/${String(ano).slice(-2)}`;
+
+  _mgRenderCargando();
+
+  const [lotes, ciclos, trabajos] = await Promise.all([
+    sb('GET', 'lotes', '', '?propietario_id=is.null&activo=eq.true&order=campo,lote'),
+    sb('GET', 'lote_ciclos', '', '?order=campania.desc,created_at.asc'),
+    sb('GET', 'trabajos', '', '?select=id,fecha,tipo_labor,cultivo,campania,hectareas,tarifa_ha,cantidad_rollos,rendimiento,lote_id,trabajo_insumos(insumo,cantidad,costo_total),trabajo_maquinaria(tarifa_gasoil,cobro_total_pesos,maquinaria(nombre),empleados(nombre)),trabajo_contratista(costo,partes(nombre))&order=fecha.asc'),
+  ]);
+
+  _mgLotes    = (lotes    || []).filter(l => MG_CAMPOS_PROPIOS.includes(l.campo));
+  _mgCiclos   = ciclos    || [];
+  _mgTrabajos = (trabajos || []).filter(t => _mgLotes.some(l => l.id === t.lote_id));
+
+  _mgRenderResumen();
+  _mgRenderInformeRelevamiento();
+}
+
+// ── Gestionar lotes y tarifas (toggle) ───────────────────────────────────────
+
+function mgToggleGestionar() {
+  const wrap = document.getElementById('mg-gestionar-wrap');
+  if (!wrap) return;
+  const oculto = wrap.style.display === 'none';
+  wrap.style.display = oculto ? '' : 'none';
+  document.getElementById('mg-btn-gestionar').textContent =
+    oculto ? '▲ Gestionar lotes y tarifas' : '▼ Gestionar lotes y tarifas';
+  if (oculto) {
+    // Forzar re-render de lotes ya cargados en lotes.js
+    if (typeof renderGestionLotes === 'function') renderGestionLotes();
+    if (typeof cargarTarifas      === 'function') cargarTarifas();
+  }
+}
+
+// ── Render pantalla cargando ──────────────────────────────────────────────────
+
+function _mgRenderCargando() {
+  const cont = document.getElementById('mg-main');
+  if (cont) cont.innerHTML = '<div style="padding:24px;text-align:center;color:var(--texto-suave);font-size:13px">Cargando márgenes…</div>';
+}
+
+// ── Resumen de campaña ────────────────────────────────────────────────────────
+
+function _mgRenderResumen() {
+  const cont = document.getElementById('mg-main');
+  if (!cont) return;
+
+  // Campañas disponibles: de los ciclos + las que tienen trabajos
+  const campsSet = new Set(_mgCiclos.map(c => mgNormalizarCampania(c.campania)));
+  _mgTrabajos.forEach(t => { if (t.campania) campsSet.add(mgNormalizarCampania(t.campania)); });
+  const camps = [...campsSet].sort().reverse();
+  if (!camps.includes(_mgCampSel) && camps.length) _mgCampSel = camps[0];
+
+  const campOptions = camps.map(c =>
+    `<option value="${_esc(c)}"${c === _mgCampSel ? ' selected' : ''}>${_esc(c)}</option>`
+  ).join('');
+
+  // Ciclos de la campaña seleccionada
+  const ciclosCamp = _mgCiclos.filter(c => mgNormalizarCampania(c.campania) === _mgCampSel || c.plurianual);
+  const loteMap = Object.fromEntries(_mgLotes.map(l => [l.id, l]));
+
+  // Tabla de ciclos por campo
+  const campos = [...new Set(_mgLotes.map(l => l.campo))].sort();
+  const tablaHtml = campos.map(campo => {
+    const lotseCampo = _mgLotes.filter(l => l.campo === campo);
+    const ciclosCampo = ciclosCamp.filter(c => lotseCampo.some(l => l.id === c.lote_id));
+    if (!ciclosCampo.length) return '';
+    const filas = ciclosCampo.map(c => {
+      const lote = loteMap[c.lote_id] || {};
+      const ha   = c.hectareas || lote.hectareas || 0;
+      const estadoBadge = c.estado === 'cerrado'
+        ? '<span class="badge badge-verde" style="font-size:10px">Cerrado</span>'
+        : c.estado === 'abierto'
+          ? '<span class="badge badge-celeste" style="font-size:10px">Abierto</span>'
+          : `<span class="badge badge-gris" style="font-size:10px">${_esc(c.estado||'')}</span>`;
+      return `<tr style="cursor:pointer" onclick="mgAbrirFichaCiclo('${c.id}')">
+        <td>${_esc(lote.lote || '—')}</td>
+        <td>${_esc(c.cultivo)}</td>
+        <td>${ha ? fmtNum(ha) : '—'}</td>
+        <td style="text-align:right;color:var(--texto-suave)">—</td>
+        <td style="text-align:right;color:var(--texto-suave)">—</td>
+        <td style="text-align:right;color:var(--texto-suave)">—</td>
+        <td>${estadoBadge}${c.plurianual ? ' <span class="badge badge-gris" style="font-size:9px">Plurianual</span>' : ''}</td>
+        <td><button class="btn-sm" onclick="event.stopPropagation();mgAbrirFichaCiclo('${c.id}')">Ver ficha</button></td>
+      </tr>`;
+    }).join('');
+    return `
+      <div style="margin-bottom:14px">
+        <div style="font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--texto-suave);margin-bottom:6px">${_esc(campo)}</div>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Lote</th><th>Cultivo</th><th>ha</th><th style="text-align:right">Ingresos</th><th style="text-align:right">Costos</th><th style="text-align:right">Margen</th><th>Estado</th><th></th></tr></thead>
+          <tbody>${filas}</tbody>
+        </table></div>
+      </div>`;
+  }).join('');
+
+  const hayTrabSinCiclo = _mgTrabajosSinCiclo().length > 0;
+
+  cont.innerHTML = `
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:16px">
+      <label style="font-size:13px;font-weight:600">Campaña:</label>
+      <select id="mg-camp-sel" onchange="mgCambiarCampania(this.value)" style="padding:6px 10px;border:1px solid var(--gris-borde);border-radius:6px;font-size:13px">
+        ${campOptions || '<option>Sin campañas</option>'}
+      </select>
+      <span style="flex:1"></span>
+      <button class="btn btn-primary" style="font-size:13px" onclick="mgDetectarCiclos()">🔍 Detectar ciclos</button>
+    </div>
+
+    ${hayTrabSinCiclo ? `
+    <div style="padding:10px 14px;background:var(--bordo-claro);border-radius:6px;font-size:12px;margin-bottom:14px">
+      ⚠ Hay ${_mgTrabajosSinCiclo().length} trabajo(s) sin campaña o cultivo asignado.
+      <a href="#" onclick="mgMostrarSinCiclo();return false" style="color:var(--link);margin-left:6px">Ver detalle</a>
+    </div>` : ''}
+
+    <div class="card">
+      <div class="card-header">
+        <h3>💹 Ciclos — Campaña ${_esc(_mgCampSel)}</h3>
+      </div>
+      <div class="card-body">
+        ${tablaHtml || '<div style="padding:24px;text-align:center;color:var(--texto-suave);font-size:13px">Sin ciclos para esta campaña. Usá <strong>Detectar ciclos</strong> para generarlos.</div>'}
+      </div>
+    </div>
+
+    <div id="mg-panel-sin-ciclo" style="display:none;margin-top:14px"></div>
+    <div id="mg-panel-detectar" style="display:none;margin-top:14px"></div>
+  `;
+}
+
+function mgCambiarCampania(c) {
+  _mgCampSel = c;
+  _mgRenderResumen();
+}
+
+// ── Informe de relevamiento ───────────────────────────────────────────────────
+
+function _mgRenderInformeRelevamiento() {
+  const bloque = document.getElementById('mg-informe-relevamiento');
+  if (!bloque) return;
+
+  const sinCampania = _mgTrabajos.filter(t => !t.campania).length;
+  const sinCultivo  = _mgTrabajos.filter(t => t.campania && !t.cultivo).length;
+  const sinLote     = _mgTrabajos.filter(t => !t.lote_id).length;
+
+  // Trabajos por campaña
+  const porCamp = {};
+  _mgTrabajos.forEach(t => {
+    const c = mgNormalizarCampania(t.campania || '—');
+    porCamp[c] = (porCamp[c] || 0) + 1;
+  });
+  const porCampHtml = Object.entries(porCamp).sort((a, b) => b[0].localeCompare(a[0]))
+    .map(([c, n]) => `<li>${_esc(c)}: <strong>${n}</strong> trabajos</li>`).join('');
+
+  // Aviso costo real
+  const aviso = `<div style="margin-top:10px;padding:10px 12px;background:#fff3cd;border-radius:6px;font-size:12px;border:1px solid #ffc107">
+    <strong>⚠ Costo real de labores propias:</strong> <code>trabajo_maquinaria.cobro_total_pesos</code>
+    se guarda <em>solo cuando el trabajo se cobra a un tercero</em> (<code>esTercero = true</code>).
+    Para trabajos propios sin cobro a tercero, el campo es <code>null</code>.
+    El costo de gasoil + operario de labores propias históricas (pre-migración)
+    está en <code>trabajos_agricolas.extras.costo_gasoil_pesos / costo_operario</code>,
+    que <strong>no</strong> está en la tabla <code>trabajos</code>.<br>
+    <strong>Recomendación para Fase B:</strong> agregar columnas
+    <code>costo_gasoil_pesos</code> y <code>costo_operario</code> a <code>trabajo_maquinaria</code>
+    (como en <code>trabajos_agricolas.extras</code>) y poblarlas al guardar trabajos propios desde el formulario de Trabajos.
+    Hasta que se haga eso, la base "costo real" en Fase B estará vacía para la mayoría de los trabajos históricos
+    y solo dispondrá de <code>tarifa_ha</code>.
+  </div>`;
+
+  // Aviso columnas liquidaciones
+  const avisoLiqs = `<div style="margin-top:8px;padding:10px 12px;background:#e8f4fd;border-radius:6px;font-size:12px;border:1px solid #90caf9">
+    <strong>ℹ Columnas de liquidaciones_granos:</strong>
+    <code>precio_tt</code> (precio/tn), <code>subtotal</code>, <code>comision_civa</code>, <code>flete_puerto_civa</code>.
+    La spec menciona "secado" — <strong>no existe como columna separada</strong>; en las liquidaciones argentinas
+    el secado aparece dentro del concepto de deducciones. Para Fase B se usará
+    <code>comision_civa + flete_puerto_civa</code> como "comercialización" y se informará a Juan si falta el secado.
+  </div>`;
+
+  bloque.innerHTML = `
+    <div class="card" style="margin-top:14px">
+      <div class="card-header" style="cursor:pointer" onclick="this.nextElementSibling.style.display = this.nextElementSibling.style.display==='none' ? '' : 'none'">
+        <h3>📋 Informe de relevamiento de datos</h3>
+        <span style="color:var(--texto-suave);font-size:12px">▼ expandir</span>
+      </div>
+      <div class="card-body" style="display:none">
+        <div style="font-size:13px">
+          <strong>Trabajos en lotes propios: ${_mgTrabajos.length}</strong><br>
+          Sin campaña asignada: <span style="color:var(--rojo)">${sinCampania}</span> |
+          Con campaña pero sin cultivo: <span style="color:var(--rojo)">${sinCultivo}</span> |
+          Sin lote asignado (no incluidos): <span style="color:var(--texto-suave)">${sinLote}</span>
+        </div>
+        <ul style="font-size:12px;margin:10px 0 0 16px">${porCampHtml}</ul>
+        ${aviso}
+        ${avisoLiqs}
+      </div>
+    </div>
+  `;
+}
+
+// ── Detectar ciclos ───────────────────────────────────────────────────────────
+
+async function mgDetectarCiclos() {
+  const panel = document.getElementById('mg-panel-detectar');
+  if (!panel) return;
+  panel.style.display = '';
+  panel.innerHTML = '<div style="padding:12px;color:var(--texto-suave);font-size:13px">Detectando ciclos…</div>';
+
+  // Recargar datos frescos
+  const trabajos = await sb('GET', 'trabajos', '', '?select=id,fecha,tipo_labor,cultivo,campania,hectareas,tarifa_ha,cantidad_rollos,rendimiento,lote_id&order=fecha.asc') || [];
+  const ciclosExist = await sb('GET', 'lote_ciclos', '', '?select=lote_id,cultivo,campania') || [];
+  const trabajosPropios = trabajos.filter(t => _mgLotes.some(l => l.id === t.lote_id));
+
+  const { ciclosPropuestos, sinCiclo } = mgAgruparCiclos(trabajosPropios, _mgLotes, ciclosExist);
+
+  if (!ciclosPropuestos.length && !sinCiclo.length) {
+    panel.innerHTML = '<div class="card"><div class="card-body" style="font-size:13px;color:var(--texto-suave)">No se encontraron ciclos nuevos para agregar.</div></div>';
+    return;
+  }
+
+  const loteMap = Object.fromEntries(_mgLotes.map(l => [l.id, l]));
+
+  const filasHtml = ciclosPropuestos.map((c, i) => {
+    const lote = loteMap[c.lote_id] || {};
+    const fechaIni = c.fecha_inicio ? c.fecha_inicio.slice(0, 10) : '—';
+    const fechaFin = c.fecha_fin    ? c.fecha_fin.slice(0, 10)    : 'Abierto';
+    const extra    = c.plurianual   ? ` · Plurianual (${c._campanias?.join(', ') || ''})` : '';
+    return `<tr>
+      <td><input type="checkbox" checked id="mg-det-cb-${i}" value="${i}"></td>
+      <td>${_esc(lote.campo || '—')}</td>
+      <td>${_esc(lote.lote  || '—')}</td>
+      <td>${_esc(c.cultivo)}</td>
+      <td>${_esc(c.campania)}</td>
+      <td>${fechaIni}</td>
+      <td>${fechaFin}</td>
+      <td style="font-size:11px;color:var(--texto-suave)">${fmtNum(c.hectareas || 0)} ha${extra}</td>
+    </tr>`;
+  }).join('');
+
+  const sinCicloHtml = sinCiclo.length ? `
+    <div style="margin-top:12px;font-size:12px;color:var(--rojo)">
+      ⚠ ${sinCiclo.length} trabajo(s) sin campaña o cultivo — no se pueden asignar automáticamente:
+      <ul style="margin:4px 0 0 16px">
+        ${sinCiclo.slice(0, 20).map(t => {
+          const lote = loteMap[t.lote_id] || {};
+          return `<li>${_esc(lote.campo || '?')} · Lote ${_esc(lote.lote || '?')} · ${t.tipo_labor || '?'} · ${t.fecha || '?'} · cultivo: ${t.cultivo || '<em>sin cultivo</em>'} · campaña: ${t.campania || '<em>sin campaña</em>'}</li>`;
+        }).join('')}
+        ${sinCiclo.length > 20 ? `<li>…y ${sinCiclo.length - 20} más</li>` : ''}
+      </ul>
+    </div>` : '';
+
+  panel.innerHTML = `
+    <div class="card">
+      <div class="card-header">
+        <h3>🔍 Ciclos detectados (${ciclosPropuestos.length})</h3>
+        <div style="display:flex;gap:8px">
+          <button class="btn btn-primary" style="font-size:13px" onclick="mgConfirmarCiclos(${JSON.stringify(ciclosPropuestos).replace(/"/g, '&quot;')})">✔ Guardar seleccionados</button>
+          <button class="btn btn-secondary" style="font-size:13px" onclick="document.getElementById('mg-panel-detectar').style.display='none'">Cancelar</button>
+        </div>
+      </div>
+      <div class="card-body">
+        <p style="font-size:12px;color:var(--texto-suave);margin-bottom:10px">Revisá y desmarcá los que no correspondan antes de guardar.</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th></th><th>Campo</th><th>Lote</th><th>Cultivo</th><th>Campaña</th><th>Inicio</th><th>Fin</th><th>Detalle</th></tr></thead>
+          <tbody>${filasHtml}</tbody>
+        </table></div>
+        ${sinCicloHtml}
+      </div>
+    </div>
+  `;
+
+  // Guardar referencia a ciclos propuestos para confirmarlos
+  panel._ciclosPropuestos = ciclosPropuestos;
+}
+
+async function mgConfirmarCiclos(ciclosPropuestos) {
+  // Leer qué checkboxes están marcados
+  const seleccionados = ciclosPropuestos.filter((_, i) => {
+    const cb = document.getElementById(`mg-det-cb-${i}`);
+    return cb && cb.checked;
+  });
+  if (!seleccionados.length) return toast('No hay ciclos seleccionados');
+
+  let guardados = 0;
+  for (const c of seleccionados) {
+    const data = {
+      lote_id:               c.lote_id,
+      cultivo:               c.cultivo,
+      campania:              c.campania,
+      campania_implantacion: c.campania_implantacion || null,
+      plurianual:            c.plurianual,
+      vida_util_campanias:   c.vida_util_campanias   || null,
+      uso:                   c.uso,
+      hectareas:             c.hectareas             || null,
+      hectareas_ganaderia:   c.hectareas_ganaderia   || 0,
+      fecha_inicio:          c.fecha_inicio          || null,
+      fecha_fin:             c.fecha_fin             || null,
+      estado:                c.estado                || 'abierto',
+    };
+    const r = await sb('POST', 'lote_ciclos', data);
+    if (r && r[0]) guardados++;
+  }
+
+  toast(`✅ ${guardados} ciclo(s) guardados`);
+  document.getElementById('mg-panel-detectar').style.display = 'none';
+  await cargarMargenes();
+}
+
+// ── Trabajos sin ciclo ────────────────────────────────────────────────────────
+
+function _mgTrabajosSinCiclo() {
+  return _mgTrabajos.filter(t => !t.campania || !t.cultivo);
+}
+
+function mgMostrarSinCiclo() {
+  const panel = document.getElementById('mg-panel-sin-ciclo');
+  if (!panel) return;
+  if (panel.style.display !== 'none') { panel.style.display = 'none'; return; }
+  panel.style.display = '';
+  const sinCiclo = _mgTrabajosSinCiclo();
+  const loteMap = Object.fromEntries(_mgLotes.map(l => [l.id, l]));
+  const filas = sinCiclo.map(t => {
+    const lote = loteMap[t.lote_id] || {};
+    return `<tr>
+      <td>${_esc(lote.campo || '—')}</td>
+      <td>${_esc(lote.lote  || '—')}</td>
+      <td>${_esc(t.tipo_labor || '—')}</td>
+      <td>${t.fecha || '—'}</td>
+      <td><input type="text" value="${_esc(t.cultivo || '')}" placeholder="Ej: Soja" style="width:100px;padding:3px 6px;border:1px solid var(--gris-borde);border-radius:4px;font-size:12px" id="mg-sc-cult-${t.id}"></td>
+      <td><input type="text" value="${_esc(t.campania || '')}" placeholder="Ej: 25/26" style="width:70px;padding:3px 6px;border:1px solid var(--gris-borde);border-radius:4px;font-size:12px" id="mg-sc-camp-${t.id}"></td>
+      <td><button class="btn-sm" onclick="mgAsignarTrabajo('${t.id}')">Guardar</button></td>
+    </tr>`;
+  }).join('');
+  panel.innerHTML = `
+    <div class="card">
+      <div class="card-header">
+        <h3>⚠ Trabajos sin ciclo (${sinCiclo.length})</h3>
+        <button class="btn-sm" onclick="document.getElementById('mg-panel-sin-ciclo').style.display='none'">Cerrar</button>
+      </div>
+      <div class="card-body">
+        <p style="font-size:12px;color:var(--texto-suave);margin-bottom:10px">Completá cultivo y campaña para incluir estos trabajos en la detección de ciclos.</p>
+        <div class="table-wrap"><table>
+          <thead><tr><th>Campo</th><th>Lote</th><th>Tipo</th><th>Fecha</th><th>Cultivo</th><th>Campaña</th><th></th></tr></thead>
+          <tbody>${filas}</tbody>
+        </table></div>
+      </div>
+    </div>`;
+}
+
+async function mgAsignarTrabajo(id) {
+  const cultivo  = document.getElementById(`mg-sc-cult-${id}`)?.value?.trim();
+  const campania = document.getElementById(`mg-sc-camp-${id}`)?.value?.trim();
+  if (!cultivo || !campania) return toast('Completá cultivo y campaña', 'var(--rojo)');
+  const r = await sb('PATCH', 'trabajos', { cultivo, campania }, `?id=eq.${id}`);
+  if (!r) return toast('Error al guardar', 'var(--rojo)');
+  toast('✅ Trabajo actualizado');
+  await cargarMargenes();
+}
+
+// ── ABM de ciclos ─────────────────────────────────────────────────────────────
+
+function mgAbrirFichaCiclo(id) {
+  _mgCicloFicha = _mgCiclos.find(c => c.id === id) || null;
+  if (!_mgCicloFicha) return;
+  _mgRenderFichaCiclo();
+}
+
+function _mgRenderFichaCiclo() {
+  const cont = document.getElementById('mg-main');
+  if (!cont || !_mgCicloFicha) return;
+  const c    = _mgCicloFicha;
+  const lote = _mgLotes.find(l => l.id === c.lote_id) || {};
+
+  // Trabajos del ciclo: por lote_id; para plurianual todos los trabajos del lote con ese cultivo
+  const cultNorm = mgNormalizarCultivo(c.cultivo);
+  const trabajosCiclo = _mgTrabajos.filter(t => {
+    if (t.lote_id !== c.lote_id) return false;
+    if (mgNormalizarCultivo(t.cultivo) !== cultNorm) return false;
+    if (c.plurianual) return true; // plurianual: todas las campañas
+    return mgNormalizarCampania(t.campania) === mgNormalizarCampania(c.campania);
+  }).sort((a, b) => (a.fecha || '').localeCompare(b.fecha || ''));
+
+  const pasadas  = mgPasadasPorLabor(trabajosCiclo);
+  const duracion = mgDuracionDias(c.fecha_inicio, c.fecha_fin);
+
+  // Tabla de labores
+  const filasLabores = trabajosCiclo.map(t => {
+    const maqRow  = (t.trabajo_maquinaria || [])[0] || {};
+    const contRow = (t.trabajo_contratista || [])[0] || {};
+    const quienHizo = maqRow.maquinaria?.nombre
+      ? `Propio (${_esc(maqRow.maquinaria.nombre)})`
+      : (contRow.partes?.nombre ? `Contratista: ${_esc(contRow.partes.nombre)}` : '—');
+    const costoReal = maqRow.cobro_total_pesos != null
+      ? fmtMonto(maqRow.cobro_total_pesos, 'ARS')
+      : '<span style="color:var(--texto-suave)">—</span>';
+    const tarifaRef = t.tarifa_ha != null && t.hectareas
+      ? fmtMonto(t.tarifa_ha * t.hectareas, 'ARS')
+      : '<span style="color:var(--texto-suave)">—</span>';
+    return `<tr>
+      <td>${t.fecha || '—'}</td>
+      <td>${_esc(t.tipo_labor)}</td>
+      <td style="text-align:right">${t.hectareas != null ? fmtNum(t.hectareas) : '—'}</td>
+      <td>${quienHizo}</td>
+      <td>${t.cantidad_rollos != null ? fmtNum(t.cantidad_rollos) : '—'}</td>
+      <td>${t.rendimiento != null ? fmtNum(t.rendimiento) + ' kg' : '—'}</td>
+      <td style="text-align:right">${costoReal}</td>
+      <td style="text-align:right">${tarifaRef}</td>
+    </tr>`;
+  }).join('');
+
+  // Tabla de insumos
+  const todosInsumos = trabajosCiclo.flatMap(t =>
+    (t.trabajo_insumos || []).map(ins => ({ ...ins, _fecha: t.fecha, _labor: t.tipo_labor }))
+  );
+  const filasInsumos = todosInsumos.map(ins => {
+    const costoHtml = ins.costo_total != null
+      ? fmtMonto(ins.costo_total, 'ARS')
+      : '<span style="color:var(--rojo);font-size:11px">Sin precio</span>';
+    return `<tr>
+      <td>${ins._fecha || '—'}</td>
+      <td>${_esc(ins.insumo || '—')}</td>
+      <td>${_esc(ins._labor || '—')}</td>
+      <td style="text-align:right">${_esc(ins.cantidad || '—')}</td>
+      <td style="text-align:right">${costoHtml}</td>
+    </tr>`;
+  }).join('');
+
+  // Pasadas resumen
+  const pasadasHtml = Object.entries(pasadas).map(([tipo, n]) =>
+    `<div style="display:inline-block;margin-right:12px;font-size:12px"><strong>${n}</strong> ${_esc(tipo)}</div>`
+  ).join('');
+
+  cont.innerHTML = `
+    <div style="margin-bottom:14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <button class="btn-sm" onclick="_mgRenderResumen()">← Volver</button>
+      <span style="flex:1"></span>
+      <button class="btn-sm btn-outline" onclick="mgAbrirEditarCiclo('${c.id}')">✎ Editar ciclo</button>
+      <button class="btn-sm btn-outline" style="color:var(--rojo)" onclick="mgBorrarCiclo('${c.id}')">🗑 Borrar</button>
+    </div>
+
+    <div class="card" style="margin-bottom:14px">
+      <div class="card-body">
+        <div style="display:flex;gap:24px;flex-wrap:wrap;font-size:13px">
+          <div><span style="color:var(--texto-suave)">Campo</span><br><strong>${_esc(lote.campo || '—')}</strong></div>
+          <div><span style="color:var(--texto-suave)">Lote</span><br><strong>${_esc(lote.lote  || '—')}</strong></div>
+          <div><span style="color:var(--texto-suave)">Cultivo</span><br><strong>${_esc(c.cultivo)}</strong></div>
+          <div><span style="color:var(--texto-suave)">Campaña</span><br><strong>${_esc(c.campania)}</strong></div>
+          <div><span style="color:var(--texto-suave)">Hectáreas</span><br><strong>${c.hectareas ? fmtNum(c.hectareas) : '—'}</strong></div>
+          <div><span style="color:var(--texto-suave)">Siembra</span><br><strong>${c.fecha_inicio || '—'}</strong></div>
+          <div><span style="color:var(--texto-suave)">Cosecha</span><br><strong>${c.fecha_fin || 'Abierto'}</strong></div>
+          ${duracion != null ? `<div><span style="color:var(--texto-suave)">Duración</span><br><strong>${duracion} días</strong></div>` : ''}
+          <div><span style="color:var(--texto-suave)">Estado</span><br><strong>${_esc(c.estado || '—')}</strong></div>
+          ${c.plurianual ? `<div><span style="color:var(--texto-suave)">Vida útil</span><br><strong>${c.vida_util_campanias ? c.vida_util_campanias + ' camp.' : 'Permanente'}</strong></div>` : ''}
+        </div>
+        ${pasadasHtml ? `<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--gris-borde)">${pasadasHtml}</div>` : ''}
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom:14px">
+      <div class="card-header"><h3>🚜 Labores (${trabajosCiclo.length})</h3></div>
+      <div class="card-body">
+        ${trabajosCiclo.length ? `
+        <div class="table-wrap"><table>
+          <thead><tr>
+            <th>Fecha</th><th>Tipo</th><th style="text-align:right">Ha</th><th>Quién</th>
+            <th>Rollos</th><th>Rinde</th>
+            <th style="text-align:right">Costo real</th><th style="text-align:right">Tarifa ref.</th>
+          </tr></thead>
+          <tbody>${filasLabores}</tbody>
+        </table></div>
+        <p style="font-size:11px;color:var(--texto-suave);margin-top:6px">
+          Costo real: <code>cobro_total_pesos</code> de <code>trabajo_maquinaria</code>
+          (disponible solo para trabajos cobrados a tercero en el módulo Trabajos).
+        </p>` : '<div style="font-size:13px;color:var(--texto-suave)">Sin labores registradas para este ciclo.</div>'}
+      </div>
+    </div>
+
+    ${todosInsumos.length ? `
+    <div class="card">
+      <div class="card-header"><h3>🌱 Insumos (${todosInsumos.length})</h3></div>
+      <div class="card-body">
+        <div class="table-wrap"><table>
+          <thead><tr><th>Fecha</th><th>Insumo</th><th>Labor</th><th style="text-align:right">Cantidad</th><th style="text-align:right">Costo total</th></tr></thead>
+          <tbody>${filasInsumos}</tbody>
+        </table></div>
+      </div>
+    </div>` : ''}
+  `;
+}
+
+// ── Editar / crear ciclo ──────────────────────────────────────────────────────
+
+function mgAbrirNuevoCiclo() {
+  mgAbrirFormCiclo(null);
+}
+
+function mgAbrirEditarCiclo(id) {
+  const c = _mgCiclos.find(x => x.id === id) || null;
+  mgAbrirFormCiclo(c);
+}
+
+function mgAbrirFormCiclo(ciclo) {
+  const c   = ciclo || {};
+  const loteOpts = _mgLotes.map(l =>
+    `<option value="${l.id}"${c.lote_id === l.id ? ' selected' : ''}>${_esc(l.campo)} — Lote ${_esc(l.lote)}</option>`
+  ).join('');
+
+  const modal = document.getElementById('modal-generic') || _mgCrearModal();
+  modal.innerHTML = `
+    <div class="modal-content" style="max-width:520px;width:95%">
+      <div class="modal-header">
+        <h3>${ciclo ? 'Editar ciclo' : 'Nuevo ciclo'}</h3>
+        <button onclick="cerrarModalGeneric()">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid" style="grid-template-columns:1fr 1fr;gap:12px">
+          <div class="form-group" style="grid-column:1/-1">
+            <label>Lote</label>
+            <select id="mgf-lote">${loteOpts}</select>
+          </div>
+          <div class="form-group"><label>Cultivo</label><input id="mgf-cultivo" value="${_esc(c.cultivo || '')}" placeholder="Ej: Soja"></div>
+          <div class="form-group"><label>Campaña</label><input id="mgf-campania" value="${_esc(c.campania || '')}" placeholder="25/26"></div>
+          <div class="form-group"><label>Hectáreas</label><input type="number" id="mgf-ha" value="${c.hectareas || ''}"></div>
+          <div class="form-group"><label>Uso</label>
+            <select id="mgf-uso">
+              <option value="agricola" ${c.uso==='agricola'?'selected':''}>Agrícola</option>
+              <option value="pastoreo" ${c.uso==='pastoreo'?'selected':''}>Pastoreo</option>
+              <option value="mixto"    ${c.uso==='mixto'   ?'selected':''}>Mixto</option>
+            </select>
+          </div>
+          <div class="form-group"><label>Fecha inicio</label><input type="date" id="mgf-ini" value="${c.fecha_inicio || ''}"></div>
+          <div class="form-group"><label>Fecha fin</label><input type="date" id="mgf-fin" value="${c.fecha_fin    || ''}"></div>
+          <div class="form-group"><label>Ha ganadería</label><input type="number" id="mgf-hagan" value="${c.hectareas_ganaderia || 0}"></div>
+          <div class="form-group">
+            <label><input type="checkbox" id="mgf-pluri" ${c.plurianual ? 'checked' : ''} onchange="mgTogglePluriForm()"> Plurianual</label>
+          </div>
+          <div id="mgf-wrap-vu" class="form-group" style="display:${c.plurianual?'':'none'}">
+            <label>Vida útil (campañas)</label>
+            <input type="number" id="mgf-vu" value="${c.vida_util_campanias || 4}" min="1">
+            <small style="color:var(--texto-suave)">Dejar vacío = pastura permanente</small>
+          </div>
+          <div class="form-group"><label>Estado</label>
+            <select id="mgf-estado">
+              <option value="abierto"  ${c.estado==='abierto' ?'selected':''}>Abierto</option>
+              <option value="cerrado"  ${c.estado==='cerrado' ?'selected':''}>Cerrado</option>
+            </select>
+          </div>
+          <div class="form-group" style="grid-column:1/-1"><label>Observaciones</label><input id="mgf-obs" value="${_esc(c.observaciones || '')}"></div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-primary" onclick="mgGuardarCiclo('${ciclo ? ciclo.id : ''}')">Guardar</button>
+        <button class="btn btn-secondary" onclick="cerrarModalGeneric()">Cancelar</button>
+      </div>
+    </div>`;
+  modal.style.display = 'flex';
+}
+
+function mgTogglePluriForm() {
+  const v = document.getElementById('mgf-pluri')?.checked;
+  const w = document.getElementById('mgf-wrap-vu');
+  if (w) w.style.display = v ? '' : 'none';
+}
+
+function _mgCrearModal() {
+  const m = document.createElement('div');
+  m.id = 'modal-generic';
+  m.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.4);display:none;align-items:center;justify-content:center;z-index:1000';
+  document.body.appendChild(m);
+  return m;
+}
+
+function cerrarModalGeneric() {
+  const m = document.getElementById('modal-generic');
+  if (m) m.style.display = 'none';
+}
+
+async function mgGuardarCiclo(id) {
+  const loteId   = document.getElementById('mgf-lote')?.value;
+  const cultivo  = document.getElementById('mgf-cultivo')?.value?.trim();
+  const campania = document.getElementById('mgf-campania')?.value?.trim();
+  if (!loteId || !cultivo || !campania) return toast('Completá lote, cultivo y campaña', 'var(--rojo)');
+
+  const pluri = document.getElementById('mgf-pluri')?.checked || false;
+  const vu    = parseInt(document.getElementById('mgf-vu')?.value || '', 10) || null;
+
+  const data = {
+    lote_id:             loteId,
+    cultivo:             mgNormalizarCultivo(cultivo),
+    campania:            mgNormalizarCampania(campania),
+    hectareas:           parseFloat(document.getElementById('mgf-ha')?.value || '') || null,
+    uso:                 document.getElementById('mgf-uso')?.value || 'agricola',
+    fecha_inicio:        document.getElementById('mgf-ini')?.value || null,
+    fecha_fin:           document.getElementById('mgf-fin')?.value || null,
+    hectareas_ganaderia: parseFloat(document.getElementById('mgf-hagan')?.value || '') || 0,
+    plurianual:          pluri,
+    vida_util_campanias: pluri ? vu : null,
+    estado:              document.getElementById('mgf-estado')?.value || 'abierto',
+    observaciones:       document.getElementById('mgf-obs')?.value?.trim() || null,
+  };
+
+  let ok;
+  if (id) {
+    ok = await sb('PATCH', 'lote_ciclos', data, `?id=eq.${id}`);
+  } else {
+    ok = await sb('POST', 'lote_ciclos', data);
+  }
+  if (!ok) return toast('Error al guardar', 'var(--rojo)');
+
+  cerrarModalGeneric();
+  toast(id ? 'Ciclo actualizado' : '✅ Ciclo creado');
+  await cargarMargenes();
+  // Si había ficha abierta, refrescarla
+  if (_mgCicloFicha && _mgCicloFicha.id === id) {
+    _mgCicloFicha = _mgCiclos.find(c => c.id === id) || null;
+    if (_mgCicloFicha) _mgRenderFichaCiclo();
+  }
+}
+
+async function mgBorrarCiclo(id) {
+  if (!confirm('¿Borrar este ciclo? Si tiene un margen guardado, también se borrará.')) return;
+  await sb('DELETE', 'lote_ciclos', '', `?id=eq.${id}`);
+  toast('Ciclo borrado');
+  _mgCicloFicha = null;
+  await cargarMargenes();
+}

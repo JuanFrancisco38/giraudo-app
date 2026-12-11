@@ -175,7 +175,7 @@ function showSection(id, el) {
   if (id === 'proyecciones') cargarProyecciones();
   if (id === 'creditos') cargarCreditos();
   if (id === 'indices-repro') cargarIndicesRepro();
-  if (id === 'lotes') cargarLotes();
+  if (id === 'lotes') cargarMargenes();
   if (id === 'tabla_precios') cargarTablaPrecios();
   if (id === 'manga') cargarManga();
   if (id === 'maquinaria') cargarMaquinaria();
