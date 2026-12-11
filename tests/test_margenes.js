@@ -668,5 +668,70 @@ console.log('\n── B3: Estado "Estimado" con ingreso estimado ──');
   assert('B3: ingreso sin vender es_estimado=true', ingresoLine?.es_estimado, true);
 }
 
+// ── C-5: Consistencia totales ficha ↔ margen ─────────────────────────────────
+console.log('\n── C-5: Totales ficha == totales margen ──');
+{
+  const ciclo = { id: 1, lote_id: 1, cultivo: 'Soja', campania: '26/27', hectareas: 100, fecha_fin: '2027-04-01' };
+  const trabajos = [
+    {
+      id: 1, lote_id: 1, cultivo: 'Soja', campania: '26/27', tipo_labor: 'siembra',
+      hectareas: 100, rendimiento: 0, tarifa_ha: 3000,
+      trabajo_insumos: [
+        { insumo: 'Semilla soja', cantidad: 80, costo_total: 400000 },
+        { insumo: 'Rhizobio',     cantidad: 1,  costo_total:  12000 },
+      ],
+      trabajo_maquinaria: [{ tarifa_gasoil: null, cobro_total_pesos: null, maquinaria: { nombre: 'Sembradora' }, empleados: { nombre: 'Juan' } }],
+      trabajo_contratista: [],
+    },
+    {
+      id: 2, lote_id: 1, cultivo: 'Soja', campania: '26/27', tipo_labor: 'pulverizacion',
+      hectareas: 100, rendimiento: 0, tarifa_ha: null,
+      trabajo_insumos: [
+        { insumo: 'Glifosato', cantidad: 4, costo_total: 80000 },
+      ],
+      trabajo_maquinaria: [],
+      trabajo_contratista: [{ costo: 50000, partes: { nombre: 'Dron SA' } }],
+    },
+    {
+      id: 3, lote_id: 1, cultivo: 'Soja', campania: '26/27', tipo_labor: 'cosecha',
+      hectareas: 100, rendimiento: 300000, tarifa_ha: null,
+      trabajo_insumos: [],
+      trabajo_maquinaria: [],
+      trabajo_contratista: [{ costo: 150000, partes: { nombre: 'Cosechadora XYZ' } }],
+    },
+  ];
+
+  // ── Totales desde ficha técnica (simulado) ──
+  // Labores propias: tarifa_ha × ha donde no hay contratista
+  const laboresPropias = trabajos.filter(t =>
+    (t.trabajo_maquinaria && t.trabajo_maquinaria.length > 0) &&
+    !(t.trabajo_contratista && t.trabajo_contratista.length > 0)
+  );
+  const sumTarifaRef = laboresPropias.reduce((s, t) => s + (t.tarifa_ha && t.hectareas ? t.tarifa_ha * t.hectareas : 0), 0);
+  const sumCostoCont = trabajos.flatMap(t => t.trabajo_contratista).reduce((s, c) => s + (c.costo || 0), 0);
+  const sumInsumos = trabajos.flatMap(t => t.trabajo_insumos).reduce((s, ins) => s + (ins.costo_total || 0), 0);
+
+  // ── Totales desde margen (mgCalcularLineasCiclo) ──
+  const r = mgCalcularLineasCiclo(ciclo, trabajos, [], [], [], {});
+  const lineasActivas = r.lineas.filter(l => !l.excluida);
+
+  const costoLaboresMargen = lineasActivas
+    .filter(l => l.tipo === 'costo' && l.rubro === 'labores')
+    .reduce((s, l) => s + (l.monto_ars || 0), 0);
+  const costoContrMargen = lineasActivas
+    .filter(l => l.tipo === 'costo' && l.rubro === 'contratistas')
+    .reduce((s, l) => s + (l.monto_ars || 0), 0);
+  const costoInsumosMargen = lineasActivas
+    .filter(l => l.tipo === 'costo' && !['labores','contratistas','alquiler','granos'].includes((l.rubro||'').toLowerCase()))
+    .reduce((s, l) => s + (l.monto_ars || 0), 0);
+
+  assertCerca('C-5: labores propias ficha == margen', costoLaboresMargen, sumTarifaRef, 0.01);
+  assertCerca('C-5: contratistas ficha == margen', costoContrMargen, sumCostoCont, 0.01);
+  assertCerca('C-5: insumos ficha == margen', costoInsumosMargen, sumInsumos, 0.01);
+  // Total costo
+  const { costo: costoTotal } = mgCalcularMargen(r.lineas, 100);
+  assertCerca('C-5: costo total = labores+cont+insumos', costoTotal, sumTarifaRef + sumCostoCont + sumInsumos, 0.01);
+}
+
 console.log(`\n${passed} pasados · ${failed} fallidos`);
 if (failed) process.exit(1);
