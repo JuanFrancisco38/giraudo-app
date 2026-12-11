@@ -456,7 +456,7 @@ function mgCalcularLineasCiclo(ciclo, trabajos, liquidaciones, precios, tarifas,
       const montoArs = ins.costo_total != null ? ins.costo_total : null;
       lineas.push({
         id_ref: `ins_${t.id}_${ins.insumo}`, origen: 'calculado', tipo: 'costo',
-        rubro: _mgRubroInsumo(ins.insumo, opts && opts.tablaPrecios),
+        rubro: _mgRubroInsumo(ins.insumo, opts && opts.tablaPrecios, t.tipo_labor),
         concepto: ins.insumo, cantidad: ins.cantidad, unidad: null,
         precio_unitario: null,
         ...mgMontosLinea(montoArs, null, tcUsd),
@@ -529,13 +529,12 @@ function mgCalcularLineasCiclo(ciclo, trabajos, liquidaciones, precios, tarifas,
       detalleAlq.forEach(d => {
         const datosCamp = opts.alquileresPorCampania[mgNormalizarCampania(d.campania)];
         const estimadoCamp = !!(datosCamp && datosCamp.estimado);
-        const tasaDiaTotalLote = ha > 0 && d.dias > 0 ? d.costo / d.dias : null;
         const nota = ocup.sinCicloAnterior ? '⚠ sin ciclo anterior: revisar' : null;
         lineas.push({
           id_ref: `alquiler_${d.campania}`, origen: 'calculado', tipo: 'costo', rubro: 'alquiler',
           concepto: `Alquiler ${d.campania} (${d.dias} días)`,
           cantidad: d.dias, unidad: 'días',
-          precio_unitario: tasaDiaTotalLote,
+          precio_unitario: d.tasaHaDia, // $/ha/día
           ...mgMontosLinea(d.costo, null, tcUsd),
           es_estimado: estimadoCamp, ajustada: false, excluida: false, nota,
         });
@@ -642,9 +641,11 @@ function _mgMapearRubroTP(rubroTP, nombre) {
 
 // Infiere el rubro de un insumo.
 // tablaPrecios: array de {producto, rubro} de la tabla tabla_precios (puede ser vacío).
+// tipoLabor: tipo_labor del trabajo que contiene el insumo (fallback por labor).
 // 1) Busca en tablaPrecios: exacto; si no, "contiene" bidireccional.
-// 2) Fallback al regex histórico.
-function _mgRubroInsumo(nombre, tablaPrecios) {
+// 2) Fallback al regex histórico sobre el nombre.
+// 3) Fallback por tipo_labor del trabajo: pulverización→agroquímicos, siembra→semilla, fertilización→fertilizante.
+function _mgRubroInsumo(nombre, tablaPrecios, tipoLabor) {
   if (!nombre) return 'otros';
   if (tablaPrecios && tablaPrecios.length) {
     const n = _mgNorm(nombre);
@@ -663,6 +664,13 @@ function _mgRubroInsumo(nombre, tablaPrecios) {
   if (/fungicida|epoxiconazol|trifloxistrobin/.test(n)) return 'fungicida';
   if (/insecticida|clorpirifos|lambda/.test(n))         return 'insecticida';
   if (/fertilizante|urea|fosfato|sulfato|nitro/.test(n)) return 'fertilizante';
+  // Fallback por tipo de labor del trabajo
+  if (tipoLabor) {
+    const tl = _mgNorm(tipoLabor);
+    if (/pulverizac|fumigac/.test(tl))      return 'agroquímicos';
+    if (/siembra/.test(tl))                 return 'semilla';
+    if (/fertilizac|abonado|fertiliz/.test(tl)) return 'fertilizante';
+  }
   return 'otros';
 }
 

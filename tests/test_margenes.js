@@ -735,6 +735,33 @@ console.log('\n── C-5: Totales ficha == totales margen ──');
 
 // ── Fase C1: alquiler y ocupación ─────────────────────────────────────────────
 
+// B1b: rubro fallback por tipo de labor cuando no está en tabla_precios
+console.log('\n── B1b: Rubro fallback por tipo de labor ──');
+{
+  const ciclo = { id: 1, lote_id: 1, cultivo: 'Girasol', campania: '26/27', hectareas: 23, fecha_fin: '2027-04-01' };
+  function mkTrabX(tipoLabor, insumo) {
+    return [{
+      id: 200, lote_id: 1, cultivo: 'Girasol', campania: '26/27', tipo_labor: tipoLabor,
+      hectareas: 23, rendimiento: 0, tarifa_ha: null,
+      trabajo_insumos: [{ insumo, cantidad: 1, costo_total: 10000 }],
+      trabajo_maquinaria: [], trabajo_contratista: [],
+    }];
+  }
+  const tablaVacia = [];
+  // "Freedom (Azoxi + Crypo)" en pulverización → no está en tabla_precios ni regex → agroquímicos
+  const r1 = mgCalcularLineasCiclo(ciclo, mkTrabX('pulverizacion', 'Freedom (Azoxi + Crypo)'), [], [], [], { tablaPrecios: tablaVacia });
+  assert('B1b: pulverización+desconocido → agroquímicos', r1.lineas.find(l=>l.concepto==='Freedom (Azoxi + Crypo)')?.rubro, 'agroquímicos');
+
+  const r2 = mgCalcularLineasCiclo(ciclo, mkTrabX('siembra', 'ProductoX'), [], [], [], { tablaPrecios: tablaVacia });
+  assert('B1b: siembra+desconocido → semilla', r2.lineas.find(l=>l.concepto==='ProductoX')?.rubro, 'semilla');
+
+  const r3 = mgCalcularLineasCiclo(ciclo, mkTrabX('fertilizacion', 'ProductoY'), [], [], [], { tablaPrecios: tablaVacia });
+  assert('B1b: fertilizacion+desconocido → fertilizante', r3.lineas.find(l=>l.concepto==='ProductoY')?.rubro, 'fertilizante');
+
+  const r4 = mgCalcularLineasCiclo(ciclo, mkTrabX('cosecha', 'ProductoZ'), [], [], [], { tablaPrecios: tablaVacia });
+  assert('B1b: cosecha+desconocido → otros', r4.lineas.find(l=>l.concepto==='ProductoZ')?.rubro, 'otros');
+}
+
 // C1-6.1: Duración correcta 15/04/2025 → 12/04/2026 = 362 días
 console.log('\n── C1-6.1: Duración período de ocupación ──');
 {

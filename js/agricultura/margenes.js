@@ -920,7 +920,8 @@ function _mgRenderOcupacionFicha(c) {
   const dias = mgDuracionDias(ocup.desde, ocup.hasta);
   const meses = dias != null ? (dias / 30.44).toFixed(1) : '—';
   const avisoCicloAnterior = ocup.sinCicloAnterior
-    ? ' <span style="color:#e67e22;font-size:11px" title="Sin ciclo anterior — se usó fecha_inicio − 30 días. Ajustá si es necesario.">⚠ sin ciclo anterior</span>'
+    ? ` <span style="color:#e67e22;font-size:11px" title="Sin ciclo anterior — se usó fecha_inicio − 30 días. Ajustá si es necesario.">⚠ sin ciclo anterior</span>
+        <button class="btn-sm" style="font-size:10px;padding:1px 6px;margin-left:4px" onclick="mgOcupDesdeFirstLabor()">Desde primera labor</button>`
     : '';
   return `
     <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--gris-borde)">
@@ -956,6 +957,27 @@ async function mgGuardarOcupacion() {
   const idx = _mgCiclos.findIndex(c => c.id === ciclo.id);
   if (idx >= 0) _mgCiclos[idx] = { ..._mgCiclos[idx], ocupacion_desde: desde, ocupacion_hasta: hasta };
   toast('Período de ocupación guardado');
+}
+
+async function mgOcupDesdeFirstLabor() {
+  const ciclo = _mgCicloFicha;
+  if (!ciclo) return;
+  const cultNorm = mgNormalizarCultivo(ciclo.cultivo);
+  const campN    = mgNormalizarCampania(ciclo.campania);
+  const trabajosCiclo = _mgTrabajos.filter(t => {
+    if (t.lote_id !== ciclo.lote_id) return false;
+    if (mgNormalizarCultivo(t.cultivo) !== cultNorm) return false;
+    if (ciclo.plurianual) return true;
+    return mgNormalizarCampania(t.campania) === campN;
+  }).sort((a, b) => (a.fecha || '').localeCompare(b.fecha || ''));
+  const primeraLabor = trabajosCiclo[0];
+  if (!primeraLabor || !primeraLabor.fecha) {
+    toast('No hay labores registradas para este ciclo', 'var(--rojo)'); return;
+  }
+  const fechaInput = document.getElementById('mg-ocup-desde');
+  if (fechaInput) fechaInput.value = primeraLabor.fecha;
+  await mgGuardarOcupacion();
+  _mgRenderFichaCiclo(); // actualiza el display de días
 }
 
 function _mgRenderFichaCiclo() {
@@ -1306,24 +1328,20 @@ function _mgRenderMargenContenido(mc, ciclo, lote, estado, kgCosecha, sinPrecioE
     </div>`;
   }
   const margenColor = margen >= 0 ? 'color:var(--verde)' : 'color:var(--rojo)';
-  const tarjetasHtml = enCurso
-    ? `<div style="padding:12px;background:var(--fondo-alt,#f9f9f9);border-radius:8px;font-size:13px;color:var(--texto-suave);margin-bottom:14px">
-         Ciclo en curso — sin cosecha registrada. Se muestran los costos acumulados.
-       </div>`
-    : `<div style="margin-bottom:14px">
-        <div style="font-size:11px;color:var(--texto-suave);margin-bottom:4px;font-weight:600">Por hectárea${ha ? ' ('+fmtNum(ha)+' ha)' : ''}</div>
-        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:8px">
-          ${mkCard('Costo / ha', ha ? costo/ha : null)}
-          ${mkCard('Ingreso / ha', ha ? ingreso/ha : null)}
-          ${mkCard('Margen / ha', ha ? margen/ha : null, margenColor)}
-        </div>
-        <div style="font-size:11px;color:var(--texto-suave);margin-bottom:4px;font-weight:600">Total del ciclo</div>
-        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">
-          ${mkCard('Costo', costo)}
-          ${mkCard('Ingreso', ingreso)}
-          ${mkCard('Margen bruto', margen, margenColor)}
-        </div>
-      </div>`;
+  const tarjetasHtml = `<div style="margin-bottom:14px">
+      <div style="font-size:11px;color:var(--texto-suave);margin-bottom:4px;font-weight:600">Por hectárea${ha ? ' ('+fmtNum(ha)+' ha)' : ''}</div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:8px">
+        ${mkCard('Costo / ha', ha ? costo/ha : null)}
+        ${enCurso ? `<div class="card" style="padding:10px 12px;text-align:center"><div style="font-size:11px;color:var(--texto-suave);margin-bottom:3px">Ingreso / ha</div><div style="font-size:13px;color:var(--texto-suave)">En curso</div></div>` : mkCard('Ingreso / ha', ha ? ingreso/ha : null)}
+        ${enCurso ? `<div class="card" style="padding:10px 12px;text-align:center"><div style="font-size:11px;color:var(--texto-suave);margin-bottom:3px">Margen / ha</div><div style="font-size:13px;color:var(--texto-suave)">—</div></div>` : mkCard('Margen / ha', ha ? margen/ha : null, margenColor)}
+      </div>
+      <div style="font-size:11px;color:var(--texto-suave);margin-bottom:4px;font-weight:600">Total del ciclo</div>
+      <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px">
+        ${mkCard('Costo', costo)}
+        ${enCurso ? `<div class="card" style="padding:10px 12px;text-align:center"><div style="font-size:11px;color:var(--texto-suave);margin-bottom:3px">Ingreso</div><div style="font-size:13px;color:var(--texto-suave)">En curso</div></div>` : mkCard('Ingreso', ingreso)}
+        ${enCurso ? `<div class="card" style="padding:10px 12px;text-align:center"><div style="font-size:11px;color:var(--texto-suave);margin-bottom:3px">Margen bruto</div><div style="font-size:13px;color:var(--texto-suave)">—</div></div>` : mkCard('Margen bruto', margen, margenColor)}
+      </div>
+    </div>`;
 
   // ── Tabla agrupada ─────────────────────────────────────────────────────────
   const RUBROS_INSUMO = ['semilla','herbicida','fungicida','insecticida','fertilizante','agroquímicos','otros'];
@@ -1368,7 +1386,7 @@ function _mgRenderMargenContenido(mc, ciclo, lote, estado, kgCosecha, sinPrecioE
       ? `<span style="font-size:10px;color:var(--bordo)" title="Calculado: ${fmtMonto(l.monto_ars_calc||0,'ARS')}"> ajustada</span>`
       : (l.es_estimado ? '<span style="font-size:10px;color:#e67e22"> estimado</span>' : '');
     const notaHtml = l.nota ? `<span style="font-size:10px;color:var(--rojo)"> ${_esc(l.nota)}</span>` : '';
-    const unidadPrecio = l.unidad === 'ha' ? '/ha' : '/kg';
+    const unidadPrecio = l.unidad === 'ha' ? '/ha' : l.unidad === 'días' ? '/ha/día' : '/kg';
     const cantFmt = l.cantidad != null ? (Number.isInteger(l.cantidad) ? fmtNum(l.cantidad, 0) : fmtNum(l.cantidad, 2)) : null;
     const tcTag = (l.tc_estimado && moneda === 'USD') ? '<span style="color:var(--texto-suave);font-size:10px">~TC</span>' : '';
     const montoHa = (l.monto_ars != null && ha) ? fmtMonto(l.monto_ars / haDiv, 'ARS') : '—';
@@ -1486,13 +1504,20 @@ function _mgRenderMargenContenido(mc, ciclo, lote, estado, kgCosecha, sinPrecioE
     rows += trSubtotal('Total costos', costo, 'color:var(--bordo)', true);
   }
 
-  // MARGEN BRUTO
-  rows += `<tr style="border-top:3px solid var(--gris-borde);background:var(--fondo-alt,#f5f5f5)">
-    <td colspan="3" style="font-weight:700;font-size:13px;padding:6px 8px">MARGEN BRUTO</td>
-    <td style="text-align:right;font-weight:700;font-size:13px;${margenColor}">${mFmtDual(margen, margen/tc, true)}</td>
-    <td style="text-align:right;font-size:12px;font-weight:700;${margenColor}">${ha ? fmtMonto(margen/haDiv,'ARS') : '—'}</td>
-    <td colspan="2"></td>
-  </tr>`;
+  // MARGEN BRUTO o RESULTADO PARCIAL
+  if (enCurso) {
+    rows += `<tr style="border-top:3px solid var(--gris-borde);background:var(--fondo-alt,#f5f5f5)">
+      <td colspan="3" style="font-weight:600;font-size:12px;padding:6px 8px;color:var(--texto-suave)">RESULTADO PARCIAL <span style="font-weight:400;font-size:11px">(sin ingresos todavía)</span></td>
+      <td colspan="4" style="text-align:right;font-size:12px;color:var(--texto-suave)">—</td>
+    </tr>`;
+  } else {
+    rows += `<tr style="border-top:3px solid var(--gris-borde);background:var(--fondo-alt,#f5f5f5)">
+      <td colspan="3" style="font-weight:700;font-size:13px;padding:6px 8px">MARGEN BRUTO</td>
+      <td style="text-align:right;font-weight:700;font-size:13px;${margenColor}">${mFmtDual(margen, margen/tc, true)}</td>
+      <td style="text-align:right;font-size:12px;font-weight:700;${margenColor}">${ha ? fmtMonto(margen/haDiv,'ARS') : '—'}</td>
+      <td colspan="2"></td>
+    </tr>`;
+  }
 
   if (!rows) rows = `<tr><td colspan="${NCOLS}" style="text-align:center;color:var(--texto-suave);padding:16px">Sin líneas. Calculá para generarlas.</td></tr>`;
 
