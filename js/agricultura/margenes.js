@@ -1247,9 +1247,7 @@ function mgRestaurarLinea(idx) {
 function mgEditarLinea(idx) {
   const l = _mgMargenLineas[idx];
   if (!l) return;
-  _mgCrearModal();
-  const m = document.getElementById('mg-modal');
-  m.innerHTML = `
+  _mgAbrirModal(`
     <div style="padding:20px;min-width:320px">
       <h3 style="margin:0 0 14px">Editar línea</h3>
       <div style="font-size:13px;margin-bottom:10px;color:var(--texto-suave)">${_esc(l.concepto)}</div>
@@ -1262,8 +1260,7 @@ function mgEditarLinea(idx) {
         <button class="btn-sm" onclick="cerrarModalGeneric()">Cancelar</button>
         <button class="btn-sm btn-primary" onclick="mgConfirmarEditarLinea(${idx})">Guardar</button>
       </div>
-    </div>`;
-  document.getElementById('mg-modal-overlay').style.display = 'flex';
+    </div>`);
 }
 
 function mgConfirmarEditarLinea(idx) {
@@ -1276,9 +1273,7 @@ function mgConfirmarEditarLinea(idx) {
 }
 
 function mgAgregarLineaManual() {
-  _mgCrearModal();
-  const m = document.getElementById('mg-modal');
-  m.innerHTML = `
+  _mgAbrirModal(`
     <div style="padding:20px;min-width:320px">
       <h3 style="margin:0 0 14px">Agregar línea manual</h3>
       <label style="font-size:12px">Tipo</label>
@@ -1298,8 +1293,7 @@ function mgAgregarLineaManual() {
         <button class="btn-sm" onclick="cerrarModalGeneric()">Cancelar</button>
         <button class="btn-sm btn-primary" onclick="mgConfirmarLineaManual()">Agregar</button>
       </div>
-    </div>`;
-  document.getElementById('mg-modal-overlay').style.display = 'flex';
+    </div>`);
 }
 
 function mgConfirmarLineaManual() {
@@ -1509,9 +1503,7 @@ function _mgRenderPreciosEstimados(cont) {
 function mgNuevoPrecio(id) {
   const p = id ? _mgPreciosData.find(x => x.id === id) : null;
   const esUsd = p ? p.unidad === 'usd_tn' : false;
-  _mgCrearModal();
-  const m = document.getElementById('mg-modal');
-  m.innerHTML = `
+  _mgAbrirModal(`
     <div style="padding:20px;min-width:300px">
       <h3 style="margin:0 0 14px">${p ? 'Editar precio' : 'Nuevo precio estimado'}</h3>
       <label style="font-size:12px">Campaña</label>
@@ -1531,8 +1523,7 @@ function mgNuevoPrecio(id) {
         <button class="btn-sm" onclick="cerrarModalGeneric()">Cancelar</button>
         <button class="btn-sm btn-primary" onclick="mgGuardarPrecio('${p?.id||''}')">Guardar</button>
       </div>
-    </div>`;
-  document.getElementById('mg-modal-overlay').style.display = 'flex';
+    </div>`);
 }
 function mgEditarPrecio(id) { mgNuevoPrecio(id); }
 
@@ -1581,8 +1572,7 @@ function mgAbrirFormCiclo(ciclo) {
     `<option value="${l.id}"${c.lote_id === l.id ? ' selected' : ''}>${_esc(l.campo)} — Lote ${_esc(l.lote)}</option>`
   ).join('');
 
-  const modal = document.getElementById('modal-generic') || _mgCrearModal();
-  modal.innerHTML = `
+  _mgAbrirModal(`
     <div class="modal-content" style="max-width:520px;width:95%">
       <div class="modal-header">
         <h3>${ciclo ? 'Editar ciclo' : 'Nuevo ciclo'}</h3>
@@ -1628,8 +1618,7 @@ function mgAbrirFormCiclo(ciclo) {
         <button class="btn btn-primary" onclick="mgGuardarCiclo('${ciclo ? ciclo.id : ''}')">Guardar</button>
         <button class="btn btn-secondary" onclick="cerrarModalGeneric()">Cancelar</button>
       </div>
-    </div>`;
-  modal.style.display = 'flex';
+    </div>`);
 }
 
 function mgTogglePluriForm() {
@@ -1638,17 +1627,37 @@ function mgTogglePluriForm() {
   if (w) w.style.display = v ? '' : 'none';
 }
 
+// Único helper de modal para el módulo márgenes.
+// Crea (o reutiliza) un overlay con id 'mg-modal-overlay' y pone el html adentro.
+function _mgAbrirModal(html) {
+  let ov = document.getElementById('mg-modal-overlay');
+  if (!ov) {
+    ov = document.createElement('div');
+    ov.id = 'mg-modal-overlay';
+    ov.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.42);display:flex;align-items:center;justify-content:center;z-index:1000';
+    ov.addEventListener('click', e => { if (e.target === ov) cerrarModalGeneric(); });
+    const inner = document.createElement('div');
+    inner.id = 'mg-modal';
+    inner.style.cssText = 'background:var(--fondo,#fff);border-radius:10px;box-shadow:0 4px 24px rgba(0,0,0,0.18);max-width:95vw;max-height:90vh;overflow-y:auto';
+    ov.appendChild(inner);
+    document.body.appendChild(ov);
+  }
+  document.getElementById('mg-modal').innerHTML = html;
+  ov.style.display = 'flex';
+}
+
+// Alias para compatibilidad con código del ciclo que llama _mgCrearModal() + getElementById
 function _mgCrearModal() {
-  const m = document.createElement('div');
-  m.id = 'modal-generic';
-  m.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,0.4);display:none;align-items:center;justify-content:center;z-index:1000';
-  document.body.appendChild(m);
-  return m;
+  _mgAbrirModal('');
+  return document.getElementById('mg-modal');
 }
 
 function cerrarModalGeneric() {
-  const m = document.getElementById('modal-generic');
-  if (m) m.style.display = 'none';
+  const ov = document.getElementById('mg-modal-overlay');
+  if (ov) ov.style.display = 'none';
+  // también ocultar modal-generic legacy si existe
+  const ml = document.getElementById('modal-generic');
+  if (ml) ml.style.display = 'none';
 }
 
 async function mgGuardarCiclo(id) {
