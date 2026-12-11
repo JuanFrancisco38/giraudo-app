@@ -311,7 +311,7 @@ function _mgActualizarDiagnosticoLegacy({ propios, migradosSet, propiosConMatch,
   const contenedor = document.getElementById('mg-diag-legacy');
   if (!contenedor) return;
   contenedor.innerHTML = `
-    <details style="margin-bottom:12px" open>
+    <details style="margin-bottom:12px">
       <summary style="cursor:pointer;font-size:13px;font-weight:600">
         📊 Historial legacy — ${propios.length} registros propios en <code>trabajos_agricolas</code>
       </summary>
@@ -333,7 +333,7 @@ function _mgActualizarDiagnosticoLegacy({ propios, migradosSet, propiosConMatch,
       </table></div>
     </details>
 
-    <details style="margin-bottom:12px" open>
+    <details style="margin-bottom:12px">
       <summary style="cursor:pointer;font-size:13px;font-weight:600">
         🔎 Vista previa de migración — ${propiosSinMigrar.length} sin migrar
       </summary>
@@ -381,7 +381,7 @@ function _mgActualizarDiagnosticoLegacy({ propios, migradosSet, propiosConMatch,
       </div>
     </details>
 
-    <details style="margin-bottom:12px" open>
+    <details style="margin-bottom:12px">
       <summary style="cursor:pointer;font-size:13px;font-weight:600">
         🔬 Análisis 26/27: trabajos c/lote (${trab2627detalle.length}) y legacy propios (${leg2627analisis.length})
       </summary>

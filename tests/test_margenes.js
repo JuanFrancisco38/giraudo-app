@@ -195,16 +195,45 @@ console.log('\n── Test 8: Agrupación de ciclos ──');
   assert('sin aviso (30+30 = 60, no supera)', avisos.length, 0);
 }
 
-// Si suman más de 60 → aviso
+// Aviso HA: solo si hay superposición de fechas Y suma > lote.hectareas
+// Caso A: trigo 78 ha (siembra jun, cosecha 29/11) + soja 78 ha (siembra 30/11) en lote 78 ha
+//   → trigo fin_ciclo 29/11, soja inicio 30/11: NO se superponen → sin aviso
 {
-  const lotes = [{ id: 'l4', campo: 'Doña Vica', lote: '4', hectareas: 60 }];
+  const lotes = [{ id: 'la', campo: 'Doña Vica', lote: '5', hectareas: 78 }];
   const trabajos = [
-    { id: 'x1', lote_id: 'l4', tipo_labor: 'siembra', cultivo: 'Soja', campania: '25/26', fecha: '2025-10-01', hectareas: 40 },
-    { id: 'x2', lote_id: 'l4', tipo_labor: 'siembra', cultivo: 'Maíz', campania: '25/26', fecha: '2025-09-15', hectareas: 35 },
+    { id: 'ta1', lote_id: 'la', tipo_labor: 'siembra', cultivo: 'Trigo',       campania: '26/27', fecha: '2026-06-01', hectareas: 78 },
+    { id: 'ta2', lote_id: 'la', tipo_labor: 'cosecha', cultivo: 'Trigo',       campania: '26/27', fecha: '2026-11-29', hectareas: 78 },
+    { id: 'ta3', lote_id: 'la', tipo_labor: 'siembra', cultivo: 'Soja segunda',campania: '26/27', fecha: '2026-11-30', hectareas: 78 },
+    { id: 'ta4', lote_id: 'la', tipo_labor: 'cosecha', cultivo: 'Soja segunda',campania: '26/27', fecha: '2027-04-10', hectareas: 78 },
   ];
-  const { ciclosPropuestos, avisos } = mgAgruparCiclos(trabajos, lotes, []);
-  assert('dos ciclos soja+maíz', ciclosPropuestos.length, 2);
-  assert('aviso por superar ha lote', avisos.length > 0, true);
+  const { avisos } = mgAgruparCiclos(trabajos, lotes, []);
+  assert('trigo+soja secuenciales (78+78 ha) → sin aviso', avisos.length, 0);
+}
+
+// Caso B: trigo 30 ha + girasol 30 ha superpuestos en lote 60 → sin aviso (suma ≤ lote)
+{
+  const lotes = [{ id: 'lb', campo: 'Doña Vica', lote: '6', hectareas: 60 }];
+  const trabajos = [
+    { id: 'tb1', lote_id: 'lb', tipo_labor: 'siembra', cultivo: 'Trigo',   campania: '26/27', fecha: '2026-06-10', hectareas: 30 },
+    { id: 'tb2', lote_id: 'lb', tipo_labor: 'cosecha', cultivo: 'Trigo',   campania: '26/27', fecha: '2026-12-05', hectareas: 30 },
+    { id: 'tb3', lote_id: 'lb', tipo_labor: 'siembra', cultivo: 'Girasol', campania: '26/27', fecha: '2026-10-20', hectareas: 30 },
+    { id: 'tb4', lote_id: 'lb', tipo_labor: 'cosecha', cultivo: 'Girasol', campania: '26/27', fecha: '2027-03-15', hectareas: 30 },
+  ];
+  const { avisos } = mgAgruparCiclos(trabajos, lotes, []);
+  assert('trigo+girasol superpuestos 30+30 en lote 60 → sin aviso', avisos.length, 0);
+}
+
+// Caso C: 40 ha + 35 ha superpuestos en lote 60 → con aviso (75 > 60)
+{
+  const lotes = [{ id: 'lc', campo: 'Doña Vica', lote: '7', hectareas: 60 }];
+  const trabajos = [
+    { id: 'tc1', lote_id: 'lc', tipo_labor: 'siembra', cultivo: 'Soja', campania: '25/26', fecha: '2025-10-01', hectareas: 40 },
+    { id: 'tc2', lote_id: 'lc', tipo_labor: 'cosecha', cultivo: 'Soja', campania: '25/26', fecha: '2026-04-15', hectareas: 40 },
+    { id: 'tc3', lote_id: 'lc', tipo_labor: 'siembra', cultivo: 'Maiz', campania: '25/26', fecha: '2025-09-15', hectareas: 35 },
+    { id: 'tc4', lote_id: 'lc', tipo_labor: 'cosecha', cultivo: 'Maiz', campania: '25/26', fecha: '2026-03-20', hectareas: 35 },
+  ];
+  const { avisos } = mgAgruparCiclos(trabajos, lotes, []);
+  assert('soja+maíz superpuestos 40+35 en lote 60 → con aviso', avisos.length > 0, true);
 }
 
 // Si no hay siembra: usar máximo de ha de los trabajos

@@ -229,19 +229,46 @@ function mgAgruparCiclos(trabajos, lotes, existentes) {
     });
   });
 
-  // Detectar si la suma de ha de ciclos del mismo lote+campaña supera las ha del lote
-  const sumaPorLoteCamp = {};
+  // Detectar si ciclos del mismo lote se superponen en fechas Y la suma de ha supera el lote
+  // Dos ciclos se superponen si sus intervalos [fecha_inicio, fecha_fin] se cruzan.
+  // Si fecha_fin es null, se usa hoy como extremo abierto.
+  const hoyStr = new Date().toISOString().slice(0, 10);
+
+  // Agrupar ciclos por lote (sin filtrar por campaña: dos cultivos del mismo lote)
+  const ciclosPorLote = {};
   ciclosPropuestos.forEach(c => {
-    const k = `${c.lote_id}|${c.campania}`;
-    sumaPorLoteCamp[k] = (sumaPorLoteCamp[k] || 0) + (c.hectareas || 0);
+    if (!ciclosPorLote[c.lote_id]) ciclosPorLote[c.lote_id] = [];
+    ciclosPorLote[c.lote_id].push(c);
   });
+
   ciclosPropuestos.forEach(c => {
-    const k = `${c.lote_id}|${c.campania}`;
     const haLote = c._ha_lote;
-    if (haLote && sumaPorLoteCamp[k] > haLote + 0.01) {
-      c._aviso_ha = true;
+    if (!haLote) return;
+    const ini1 = c.fecha_inicio || '1900-01-01';
+    const fin1 = c.fecha_fin    || hoyStr;
+
+    // Buscar otros ciclos del mismo lote que se superpongan
+    const solapados = (ciclosPorLote[c.lote_id] || []).filter(o => {
+      if (o === c) return false;
+      const ini2 = o.fecha_inicio || '1900-01-01';
+      const fin2 = o.fecha_fin    || hoyStr;
+      // Se superponen si ini1 <= fin2 AND ini2 <= fin1
+      return ini1 <= fin2 && ini2 <= fin1;
+    });
+
+    if (!solapados.length) return; // sin superposición → sin aviso
+
+    // Calcular suma de ha del grupo solapado (c + solapados)
+    const grupo = [c, ...solapados];
+    const sumaHa = grupo.reduce((s, o) => s + (o.hectareas || 0), 0);
+    // Evitar duplicar el aviso (lo marca solo el primero del grupo, por orden de índice)
+    const primerIdx = ciclosPropuestos.indexOf(grupo.slice().sort((a, b) => (a.fecha_inicio||'') < (b.fecha_inicio||'') ? -1 : 1)[0]);
+    if (ciclosPropuestos.indexOf(c) !== primerIdx) return;
+
+    if (sumaHa > haLote + 0.01) {
+      grupo.forEach(o => { o._aviso_ha = true; });
       const lote = c._lote || {};
-      avisos.push(`${lote.campo || '?'} Lote ${lote.lote || '?'} campaña ${c.campania}: suma de ha (${fmtNumPuro(sumaPorLoteCamp[k])}) supera las ha del lote (${fmtNumPuro(haLote)})`);
+      avisos.push(`${lote.campo || '?'} Lote ${lote.lote || '?'}: suma de ha de ciclos superpuestos (${fmtNumPuro(sumaHa)}) supera las ha del lote (${fmtNumPuro(haLote)})`);
     }
   });
 
