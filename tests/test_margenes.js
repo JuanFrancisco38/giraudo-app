@@ -12,7 +12,7 @@ const {
   mgAjustarLinea, mgRecalcularLinea,
   mgArsAUsd, mgMontosLinea,
   mgDiasEnCampania, mgDiasTemporada, mgCostoAlquilerCiclo,
-  mgNombreCanonCampo,
+  mgNombreCanonCampo, mgAlquilerCampoCampania,
 } = require('../js/agricultura/margenes_calc.js');
 
 let passed = 0, failed = 0;
@@ -731,6 +731,127 @@ console.log('\n── C-5: Totales ficha == totales margen ──');
   // Total costo
   const { costo: costoTotal } = mgCalcularMargen(r.lineas, 100);
   assertCerca('C-5: costo total = labores+cont+insumos', costoTotal, sumTarifaRef + sumCostoCont + sumInsumos, 0.01);
+}
+
+// ── Fase C1: alquiler y ocupación ─────────────────────────────────────────────
+
+// C1-6.1: Duración correcta 15/04/2025 → 12/04/2026 = 362 días
+console.log('\n── C1-6.1: Duración período de ocupación ──');
+{
+  const dias = mgDuracionDias('2025-04-15', '2026-04-12');
+  assert('C1-6.1: 15/04/2025 → 12/04/2026 = 362 días', dias, 362);
+}
+
+// C1-6.2: Dos cultivos sin solapamiento → ocupan 100 % de la temporada
+console.log('\n── C1-6.2: Dos cultivos cubren la temporada sin solaparse ──');
+{
+  const ocup1 = { desde: '2025-07-01', hasta: '2025-12-31' };
+  const ocup2 = { desde: '2025-12-31', hasta: '2026-06-30' };
+  const dias1 = mgDiasEnCampania(ocup1.desde, ocup1.hasta, '25/26');
+  const dias2 = mgDiasEnCampania(ocup2.desde, ocup2.hasta, '25/26');
+  const total  = mgDiasTemporada('25/26'); // 365 o 366
+  assertCerca('C1-6.2: suma días == días temporada', dias1 + dias2, total, 1);
+}
+
+// C1-6.3: Ciclo que cruza campaña → split correcto entre 25/26 y 26/27
+console.log('\n── C1-6.3: Ciclo cross-campaña ──');
+{
+  // 15/06/2026 a 15/08/2026: parte en 25/26 (hasta 30/06) y parte en 26/27
+  const desde = '2026-06-15', hasta = '2026-08-15';
+  const d2526 = mgDiasEnCampania(desde, hasta, '25/26');
+  const d2627 = mgDiasEnCampania(desde, hasta, '26/27');
+  assert('C1-6.3: días en 25/26 = 15 (15/06 → 30/06)', d2526, 15);
+  assert('C1-6.3: días en 26/27 = 45 (01/07 → 15/08)', d2627, 45);
+}
+
+// C1-6.4: Sin ciclo anterior → ocupacion_desde = fecha_inicio − 30 días
+console.log('\n── C1-6.4: Sin ciclo anterior → fecha_inicio − 30 días ──');
+{
+  const ciclo = { id: 1, lote_id: 1, cultivo: 'Soja', campania: '25/26',
+                  hectareas: 100, fecha_inicio: '2025-10-01', fecha_fin: '2026-04-01' };
+  // Sin ciclo anterior
+  const desde = mgOcupacionDesde(ciclo, null);
+  assert('C1-6.4: ocupacion_desde = 2025-09-01 (01/10 − 30)', desde, '2025-09-01');
+  // mgCalcularOcupacion también debe marcar sinCicloAnterior=true cuando no hay anterior
+  const ocup = mgCalcularOcupacion(ciclo, null);
+  assert('C1-6.4: sinCicloAnterior = true', ocup.sinCicloAnterior, true);
+  // Con ciclo anterior no hay aviso
+  const ocupCon = mgCalcularOcupacion(ciclo, { fecha_fin: '2025-04-15' });
+  assert('C1-6.4: con ciclo anterior sinCicloAnterior = false', ocupCon.sinCicloAnterior, false);
+}
+
+// C1-6.5: Azcona — cuotas con total → suma correcta, estimado=false
+console.log('\n── C1-6.5: mgAlquilerCampoCampania — Azcona cuotas confirmadas ──');
+{
+  const contratos = [{ id: 10, sentido: 'paga', campo: 'Azcona', hectareas: 278 }];
+  const cuotas = [
+    { contrato_id: 10, campania: '25/26', total: 1200000, dolar: 800, kg: null },
+    { contrato_id: 10, campania: '25/26', total:  900000, dolar: 600, kg: null },
+  ];
+  const r = mgAlquilerCampoCampania('Don Alfredo (Azcona)', '25/26', contratos, cuotas, [], []);
+  assert('C1-6.5: totalArs = 2100000', r.totalArs, 2100000);
+  assert('C1-6.5: totalUsd = 1400', r.totalUsd, 1400);
+  assert('C1-6.5: hectareasBase = 278', r.hectareasBase, 278);
+  assert('C1-6.5: estimado = false (todas tienen total)', r.estimado, false);
+  assert('C1-6.5: origen = alquileres', r.origen, 'alquileres');
+}
+
+// C1-6.6: Azcona — cuota sin total → estimado=true con índice
+console.log('\n── C1-6.6: mgAlquilerCampoCampania — Azcona cuota sin total → estimado ──');
+{
+  const contratos = [{ id: 20, sentido: 'paga', campo: 'Azcona', hectareas: 278 }];
+  const cuotas = [
+    { contrato_id: 20, campania: '26/27', total: 500000, dolar: null, kg: null },
+    { contrato_id: 20, campania: '26/27', total: null,   dolar: null, kg: 100 }, // sin total, 100 kg
+  ];
+  const indices = [
+    { mes: '2026-05', promedio: 7000 },
+    { mes: '2026-06', promedio: 7500 }, // último
+  ];
+  const r = mgAlquilerCampoCampania('Don Alfredo (Azcona)', '26/27', contratos, cuotas, [], indices);
+  assert('C1-6.6: estimado = true', r.estimado, true);
+  assertCerca('C1-6.6: totalArs = 500000 + 100×7500 = 1250000', r.totalArs, 1250000, 0.01);
+}
+
+// C1-6.7: Doña Vica sin dato → faltante → totalArs=null
+console.log('\n── C1-6.7: mgAlquilerCampoCampania — Doña Vica sin dato ──');
+{
+  const r = mgAlquilerCampoCampania('Doña Vica', '25/26', [], [], [], []);
+  assert('C1-6.7: totalArs = null (faltante)', r.totalArs, null);
+  assert('C1-6.7: origen = faltante', r.origen, 'faltante');
+}
+
+// C1-6.8: Comercialización distribuida por kg vendidos
+console.log('\n── C1-6.8: Comercialización — split por kg vendidos ──');
+{
+  // Dos ciclos: lote A (60.000 kg), lote B (40.000 kg). Gastos: comisión 1.000.000, flete 0.
+  const cicloA = { id: 1, lote_id: 1, cultivo: 'Soja', campania: '26/27',
+                   hectareas: 100, fecha_fin: '2027-04-01' };
+  const trabajosA = [{
+    id: 1, lote_id: 1, cultivo: 'Soja', campania: '26/27', tipo_labor: 'cosecha',
+    hectareas: 100, rendimiento: 60000,
+    trabajo_insumos: [], trabajo_maquinaria: [], trabajo_contratista: [],
+  }];
+  const liq = [{
+    grano: 'soja', campania: '26/27', kg: 60000, subtotal: 18000000, precio_tt: 300,
+    comision_civa: 1000000, flete_puerto_civa: 0,
+  }];
+  // Ciclo A: vende los 60.000 kg
+  const rA = mgCalcularLineasCiclo(cicloA, trabajosA, liq, [], [], {
+    kgTotalVendidosCultivo: 100000, // total de los dos lotes
+  });
+  const comision = rA.lineas.find(l => l.id_ref === 'comerc_comision');
+  assertCerca('C1-6.8: comisión proporcional lote A = 600.000', comision?.monto_ars, 600000, 1);
+}
+
+// C1-6.9: Normalización de nombres de campo
+console.log('\n── C1-6.9: Normalización nombres campo ──');
+{
+  assert('C1-6.9: Azcona → Don Alfredo (Azcona)', mgNombreCanonCampo('Azcona'), 'Don Alfredo (Azcona)');
+  assert('C1-6.9: Don Alfredo → Don Alfredo (Azcona)', mgNombreCanonCampo('Don Alfredo'), 'Don Alfredo (Azcona)');
+  assert('C1-6.9: Don Alfredo (Azcona) → Don Alfredo (Azcona)', mgNombreCanonCampo('Don Alfredo (Azcona)'), 'Don Alfredo (Azcona)');
+  assert('C1-6.9: Doña Vica normaliza', mgNombreCanonCampo('Doña Vica'), 'Doña Vica');
+  assert('C1-6.9: Sant-Yago normaliza', mgNombreCanonCampo('Sant-Yago'), 'Sant-Yago');
 }
 
 console.log(`\n${passed} pasados · ${failed} fallidos`);

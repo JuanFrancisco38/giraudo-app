@@ -67,10 +67,15 @@ function mgDuracionDias(desdeStr, hastaStr) {
 // ── Período de ocupación ──────────────────────────────────────────────────────
 
 // Calcula ocupacion_desde para un ciclo dado el ciclo anterior del mismo lote.
-// Si no hay ciclo anterior: 1 de julio de la campaña anterior a la del ciclo.
+// Sin ciclo anterior: fecha_inicio del ciclo - 30 días (barbecho corto).
+// Resultado marcado sinCicloAnterior=true para mostrar aviso ⚠.
 function mgOcupacionDesde(ciclo, cicloAnterior) {
   if (cicloAnterior && cicloAnterior.fecha_fin) return cicloAnterior.fecha_fin;
-  // Sin ciclo anterior: inicio de la temporada de la campaña actual
+  if (ciclo.fecha_inicio) {
+    const d = new Date(ciclo.fecha_inicio + 'T12:00:00');
+    d.setDate(d.getDate() - 30);
+    return d.toISOString().slice(0, 10);
+  }
   return mgInicioTemporada(ciclo.campania);
 }
 
@@ -78,11 +83,14 @@ function mgOcupacionHasta(ciclo) {
   return ciclo.fecha_fin || new Date().toISOString().slice(0, 10);
 }
 
-// Devuelve { desde, hasta } respetando los valores editados por Juan si existen
+// Devuelve { desde, hasta, sinCicloAnterior } respetando los valores editados por Juan si existen.
+// sinCicloAnterior=true cuando no se encontró ciclo anterior y se usó el default de 30 días.
 function mgCalcularOcupacion(ciclo, cicloAnterior) {
+  const sinAnterior = !cicloAnterior || !cicloAnterior.fecha_fin;
   return {
     desde: ciclo.ocupacion_desde || mgOcupacionDesde(ciclo, cicloAnterior),
     hasta: ciclo.ocupacion_hasta || mgOcupacionHasta(ciclo),
+    sinCicloAnterior: !ciclo.ocupacion_desde && sinAnterior,
   };
 }
 
@@ -394,6 +402,7 @@ function mgCalcularLineasCiclo(ciclo, trabajos, liquidaciones, precios, tarifas,
   const cultN  = mgNormalizarCultivo(ciclo.cultivo);
   const lineas = [];
   let sinPrecioEstimado = false;
+  let kgVendidosCiclo = 0; // guardado para comercialización
 
   // ── A) Ingresos de granos ─────────────────────────────────────────────────
   const cosechas = (trabajos || []).filter(t => t.tipo_labor === 'cosecha' && t.rendimiento > 0);
@@ -407,7 +416,7 @@ function mgCalcularLineasCiclo(ciclo, trabajos, liquidaciones, precios, tarifas,
     const { kgVendidos, kgSinVender, precioRealKg } = mgDistribuirGrano(kgTotalCultivo, liquidaciones, ciclo.cultivo, camp);
     // Escalar vendidos/sin vender al peso de ESTE ciclo dentro del total
     const proporcionCiclo = kgTotalCultivo > 0 ? kgCosecha / kgTotalCultivo : 1;
-    const kgVendidosCiclo  = Math.round(kgVendidos  * proporcionCiclo);
+    kgVendidosCiclo = Math.round(kgVendidos * proporcionCiclo);
     const kgSinVenderCiclo = kgCosecha - kgVendidosCiclo;
 
     if (kgVendidosCiclo > 0 && precioRealKg != null) {
@@ -506,6 +515,76 @@ function mgCalcularLineasCiclo(ciclo, trabajos, liquidaciones, precios, tarifas,
       });
     });
   });
+
+  // ── F) Alquiler (modo automático) ─────────────────────────────────────────
+  // opts.alquileresPorCampania: { '25/26': { totalArs, hectareasBase, estimado, origen }, ... }
+  // opts.ocupacion: { desde, hasta, sinCicloAnterior }
+  // opts.modoAlquiler: 'auto' (default) | 'manual'
+  if (opts && opts.alquileresPorCampania && opts.ocupacion && opts.modoAlquiler !== 'manual') {
+    const ocup = opts.ocupacion;
+    const { total: totalAlquilerCiclo, detalle: detalleAlq } =
+      mgCostoAlquilerCiclo(opts.alquileresPorCampania, ocup, ha);
+
+    if (detalleAlq && detalleAlq.length) {
+      detalleAlq.forEach(d => {
+        const datosCamp = opts.alquileresPorCampania[mgNormalizarCampania(d.campania)];
+        const estimadoCamp = !!(datosCamp && datosCamp.estimado);
+        const tasaDiaTotalLote = ha > 0 && d.dias > 0 ? d.costo / d.dias : null;
+        const nota = ocup.sinCicloAnterior ? '⚠ sin ciclo anterior: revisar' : null;
+        lineas.push({
+          id_ref: `alquiler_${d.campania}`, origen: 'calculado', tipo: 'costo', rubro: 'alquiler',
+          concepto: `Alquiler ${d.campania} (${d.dias} días)`,
+          cantidad: d.dias, unidad: 'días',
+          precio_unitario: tasaDiaTotalLote,
+          ...mgMontosLinea(d.costo, null, tcUsd),
+          es_estimado: estimadoCamp, ajustada: false, excluida: false, nota,
+        });
+      });
+    } else if (totalAlquilerCiclo == null) {
+      // No hay dato de alquiler para este campo
+      const campoNorm = mgNombreCanonCampo(ciclo.campo || '');
+      lineas.push({
+        id_ref: 'alquiler_faltante', origen: 'calculado', tipo: 'costo', rubro: 'alquiler',
+        concepto: `Falta cargar alquiler de ${campoNorm}`,
+        cantidad: null, unidad: null, precio_unitario: null,
+        ...mgMontosLinea(null, null, tcUsd),
+        es_estimado: false, ajustada: false, excluida: false,
+        nota: `Alquiler de ${campoNorm} no cargado para la campaña. Ver panel "Alquiler por campo".`,
+      });
+    }
+  }
+
+  // ── G) Comercialización ───────────────────────────────────────────────────
+  // Distribuye comisión y flete de las liquidaciones por proporción de kg vendidos.
+  // opts.kgTotalVendidosCultivo: total kg vendidos del cultivo+campaña en todos los ciclos.
+  if (kgVendidosCiclo > 0 && liquidaciones && liquidaciones.length) {
+    const kgTotalVend = (opts && opts.kgTotalVendidosCultivo != null)
+      ? opts.kgTotalVendidosCultivo
+      : kgVendidosCiclo;
+    const proporComercial = kgTotalVend > 0 ? kgVendidosCiclo / kgTotalVend : 0;
+
+    const sumComision = liquidaciones.reduce((s, l) => s + (l.comision_civa || 0), 0);
+    const sumFlete    = liquidaciones.reduce((s, l) => s + (l.flete_puerto_civa || 0), 0);
+
+    if (sumComision && proporComercial > 0) {
+      lineas.push({
+        id_ref: 'comerc_comision', origen: 'calculado', tipo: 'costo', rubro: 'comercializacion',
+        concepto: 'Comisión comercialización', cantidad: kgVendidosCiclo, unidad: 'kg',
+        precio_unitario: null,
+        ...mgMontosLinea(sumComision * proporComercial, null, tcUsd),
+        es_estimado: false, ajustada: false, excluida: false, nota: null,
+      });
+    }
+    if (sumFlete && proporComercial > 0) {
+      lineas.push({
+        id_ref: 'comerc_flete', origen: 'calculado', tipo: 'costo', rubro: 'comercializacion',
+        concepto: 'Flete puerto', cantidad: kgVendidosCiclo, unidad: 'kg',
+        precio_unitario: null,
+        ...mgMontosLinea(sumFlete * proporComercial, null, tcUsd),
+        es_estimado: false, ajustada: false, excluida: false, nota: null,
+      });
+    }
+  }
 
   // ── E) Estado del ciclo ───────────────────────────────────────────────────
   const tieneCosecha = cosechas.length > 0;
@@ -655,6 +734,79 @@ function mgCostoAlquilerCiclo(alquileresCampania, ocupacion, hectareasCiclo) {
   return { total, detalle };
 }
 
+// ── Alquiler por campo y campaña ─────────────────────────────────────────────
+//
+// campo: nombre del campo (se normaliza con mgNombreCanonCampo)
+// campania: "26/27" o similar
+// contratos: filas de alquiler_contratos (con sentido, campo, hectareas)
+// cuotas: filas de alquiler_cuotas (con contrato_id, campania, total, dolar, kg)
+// manuales: filas de margen_alquiler_campo (con campo, campania, monto_total_ars, hectareas_base)
+// indices: filas de alquiler_indices (con mes, promedio) para estimar cuotas sin total
+//
+// Devuelve { totalArs, totalUsd, hectareasBase, origen, estimado }
+// totalArs=null cuando no hay dato y el margen quedará incompleto
+function mgAlquilerCampoCampania(campo, campania, contratos, cuotas, manuales, indices) {
+  const campoN = mgNombreCanonCampo(campo);
+  const campN  = mgNormalizarCampania(campania);
+
+  if (campoN === 'Don Alfredo (Azcona)') {
+    // Desde alquiler_contratos + alquiler_cuotas
+    const contratosAzcona = (contratos || []).filter(c =>
+      c.sentido === 'paga' && mgNombreCanonCampo(c.campo) === 'Don Alfredo (Azcona)'
+    );
+    if (!contratosAzcona.length) {
+      return { totalArs: null, totalUsd: null, hectareasBase: null, origen: 'alquileres', estimado: false };
+    }
+    const hectareasBase = contratosAzcona[0].hectareas || null;
+    const contIds = new Set(contratosAzcona.map(c => c.id));
+
+    // Último índice disponible para estimación
+    const ultimoIndice = (indices && indices.length)
+      ? [...indices].sort((a, b) => (b.mes || '').localeCompare(a.mes || ''))[0]?.promedio
+      : null;
+
+    const cuotasCamp = (cuotas || []).filter(c =>
+      contIds.has(c.contrato_id) && mgNormalizarCampania(c.campania) === campN
+    );
+    if (!cuotasCamp.length) {
+      return { totalArs: null, totalUsd: null, hectareasBase, origen: 'alquileres', estimado: false };
+    }
+
+    let totalArs = 0, totalUsd = 0, estimado = false;
+    for (const cuota of cuotasCamp) {
+      if (cuota.total != null) {
+        totalArs += cuota.total;
+        if (cuota.dolar != null) totalUsd += cuota.dolar;
+      } else {
+        estimado = true;
+        if (ultimoIndice && cuota.kg) totalArs += cuota.kg * ultimoIndice;
+      }
+    }
+    return {
+      totalArs,
+      totalUsd: totalUsd || null,
+      hectareasBase,
+      origen: 'alquileres',
+      estimado,
+    };
+  }
+
+  // Doña Vica / Sant-Yago: desde margen_alquiler_campo
+  const manual = (manuales || []).find(m =>
+    mgNombreCanonCampo(m.campo) === campoN && mgNormalizarCampania(m.campania) === campN
+  );
+  if (!manual) {
+    return { totalArs: null, totalUsd: null, hectareasBase: null, origen: 'faltante', estimado: false };
+  }
+  return {
+    totalArs: manual.monto_total_ars,
+    totalUsd: null,
+    hectareasBase: manual.hectareas_base,
+    origen: 'manual',
+    estimado: false,
+  };
+}
+
 // ── Normalización de nombre de campo ─────────────────────────────────────────
 
 const _MG_ALIAS_CAMPO_CALC = [
@@ -687,6 +839,6 @@ if (typeof module !== 'undefined') {
     mgAjustarLinea, mgRecalcularLinea,
     mgArsAUsd, mgMontosLinea,
     mgDiasEnCampania, mgDiasTemporada, mgCostoAlquilerCiclo,
-    mgNombreCanonCampo,
+    mgNombreCanonCampo, mgAlquilerCampoCampania,
   };
 }
