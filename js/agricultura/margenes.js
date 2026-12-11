@@ -1061,12 +1061,12 @@ async function _mgRenderTabMargen(cont, ciclo, lote, headerHtml) {
   // (evita desincronía por formatos "25/26" vs "2025/2026")
   // margenes_lote NO tiene created_at → filtrar por ciclo_id+campania
   const campN = mgNormalizarCampania(ciclo.campania);
-  const [margenRows, todasLiquidaciones, todosPrecios, tarifas, catalogoInsumos] = await Promise.all([
+  const [margenRows, todasLiquidaciones, todosPrecios, tarifas, tablaPrecios] = await Promise.all([
     _mgGet('margenes_lote', `?ciclo_id=eq.${ciclo.id}&campania=eq.${encodeURIComponent(campN)}&limit=1`),
     _mgGet('liquidaciones_granos', '?order=fecha.asc'),
     _mgGet('margen_precios', '?order=campania.desc,producto.asc'),
     _mgGet('tarifas_trabajos', ''),
-    _mgGet('insumos_catalogo', '?order=nombre.asc'),
+    _mgGet('tabla_precios', '?order=rubro,producto'),
   ]);
   const liquidaciones = todasLiquidaciones.filter(l => mgNormalizarCampania(l.campania) === campN);
   const precios       = todosPrecios.filter(p => mgNormalizarCampania(p.campania) === campN);
@@ -1097,7 +1097,7 @@ async function _mgRenderTabMargen(cont, ciclo, lote, headerHtml) {
   const { lineas: lineasCalc, estado, kgCosecha, sinPrecioEstimado } =
     mgCalcularLineasCiclo(ciclo, trabajosCiclo, liquidaciones, precios, tarifas || [],
       { tcUsd: _mgTcUsd, kgTotalCultivo: kgTotalCultivo || undefined,
-        catalogoInsumos: catalogoInsumos || [] });
+        tablaPrecios: tablaPrecios || [] });
 
   // Mezclar con líneas guardadas: respetar ajustes y manuales
   _mgMargenLineas = _mgMergeLineas(lineasCalc, lineasGuardadas);
@@ -1380,11 +1380,11 @@ async function mgRecalcularMargen() {
   const mc = document.getElementById('mg-margen-cont');
   if (!mc || !ciclo) return;
   mc.innerHTML = '<div style="padding:16px;color:var(--texto-suave);font-size:13px">Recalculando…</div>';
-  const [todasLiquidaciones, todosPrecios, tarifas, catalogoInsumos2] = await Promise.all([
+  const [todasLiquidaciones, todosPrecios, tarifas, tablaPrecios2] = await Promise.all([
     _mgGet('liquidaciones_granos', '?order=fecha.asc'),
     _mgGet('margen_precios', '?order=campania.desc,producto.asc'),
     _mgGet('tarifas_trabajos', ''),
-    _mgGet('insumos_catalogo', '?order=nombre.asc'),
+    _mgGet('tabla_precios', '?order=rubro,producto'),
   ]);
   const campN2 = mgNormalizarCampania(ciclo.campania);
   const liquidaciones = todasLiquidaciones.filter(l => mgNormalizarCampania(l.campania) === campN2);
@@ -1404,7 +1404,7 @@ async function mgRecalcularMargen() {
   const { lineas: lineasCalc, estado, kgCosecha, sinPrecioEstimado } =
     mgCalcularLineasCiclo(ciclo, trabajosCiclo, liquidaciones, precios, tarifas || [],
       { tcUsd: _mgTcUsd, kgTotalCultivo: kgTotalCultivo2 || undefined,
-        catalogoInsumos: catalogoInsumos2 || [] });
+        tablaPrecios: tablaPrecios2 || [] });
 
   // Recalcular respetando ajustes
   const lineasActualizadas = _mgMergeLineas(lineasCalc, _mgMargenLineas.map((l, i) => ({ ...l, id_ref: l.id_ref })));

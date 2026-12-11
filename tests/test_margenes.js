@@ -568,34 +568,57 @@ console.log('\n── Corr C-4: Normalización de campaña en liquidaciones ─�
 
 // ── Ajustes visuales B1–B4 (lógica pura) ─────────────────────────────────────
 
-// B1: _mgRubroInsumo con catálogo (ítem 4)
-// Importamos la función internamente mediante require con acceso al módulo
+// B1: _mgRubroInsumo con tabla_precios (ítem 4)
 {
-  // Recargamos el módulo para acceder a _mgRubroInsumo; no está exportada pero
-  // podemos verificarla indirectamente vía mgCalcularLineasCiclo con catalogoInsumos.
-  console.log('\n── B1: Rubro insumo desde catálogo ──');
+  console.log('\n── B1: Rubro insumo desde tabla_precios ──');
   const ciclo = { id: 1, lote_id: 1, cultivo: 'Soja', campania: '26/27', hectareas: 100, fecha_fin: '2027-04-01' };
-  const trabajos = [{
-    id: 101, lote_id: 1, cultivo: 'Soja', campania: '26/27', tipo_labor: 'pulverizacion',
-    hectareas: 100, rendimiento: 0, tarifa_ha: null,
-    trabajo_insumos: [{ insumo: 'Basagran', cantidad: 5, costo_total: 50000 }],
-    trabajo_maquinaria: [], trabajo_contratista: [],
-  }];
-  const catalogoInsumos = [{ nombre: 'Basagran', categoria: 'Agroquímicos' }];
-  const r1 = mgCalcularLineasCiclo(ciclo, trabajos, [], [], [], { catalogoInsumos });
-  const lineaIns = r1.lineas.find(l => l.concepto === 'Basagran');
-  assert('B1: rubro tomado del catálogo', lineaIns?.rubro, 'Agroquímicos');
+  function mkTrabajo(insumo) {
+    return [{
+      id: 101, lote_id: 1, cultivo: 'Soja', campania: '26/27', tipo_labor: 'pulverizacion',
+      hectareas: 100, rendimiento: 0, tarifa_ha: null,
+      trabajo_insumos: [{ insumo, cantidad: 5, costo_total: 50000 }],
+      trabajo_maquinaria: [], trabajo_contratista: [],
+    }];
+  }
+  // Tabla de precios representativa con nombres reales
+  const tablaPrecios = [
+    { producto: 'Finesse',          rubro: 'Agroquímicos' },
+    { producto: 'Paraquat',         rubro: 'Agroquímicos' },
+    { producto: 'Fulltec',          rubro: 'Agroquímicos' },
+    { producto: 'Freedom',          rubro: 'Agroquímicos' },
+    { producto: 'Cubo',             rubro: 'Agroquímicos' },
+    { producto: 'Trigo Baguette 680', rubro: 'Semillas' },
+  ];
 
-  // Sin catálogo → usa regex
-  const r2 = mgCalcularLineasCiclo(ciclo, trabajos, [], [], [], {});
-  const lineaIns2 = r2.lineas.find(l => l.concepto === 'Basagran');
-  assert('B1: sin catálogo → rubro fallback "otros"', lineaIns2?.rubro, 'otros');
+  // Match exacto
+  const r1 = mgCalcularLineasCiclo(ciclo, mkTrabajo('Finesse'), [], [], [], { tablaPrecios });
+  assert('B1: Finesse → herbicida (Agroquímicos+nombre)', r1.lineas.find(l=>l.concepto==='Finesse')?.rubro, 'herbicida');
 
-  // Semilla detectada por regex
-  const trabajoSem = [{ ...trabajos[0], trabajo_insumos: [{ insumo: 'Semilla soja DM5958', cantidad: 1, costo_total: 100000 }] }];
-  const r3 = mgCalcularLineasCiclo(ciclo, trabajoSem, [], [], [], {});
-  const lineaSem = r3.lineas.find(l => l.concepto === 'Semilla soja DM5958');
-  assert('B1: semilla detectada por regex', lineaSem?.rubro, 'Semillas');
+  const r2 = mgCalcularLineasCiclo(ciclo, mkTrabajo('Paraquat'), [], [], [], { tablaPrecios });
+  assert('B1: Paraquat → herbicida', r2.lineas.find(l=>l.concepto==='Paraquat')?.rubro, 'herbicida');
+
+  const r3 = mgCalcularLineasCiclo(ciclo, mkTrabajo('Fulltec'), [], [], [], { tablaPrecios });
+  assert('B1: Fulltec → herbicida', r3.lineas.find(l=>l.concepto==='Fulltec')?.rubro, 'herbicida');
+
+  // Freedom y Cubo no tienen keyword en el nombre → caen a 'agroquímicos'
+  const r4 = mgCalcularLineasCiclo(ciclo, mkTrabajo('Freedom'), [], [], [], { tablaPrecios });
+  assert('B1: Freedom → agroquímicos', r4.lineas.find(l=>l.concepto==='Freedom')?.rubro, 'agroquímicos');
+
+  const r5 = mgCalcularLineasCiclo(ciclo, mkTrabajo('Cubo'), [], [], [], { tablaPrecios });
+  assert('B1: Cubo → agroquímicos', r5.lineas.find(l=>l.concepto==='Cubo')?.rubro, 'agroquímicos');
+
+  // Semilla — match exacto
+  const r6 = mgCalcularLineasCiclo(ciclo, mkTrabajo('Trigo Baguette 680'), [], [], [], { tablaPrecios });
+  assert('B1: Trigo Baguette 680 → semilla', r6.lineas.find(l=>l.concepto==='Trigo Baguette 680')?.rubro, 'semilla');
+
+  // Sin tabla → fallback regex
+  const r7 = mgCalcularLineasCiclo(ciclo, mkTrabajo('Semilla soja DM5958'), [], [], [], {});
+  assert('B1: semilla detectada por regex sin tabla', r7.lineas.find(l=>l.concepto==='Semilla soja DM5958')?.rubro, 'semilla');
+
+  // Match por "contiene": nombre del insumo es substring del producto
+  const tablaContenidos = [{ producto: 'Herbicida Glifosato 48%', rubro: 'Agroquímicos' }];
+  const r8 = mgCalcularLineasCiclo(ciclo, mkTrabajo('Glifosato 48%'), [], [], [], { tablaPrecios: tablaContenidos });
+  assert('B1: match contiene bidireccional', r8.lineas.find(l=>l.concepto==='Glifosato 48%')?.rubro, 'herbicida');
 }
 
 // B2: unidad de precio para labores y granos

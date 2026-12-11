@@ -447,7 +447,7 @@ function mgCalcularLineasCiclo(ciclo, trabajos, liquidaciones, precios, tarifas,
       const montoArs = ins.costo_total != null ? ins.costo_total : null;
       lineas.push({
         id_ref: `ins_${t.id}_${ins.insumo}`, origen: 'calculado', tipo: 'costo',
-        rubro: _mgRubroInsumo(ins.insumo, opts && opts.catalogoInsumos),
+        rubro: _mgRubroInsumo(ins.insumo, opts && opts.tablaPrecios),
         concepto: ins.insumo, cantidad: ins.cantidad, unidad: null,
         precio_unitario: null,
         ...mgMontosLinea(montoArs, null, tcUsd),
@@ -539,22 +539,51 @@ function _mgBuscarPrecioEstimado(precios, cultivo, campania, tcUsd) {
   return null;
 }
 
+// Normaliza texto para comparación: minúsculas, sin tildes, sin espacios dobles.
+function _mgNorm(s) {
+  return (s || '').toLowerCase()
+    .normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .replace(/\s+/g, ' ').trim();
+}
+
+// Mapea el rubro de tabla_precios al rubro del margen, opcionalmente refinado por nombre.
+function _mgMapearRubroTP(rubroTP, nombre) {
+  const r = (rubroTP || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '');
+  if (r === 'semillas') return 'semilla';
+  if (r === 'fertilizantes') return 'fertilizante';
+  if (r === 'agroquimicos') {
+    const n = (nombre || '').toLowerCase();
+    if (/herbicida|glifosato|atrazina|2,4-d|paraquat|finesse|fulltec/.test(n)) return 'herbicida';
+    if (/fungicida|epoxiconazol|trifloxistrobin/.test(n)) return 'fungicida';
+    if (/insecticida|clorpirifos|lambda/.test(n)) return 'insecticida';
+    return 'agroquímicos';
+  }
+  return rubroTP || 'otros';
+}
+
 // Infiere el rubro de un insumo.
-// catalogo: array de {nombre, categoria} de la tabla insumos_catalogo (puede ser vacío).
-// Busca en el catálogo primero (match exacto ignorando mayúsculas) y cae al regex si no encuentra.
-function _mgRubroInsumo(nombre, catalogo) {
+// tablaPrecios: array de {producto, rubro} de la tabla tabla_precios (puede ser vacío).
+// 1) Busca en tablaPrecios: exacto; si no, "contiene" bidireccional.
+// 2) Fallback al regex histórico.
+function _mgRubroInsumo(nombre, tablaPrecios) {
   if (!nombre) return 'otros';
-  if (catalogo && catalogo.length) {
-    const n = nombre.toLowerCase().trim();
-    const found = catalogo.find(c => (c.nombre || '').toLowerCase().trim() === n);
-    if (found && found.categoria) return found.categoria;
+  if (tablaPrecios && tablaPrecios.length) {
+    const n = _mgNorm(nombre);
+    // Exacto
+    let found = tablaPrecios.find(r => _mgNorm(r.producto) === n);
+    // Contiene (bidireccional)
+    if (!found) found = tablaPrecios.find(r => {
+      const p = _mgNorm(r.producto);
+      return p.includes(n) || n.includes(p);
+    });
+    if (found && found.rubro) return _mgMapearRubroTP(found.rubro, nombre);
   }
   const n = nombre.toLowerCase();
-  if (/semilla|soja|trigo|maiz|girasol|sorgo/.test(n)) return 'Semillas';
-  if (/herbicida|glifosato|atrazina|2,4-d/.test(n))    return 'Agroquímicos';
-  if (/fungicida|epoxiconazol|trifloxistrobin/.test(n)) return 'Agroquímicos';
-  if (/insecticida|clorpirifos|lambda/.test(n))         return 'Agroquímicos';
-  if (/fertilizante|urea|fosfato|sulfato|nitro/.test(n)) return 'Fertilizantes';
+  if (/semilla|soja|trigo|maiz|girasol|sorgo/.test(n)) return 'semilla';
+  if (/herbicida|glifosato|atrazina|2,4-d/.test(n))    return 'herbicida';
+  if (/fungicida|epoxiconazol|trifloxistrobin/.test(n)) return 'fungicida';
+  if (/insecticida|clorpirifos|lambda/.test(n))         return 'insecticida';
+  if (/fertilizante|urea|fosfato|sulfato|nitro/.test(n)) return 'fertilizante';
   return 'otros';
 }
 
