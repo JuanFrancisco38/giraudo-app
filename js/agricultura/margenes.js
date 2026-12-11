@@ -1,14 +1,30 @@
 // margenes.js — UI de Márgenes brutos por lote (Fase A)
 
 // ── Estado global ─────────────────────────────────────────────────────────────
-let _mgLotes       = [];  // lotes propios activos
+let _mgLotes       = [];  // lotes propios activos (filtrado por MG_CAMPOS_PROPIOS)
+let _mgTodosLotes  = [];  // todos los lotes (para diagnóstico)
+let _mgTodosTrabajos = []; // todos los trabajos (sin filtrar)
 let _mgTrabajos    = [];  // trabajos de lotes propios
 let _mgCiclos      = [];  // ciclos guardados en DB
 let _mgCampSel     = '';  // campaña seleccionada en el resumen
 let _mgCicloFicha  = null; // ciclo abierto en la ficha
 
-// Campos propios (filtro para lotes sin propietario)
+// Campos propios (filtro para lotes sin propietario_id)
 const MG_CAMPOS_PROPIOS = ['Doña Vica', 'Sant-Yago', 'Don Alfredo (Azcona)'];
+
+// Carga todos los trabajos con paginación (Supabase limita a 1000 por request)
+async function _mgCargarTodosTrabajos(selectStr) {
+  const PAGE = 900;
+  let offset = 0, todos = [];
+  while (true) {
+    const qs = `${selectStr}&order=fecha.asc&offset=${offset}&limit=${PAGE}`;
+    const pagina = await sb('GET', 'trabajos', '', qs) || [];
+    todos = todos.concat(pagina);
+    if (pagina.length < PAGE) break;
+    offset += PAGE;
+  }
+  return todos;
+}
 
 // ── Carga principal ───────────────────────────────────────────────────────────
 
@@ -22,15 +38,24 @@ async function cargarMargenes() {
 
   _mgRenderCargando();
 
-  const [lotes, ciclos, trabajos] = await Promise.all([
-    sb('GET', 'lotes', '', '?propietario_id=is.null&activo=eq.true&order=campo,lote'),
+  const selectTrabajos = '?select=id,fecha,tipo_labor,cultivo,campania,hectareas,tarifa_ha,cantidad_rollos,rendimiento,lote_id,trabajo_insumos(insumo,cantidad,costo_total),trabajo_maquinaria(tarifa_gasoil,cobro_total_pesos,maquinaria(nombre),empleados(nombre)),trabajo_contratista(costo,partes(nombre))';
+
+  const [todosLotes, ciclos, todosTrabajos] = await Promise.all([
+    sb('GET', 'lotes', '', '?order=campo,lote'),           // todos, sin filtrar
     sb('GET', 'lote_ciclos', '', '?order=campania.desc,created_at.asc'),
-    sb('GET', 'trabajos', '', '?select=id,fecha,tipo_labor,cultivo,campania,hectareas,tarifa_ha,cantidad_rollos,rendimiento,lote_id,trabajo_insumos(insumo,cantidad,costo_total),trabajo_maquinaria(tarifa_gasoil,cobro_total_pesos,maquinaria(nombre),empleados(nombre)),trabajo_contratista(costo,partes(nombre))&order=fecha.asc'),
+    _mgCargarTodosTrabajos(selectTrabajos),
   ]);
 
-  _mgLotes    = (lotes    || []).filter(l => MG_CAMPOS_PROPIOS.includes(l.campo));
-  _mgCiclos   = ciclos    || [];
-  _mgTrabajos = (trabajos || []).filter(t => _mgLotes.some(l => l.id === t.lote_id));
+  _mgTodosLotes  = todosLotes || [];
+  _mgTodosTrabajos = todosTrabajos;
+  _mgCiclos      = ciclos || [];
+
+  // Lotes propios activos = sin propietario_id + campo en MG_CAMPOS_PROPIOS
+  _mgLotes = _mgTodosLotes.filter(l =>
+    !l.propietario_id && l.activo !== false && MG_CAMPOS_PROPIOS.includes(l.campo)
+  );
+  const lotesPropiosIds = new Set(_mgLotes.map(l => l.id));
+  _mgTrabajos = todosTrabajos.filter(t => lotesPropiosIds.has(t.lote_id));
 
   _mgRenderResumen();
   _mgRenderInformeRelevamiento();
@@ -160,9 +185,8 @@ function _mgRenderInformeRelevamiento() {
 
   const sinCampania = _mgTrabajos.filter(t => !t.campania).length;
   const sinCultivo  = _mgTrabajos.filter(t => t.campania && !t.cultivo).length;
-  const sinLote     = _mgTrabajos.filter(t => !t.lote_id).length;
 
-  // Trabajos por campaña
+  // Trabajos por campaña (vinculados a lotes propios)
   const porCamp = {};
   _mgTrabajos.forEach(t => {
     const c = mgNormalizarCampania(t.campania || '—');
@@ -170,6 +194,61 @@ function _mgRenderInformeRelevamiento() {
   });
   const porCampHtml = Object.entries(porCamp).sort((a, b) => b[0].localeCompare(a[0]))
     .map(([c, n]) => `<li>${_esc(c)}: <strong>${n}</strong> trabajos</li>`).join('');
+
+  // ── Lotes propios activos usados ──────────────────────────────────────────
+  const lotesHtml = _mgLotes.length
+    ? _mgLotes.map(l =>
+        `<li>${_esc(l.campo)} — Lote <strong>${_esc(l.lote)}</strong> · ${l.hectareas ? l.hectareas + ' ha' : 'sin ha'} · id: <code style="font-size:10px">${l.id}</code></li>`
+      ).join('')
+    : '<li style="color:var(--rojo)">Sin lotes propios activos encontrados</li>';
+
+  // ── Trabajos no vinculados ────────────────────────────────────────────────
+  const lotesPropiosIds  = new Set(_mgLotes.map(l => l.id));
+  const todoLoteMap      = Object.fromEntries(_mgTodosLotes.map(l => [l.id, l]));
+
+  const noVinculados = _mgTodosTrabajos.filter(t => !lotesPropiosIds.has(t.lote_id));
+
+  // Clasificar por motivo
+  const noVinclasif = noVinculados.map(t => {
+    let motivo, loteDesc = '—';
+    if (!t.lote_id) {
+      motivo = 'sin lote_id';
+    } else {
+      const lote = todoLoteMap[t.lote_id];
+      if (!lote) {
+        motivo = 'lote_id no encontrado en lotes';
+      } else if (lote.propietario_id) {
+        motivo = `lote de tercero (propietario_id: ${lote.propietario_id})`;
+        loteDesc = `${lote.campo || '?'} — Lote ${lote.lote || '?'}`;
+      } else if (lote.activo === false) {
+        motivo = 'lote inactivo';
+        loteDesc = `${lote.campo || '?'} — Lote ${lote.lote || '?'}`;
+      } else if (!MG_CAMPOS_PROPIOS.includes(lote.campo)) {
+        motivo = `campo no incluido en MG_CAMPOS_PROPIOS ("${lote.campo}")`;
+        loteDesc = `${lote.campo || '?'} — Lote ${lote.lote || '?'}`;
+      } else {
+        motivo = 'otro';
+        loteDesc = `${lote.campo || '?'} — Lote ${lote.lote || '?'}`;
+      }
+    }
+    const camp = mgNormalizarCampania(t.campania || '—');
+    return { t, motivo, loteDesc, camp };
+  });
+
+  // Agrupar por (campania, loteDesc, motivo) para el desglose
+  const grupos = {};
+  noVinclasif.forEach(({ motivo, loteDesc, camp }) => {
+    const k = `${camp}|${loteDesc}|${motivo}`;
+    if (!grupos[k]) grupos[k] = { camp, loteDesc, motivo, n: 0 };
+    grupos[k].n++;
+  });
+  const noVincHtml = Object.values(grupos).sort((a, b) => b.camp.localeCompare(a.camp) || a.loteDesc.localeCompare(b.loteDesc))
+    .map(g => `<tr>
+      <td>${_esc(g.camp)}</td>
+      <td>${_esc(g.loteDesc)}</td>
+      <td>${_esc(g.motivo)}</td>
+      <td style="text-align:right"><strong>${g.n}</strong></td>
+    </tr>`).join('') || '<tr><td colspan="4" style="text-align:center;color:var(--texto-suave)">Ninguno</td></tr>';
 
   // Aviso costo real
   const aviso = `<div style="margin-top:10px;padding:10px 12px;background:#fff3cd;border-radius:6px;font-size:12px;border:1px solid #ffc107">
@@ -202,13 +281,37 @@ function _mgRenderInformeRelevamiento() {
         <span style="color:var(--texto-suave);font-size:12px">▼ expandir</span>
       </div>
       <div class="card-body" style="display:none">
-        <div style="font-size:13px">
-          <strong>Trabajos en lotes propios: ${_mgTrabajos.length}</strong><br>
-          Sin campaña asignada: <span style="color:var(--rojo)">${sinCampania}</span> |
-          Con campaña pero sin cultivo: <span style="color:var(--rojo)">${sinCultivo}</span> |
-          Sin lote asignado (no incluidos): <span style="color:var(--texto-suave)">${sinLote}</span>
+
+        <div style="font-size:13px;margin-bottom:10px">
+          Total trabajos en base: <strong>${_mgTodosTrabajos.length}</strong> ·
+          Vinculados a lotes propios: <strong>${_mgTrabajos.length}</strong> ·
+          No vinculados: <strong${noVinculados.length ? ' style="color:var(--rojo)"' : ''}>${noVinculados.length}</strong>
         </div>
-        <ul style="font-size:12px;margin:10px 0 0 16px">${porCampHtml}</ul>
+
+        <details style="margin-bottom:12px">
+          <summary style="cursor:pointer;font-size:13px;font-weight:600">Lotes propios activos usados (${_mgLotes.length})</summary>
+          <ul style="font-size:12px;margin:6px 0 0 16px">${lotesHtml}</ul>
+        </details>
+
+        <details style="margin-bottom:12px"${noVinculados.length ? ' open' : ''}>
+          <summary style="cursor:pointer;font-size:13px;font-weight:600">
+            Trabajos no vinculados a un lote propio activo (${noVinculados.length})
+          </summary>
+          <div class="table-wrap" style="margin-top:8px"><table>
+            <thead><tr><th>Campaña</th><th>Campo / Lote</th><th>Motivo</th><th style="text-align:right">N°</th></tr></thead>
+            <tbody>${noVincHtml}</tbody>
+          </table></div>
+        </details>
+
+        <details style="margin-bottom:12px">
+          <summary style="cursor:pointer;font-size:13px;font-weight:600">Trabajos vinculados por campaña</summary>
+          <div style="font-size:12px;margin-top:4px">
+            Sin campaña: <span style="color:var(--rojo)">${sinCampania}</span> ·
+            Sin cultivo: <span style="color:var(--rojo)">${sinCultivo}</span>
+          </div>
+          <ul style="font-size:12px;margin:6px 0 0 16px">${porCampHtml}</ul>
+        </details>
+
         ${aviso}
         ${avisoLiqs}
       </div>
@@ -224,10 +327,13 @@ async function mgDetectarCiclos() {
   panel.style.display = '';
   panel.innerHTML = '<div style="padding:12px;color:var(--texto-suave);font-size:13px">Detectando ciclos…</div>';
 
-  // Recargar datos frescos
-  const trabajos = await sb('GET', 'trabajos', '', '?select=id,fecha,tipo_labor,cultivo,campania,hectareas,tarifa_ha,cantidad_rollos,rendimiento,lote_id&order=fecha.asc') || [];
-  const ciclosExist = await sb('GET', 'lote_ciclos', '', '?select=lote_id,cultivo,campania') || [];
-  const trabajosPropios = trabajos.filter(t => _mgLotes.some(l => l.id === t.lote_id));
+  // Recargar datos frescos (con paginación)
+  const [ciclosExist, trabajosFrescos] = await Promise.all([
+    sb('GET', 'lote_ciclos', '', '?select=lote_id,cultivo,campania') || [],
+    _mgCargarTodosTrabajos('?select=id,fecha,tipo_labor,cultivo,campania,hectareas,tarifa_ha,cantidad_rollos,rendimiento,lote_id'),
+  ]);
+  const lotesPropiosIds = new Set(_mgLotes.map(l => l.id));
+  const trabajosPropios = trabajosFrescos.filter(t => lotesPropiosIds.has(t.lote_id));
 
   const { ciclosPropuestos, sinCiclo, avisos } = mgAgruparCiclos(trabajosPropios, _mgLotes, ciclosExist);
 
