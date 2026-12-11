@@ -1,5 +1,17 @@
 // margenes.js — UI de Márgenes brutos por lote (Fase A)
 
+// ── Wrapper de escritura con error visible ────────────────────────────────────
+// Envuelve sb() para escrituras (POST/PATCH/DELETE): si devuelve null muestra
+// un toast rojo con el contexto y devuelve null para que el llamador aborte.
+// No reemplaza sb() en lecturas (GET).
+async function _sbW(method, table, data, query, contexto) {
+  const r = await sb(method, table, data, query);
+  if (r === null) {
+    toast(`No se pudo guardar (${contexto || table}). Revisá tu conexión o contactá soporte.`, 'var(--rojo)');
+  }
+  return r;
+}
+
 // ── Estado global ─────────────────────────────────────────────────────────────
 let _mgLotes       = [];  // lotes propios activos (filtrado por MG_CAMPOS_PROPIOS)
 let _mgTodosLotes  = [];  // todos los lotes (para diagnóstico)
@@ -806,7 +818,7 @@ async function mgConfirmarCiclos(ciclosPropuestos) {
       fecha_fin:             c.fecha_fin             || null,
       estado:                c.estado                || 'abierto',
     };
-    const r = await sb('POST', 'lote_ciclos', data);
+    const r = await _sbW('POST', 'lote_ciclos', data, '', 'ciclo detectado');
     if (r && r[0]) guardados++;
   }
 
@@ -860,8 +872,8 @@ async function mgAsignarTrabajo(id) {
   const cultivo  = document.getElementById(`mg-sc-cult-${id}`)?.value?.trim();
   const campania = document.getElementById(`mg-sc-camp-${id}`)?.value?.trim();
   if (!cultivo || !campania) return toast('Completá cultivo y campaña', 'var(--rojo)');
-  const r = await sb('PATCH', 'trabajos', { cultivo, campania }, `?id=eq.${id}`);
-  if (!r) return toast('Error al guardar', 'var(--rojo)');
+  const r = await _sbW('PATCH', 'trabajos', { cultivo, campania }, `?id=eq.${id}`, 'asignar trabajo');
+  if (!r) return;
   toast('✅ Trabajo actualizado');
   await cargarMargenes();
 }
@@ -1386,19 +1398,22 @@ async function mgGuardarMargen() {
 
   let margenId;
   if (_mgMargenData) {
-    await sb('PATCH', 'margenes_lote', payload, `?id=eq.${_mgMargenData.id}`);
+    const rp = await _sbW('PATCH', 'margenes_lote', payload, `?id=eq.${_mgMargenData.id}`, 'margen lote');
+    if (!rp) return;
     margenId = _mgMargenData.id;
   } else {
-    const r = await sb('POST', 'margenes_lote', payload);
+    const r = await _sbW('POST', 'margenes_lote', payload, '', 'margen lote');
+    if (!r) return;
     margenId = r?.[0]?.id || r?.id;
-    if (!margenId) { toast('Error al guardar margen', 'var(--rojo)'); return; }
+    if (!margenId) { toast('Error al obtener ID del margen', 'var(--rojo)'); return; }
   }
 
   // Guardar líneas: borrar las anteriores y reinsertar
-  await sb('DELETE', 'margen_lineas', null, `?margen_id=eq.${margenId}`);
+  const delOk = await _sbW('DELETE', 'margen_lineas', null, `?margen_id=eq.${margenId}`, 'borrar líneas');
+  if (delOk === null) return;
   for (let i = 0; i < _mgMargenLineas.length; i++) {
     const l = _mgMargenLineas[i];
-    await sb('POST', 'margen_lineas', {
+    const lr = await _sbW('POST', 'margen_lineas', {
       margen_id:      margenId,
       orden:          i,
       id_ref:         l.id_ref,
@@ -1418,24 +1433,27 @@ async function mgGuardarMargen() {
       ajustada:        l.ajustada   || false,
       excluida:        l.excluida   || false,
       nota:            l.nota,
-    });
+    }, '', `línea ${i}`);
+    if (!lr) return; // error ya mostrado, abortar
   }
-  _mgMargenData = { ...(await sb('GET', 'margenes_lote', '', `?id=eq.${margenId}`)||[])[0] };
+  _mgMargenData = { ...(await sb('GET', 'margenes_lote', '', `?id=eq.${margenId}`) || [])[0] };
   toast('Margen guardado');
 }
 
 async function mgCerrarMargen() {
   await mgGuardarMargen();
-  if (!_mgMargenData) return;
-  await sb('PATCH', 'margenes_lote', { estado: 'cerrado', cerrado_at: new Date().toISOString() }, `?id=eq.${_mgMargenData.id}`);
+  if (!_mgMargenData?.id) return;
+  const rc = await _sbW('PATCH', 'margenes_lote', { estado: 'cerrado', cerrado_at: new Date().toISOString() }, `?id=eq.${_mgMargenData.id}`, 'cerrar margen');
+  if (!rc) return;
   _mgMargenData = { ..._mgMargenData, estado: 'cerrado' };
   toast('Margen cerrado y guardado', 'var(--verde)');
   _mgRenderFichaCiclo();
 }
 
 async function mgReabrirMargen() {
-  if (!_mgMargenData) return;
-  await sb('PATCH', 'margenes_lote', { estado: 'borrador', cerrado_at: null }, `?id=eq.${_mgMargenData.id}`);
+  if (!_mgMargenData?.id) return;
+  const rr = await _sbW('PATCH', 'margenes_lote', { estado: 'borrador', cerrado_at: null }, `?id=eq.${_mgMargenData.id}`, 'reabrir margen');
+  if (!rr) return;
   _mgMargenData = { ..._mgMargenData, estado: 'borrador' };
   toast('Margen reabierto');
   _mgRenderFichaCiclo();
@@ -1538,20 +1556,29 @@ async function mgGuardarPrecio(id) {
   const prodNorm = mgNormalizarCultivo(cult);
   const payload = { campania: campNorm, producto: prodNorm, tipo: 'estimado',
                     precio, unidad: mon, observaciones: obs };
+
+  let ok;
   if (id) {
-    await sb('PATCH', 'margen_precios', payload, `?id=eq.${id}`);
+    ok = await _sbW('PATCH', 'margen_precios', payload, `?id=eq.${id}`, 'precio estimado');
   } else {
-    // upsert por clave única (campania, producto, tipo)
-    await sb('POST', 'margen_precios', payload,
-      '?on_conflict=campania,producto,tipo&resolution=merge-duplicates');
+    // Buscar si ya existe un registro con la misma clave única
+    const existentes = await sb('GET', 'margen_precios', null,
+      `?campania=eq.${encodeURIComponent(campNorm)}&producto=eq.${encodeURIComponent(prodNorm)}&tipo=eq.estimado&limit=1`);
+    if (existentes && existentes.length) {
+      ok = await _sbW('PATCH', 'margen_precios', payload, `?id=eq.${existentes[0].id}`, 'precio estimado');
+    } else {
+      ok = await _sbW('POST', 'margen_precios', payload, '', 'precio estimado');
+    }
   }
+  if (ok === null) return; // error ya mostrado por _sbW
   cerrarModalGeneric();
   mgAbrirPreciosEstimados();
 }
 
 async function mgBorrarPrecio(id) {
   if (!confirm('¿Borrar este precio estimado?')) return;
-  await sb('DELETE', 'margen_precios', null, `?id=eq.${id}`);
+  const rd = await _sbW('DELETE', 'margen_precios', null, `?id=eq.${id}`, 'borrar precio');
+  if (rd === null) return;
   mgAbrirPreciosEstimados();
 }
 
@@ -1686,11 +1713,11 @@ async function mgGuardarCiclo(id) {
 
   let ok;
   if (id) {
-    ok = await sb('PATCH', 'lote_ciclos', data, `?id=eq.${id}`);
+    ok = await _sbW('PATCH', 'lote_ciclos', data, `?id=eq.${id}`, 'ciclo');
   } else {
-    ok = await sb('POST', 'lote_ciclos', data);
+    ok = await _sbW('POST', 'lote_ciclos', data, '', 'ciclo');
   }
-  if (!ok) return toast('Error al guardar', 'var(--rojo)');
+  if (!ok) return;
 
   cerrarModalGeneric();
   toast(id ? 'Ciclo actualizado' : '✅ Ciclo creado');
@@ -1704,7 +1731,8 @@ async function mgGuardarCiclo(id) {
 
 async function mgBorrarCiclo(id) {
   if (!confirm('¿Borrar este ciclo? Si tiene un margen guardado, también se borrará.')) return;
-  await sb('DELETE', 'lote_ciclos', '', `?id=eq.${id}`);
+  const rb = await _sbW('DELETE', 'lote_ciclos', null, `?id=eq.${id}`, 'borrar ciclo');
+  if (rb === null) return;
   toast('Ciclo borrado');
   _mgCicloFicha = null;
   await cargarMargenes();
