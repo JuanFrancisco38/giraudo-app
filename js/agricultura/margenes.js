@@ -897,10 +897,15 @@ let _mgAlqCuotasCache    = []; // alquiler_cuotas cargados en la sesión de la f
 let _mgAlqIndicesCache   = []; // alquiler_indices cargados en la sesión de la ficha
 let _mgAlqManualesCache  = []; // margen_alquiler_campo cargados en la sesión de la ficha
 
-function mgAbrirFichaCiclo(id) {
+async function mgAbrirFichaCiclo(id) {
   _mgCicloFicha = _mgCiclos.find(c => c.id === id) || null;
   if (!_mgCicloFicha) return;
   _mgFichaTab = 'tecnica';
+  // Asegurar tarifas cargadas antes de renderizar la ficha técnica
+  if (!_mgTarifasCache.length) {
+    const rows = await _mgGet('tarifas_trabajos', '');
+    if (rows && rows.length) _mgTarifasCache = rows;
+  }
   _mgRenderFichaCiclo();
 }
 
