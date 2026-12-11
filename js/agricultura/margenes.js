@@ -1,9 +1,13 @@
 // margenes.js — UI de Márgenes brutos por lote (Fase A)
 
-// ── Wrapper de escritura con error visible ────────────────────────────────────
-// Envuelve sb() para escrituras (POST/PATCH/DELETE): si devuelve null muestra
-// un toast rojo con el contexto y devuelve null para que el llamador aborte.
-// No reemplaza sb() en lecturas (GET).
+// ── Helpers de acceso a Supabase ──────────────────────────────────────────────
+
+// Lectura segura: siempre devuelve array (nunca null).
+async function _mgGet(table, query) {
+  return (await sb('GET', table, null, query)) || [];
+}
+
+// Escritura con error visible: si sb() devuelve null muestra toast rojo.
 async function _sbW(method, table, data, query, contexto) {
   const r = await sb(method, table, data, query);
   if (r === null) {
@@ -52,14 +56,14 @@ async function cargarMargenes() {
   const selectTrabajos = '?select=id,fecha,tipo_labor,cultivo,campania,hectareas,tarifa_ha,cantidad_rollos,rendimiento,lote_id,origen_id,trabajo_insumos(insumo,cantidad,costo_total),trabajo_maquinaria(tarifa_gasoil,cobro_total_pesos,maquinaria(nombre),empleados(nombre)),trabajo_contratista(costo,partes(nombre))';
 
   const [todosLotes, ciclos, todosTrabajos] = await Promise.all([
-    sb('GET', 'lotes', '', '?order=campo,lote'),           // todos, sin filtrar
-    sb('GET', 'lote_ciclos', '', '?order=campania.desc,created_at.asc'),
+    _mgGet('lotes', '?order=campo,lote'),
+    _mgGet('lote_ciclos', '?order=campania.desc,created_at.asc'),
     _mgCargarTodosTrabajos(selectTrabajos),
   ]);
 
-  _mgTodosLotes  = todosLotes || [];
+  _mgTodosLotes  = todosLotes;
   _mgTodosTrabajos = todosTrabajos;
-  _mgCiclos      = ciclos || [];
+  _mgCiclos      = ciclos;
 
   // Lotes propios activos = sin propietario_id + activo (sin filtrar por nombre)
   _mgLotes = _mgTodosLotes.filter(l => !l.propietario_id && l.activo !== false);
@@ -719,7 +723,7 @@ async function mgDetectarCiclos() {
 
   // Recargar datos frescos (con paginación)
   const [ciclosExist, trabajosFrescos] = await Promise.all([
-    sb('GET', 'lote_ciclos', '', '?select=lote_id,cultivo,campania') || [],
+    _mgGet('lote_ciclos', '?select=lote_id,cultivo,campania'),
     _mgCargarTodosTrabajos('?select=id,fecha,tipo_labor,cultivo,campania,hectareas,tarifa_ha,cantidad_rollos,rendimiento,lote_id'),
   ]);
   const lotesPropiosIds = new Set(_mgLotes.map(l => l.id));
@@ -1048,27 +1052,29 @@ async function _mgRenderTabMargen(cont, ciclo, lote, headerHtml) {
   cont.innerHTML = headerHtml + '<div id="mg-margen-cont" style="padding:4px 0"><div style="padding:24px;text-align:center;color:var(--texto-suave);font-size:13px">Cargando margen…</div></div>';
   const mc = document.getElementById('mg-margen-cont');
 
+  try {
   // Leer TC de localStorage
   _mgTcUsd = parseFloat(localStorage.getItem('tc_dolar')) || null;
 
   // Cargar datos: margenes_lote del ciclo + liquidaciones + precios estimados + tarifas
   // liquidaciones y precios se traen sin filtro de campaña en la URL y se filtran en JS
   // (evita desincronía por formatos "25/26" vs "2025/2026")
-  const [margenRows, todasLiquidaciones, todosPrecios, tarifas] = await Promise.all([
-    sb('GET', 'margenes_lote', '', `?ciclo_id=eq.${ciclo.id}&order=created_at.desc&limit=1`) || [],
-    sb('GET', 'liquidaciones_granos', '', '?order=fecha.asc') || [],
-    sb('GET', 'margen_precios', '', '?order=campania.desc,producto.asc') || [],
-    sb('GET', 'tarifas_trabajos', '', '') || [],
-  ]);
+  // margenes_lote NO tiene created_at → filtrar por ciclo_id+campania
   const campN = mgNormalizarCampania(ciclo.campania);
-  const liquidaciones = (todasLiquidaciones || []).filter(l => mgNormalizarCampania(l.campania) === campN);
-  const precios       = (todosPrecios       || []).filter(p => mgNormalizarCampania(p.campania) === campN);
+  const [margenRows, todasLiquidaciones, todosPrecios, tarifas] = await Promise.all([
+    _mgGet('margenes_lote', `?ciclo_id=eq.${ciclo.id}&campania=eq.${encodeURIComponent(campN)}&limit=1`),
+    _mgGet('liquidaciones_granos', '?order=fecha.asc'),
+    _mgGet('margen_precios', '?order=campania.desc,producto.asc'),
+    _mgGet('tarifas_trabajos', ''),
+  ]);
+  const liquidaciones = todasLiquidaciones.filter(l => mgNormalizarCampania(l.campania) === campN);
+  const precios       = todosPrecios.filter(p => mgNormalizarCampania(p.campania) === campN);
   _mgMargenData = margenRows[0] || null;
 
   // Si hay margen guardado, cargar sus líneas
   let lineasGuardadas = [];
   if (_mgMargenData) {
-    lineasGuardadas = await sb('GET', 'margen_lineas', '', `?margen_id=eq.${_mgMargenData.id}&order=orden.asc`) || [];
+    lineasGuardadas = await _mgGet('margen_lineas', `?margen_id=eq.${_mgMargenData.id}&order=orden.asc`);
   }
 
   // Calcular líneas desde cero
@@ -1095,6 +1101,12 @@ async function _mgRenderTabMargen(cont, ciclo, lote, headerHtml) {
   _mgMargenLineas = _mgMergeLineas(lineasCalc, lineasGuardadas);
 
   _mgRenderMargenContenido(mc, ciclo, lote, estado, kgCosecha, sinPrecioEstimado);
+  } catch(e) {
+    mc.innerHTML = `<div style="padding:16px;background:#fde;border:1px solid var(--rojo);border-radius:8px;color:var(--rojo);font-size:13px">
+      <strong>No se pudo cargar el margen:</strong><br>${_esc(e.message || String(e))}
+    </div>`;
+    console.error('[_mgRenderTabMargen]', e);
+  }
 }
 
 // Mezcla líneas calculadas con líneas guardadas (respeta ajustes y manuales)
@@ -1335,13 +1347,13 @@ async function mgRecalcularMargen() {
   if (!mc || !ciclo) return;
   mc.innerHTML = '<div style="padding:16px;color:var(--texto-suave);font-size:13px">Recalculando…</div>';
   const [todasLiquidaciones, todosPrecios, tarifas] = await Promise.all([
-    sb('GET', 'liquidaciones_granos', '', '?order=fecha.asc') || [],
-    sb('GET', 'margen_precios', '', '?order=campania.desc,producto.asc') || [],
-    sb('GET', 'tarifas_trabajos', '', '') || [],
+    _mgGet('liquidaciones_granos', '?order=fecha.asc'),
+    _mgGet('margen_precios', '?order=campania.desc,producto.asc'),
+    _mgGet('tarifas_trabajos', ''),
   ]);
   const campN2 = mgNormalizarCampania(ciclo.campania);
-  const liquidaciones = (todasLiquidaciones || []).filter(l => mgNormalizarCampania(l.campania) === campN2);
-  const precios       = (todosPrecios       || []).filter(p => mgNormalizarCampania(p.campania) === campN2);
+  const liquidaciones = todasLiquidaciones.filter(l => mgNormalizarCampania(l.campania) === campN2);
+  const precios       = todosPrecios.filter(p => mgNormalizarCampania(p.campania) === campN2);
   const cultNorm2 = mgNormalizarCultivo(ciclo.cultivo);
   const trabajosCiclo = _mgTrabajos.filter(t => {
     if (t.lote_id !== ciclo.lote_id) return false;
@@ -1437,7 +1449,7 @@ async function mgGuardarMargen() {
     }, '', `línea ${i}`);
     if (!lr) return; // error ya mostrado, abortar
   }
-  _mgMargenData = { ...(await sb('GET', 'margenes_lote', '', `?id=eq.${margenId}`) || [])[0] };
+  _mgMargenData = { ...(await _mgGet('margenes_lote', `?id=eq.${margenId}`))[0] };
   toast('Margen guardado');
 }
 
@@ -1470,7 +1482,7 @@ async function mgAbrirPreciosEstimados() {
   if (!cont) return;
   cont.innerHTML = '<div style="padding:24px;text-align:center;color:var(--texto-suave)">Cargando precios…</div>';
   // sin filtro de campaña en URL — filtrar en JS
-  _mgPreciosData = await sb('GET', 'margen_precios', '', '?order=campania.desc,producto.asc') || [];
+  _mgPreciosData = await _mgGet('margen_precios', '?order=campania.desc,producto.asc');
   _mgRenderPreciosEstimados(cont);
 }
 
@@ -1563,7 +1575,7 @@ async function mgGuardarPrecio(id) {
     ok = await _sbW('PATCH', 'margen_precios', payload, `?id=eq.${id}`, 'precio estimado');
   } else {
     // Buscar si ya existe un registro con la misma clave única
-    const existentes = await sb('GET', 'margen_precios', null,
+    const existentes = await _mgGet('margen_precios',
       `?campania=eq.${encodeURIComponent(campNorm)}&producto=eq.${encodeURIComponent(prodNorm)}&tipo=eq.estimado&limit=1`);
     if (existentes && existentes.length) {
       ok = await _sbW('PATCH', 'margen_precios', payload, `?id=eq.${existentes[0].id}`, 'precio estimado');
