@@ -1052,6 +1052,39 @@ function mgNombreCanonCampo(campo) {
 
 // ── Node exports ──────────────────────────────────────────────────────────────
 if (typeof module !== 'undefined') {
+// ── Datos de fila del panel "Alquiler por campo" (pura, sin HTML) ─────────────
+//
+// Devuelve { haBase, tasaHaDia, montoSug, origen, accion }
+// accion: 'ninguna' | 'editar' | 'cargar' | 'usar_sugerido'
+function mgDatosFilaAlquilerPanel(datos, campo, campania) {
+  const esDVSY = campo === 'Doña Vica' || campo === 'Sant-Yago';
+  const sug    = datos.sugerencia || null;
+  const haPool = sug ? sug.hectareasTotales : null;
+  const haBase = (datos.hectareasBase != null)
+    ? datos.hectareasBase
+    : (esDVSY && datos.origen === 'sugerido_boletas' && haPool != null ? haPool : null);
+  const diasTemp = mgDiasTemporada(campania);
+  const tasaHaDia = (datos.totalArs != null && haBase && diasTemp)
+    ? datos.totalArs / haBase / diasTemp : null;
+
+  let montoSug = null;
+  let accion   = 'cargar';
+
+  if (datos.origen === 'alquileres') {
+    montoSug = datos.totalArs;
+    accion   = 'ninguna';
+  } else if (datos.origen === 'manual') {
+    montoSug = datos.totalArs;
+    accion   = 'editar';
+  } else if (datos.origen === 'sugerido_boletas') {
+    montoSug = datos.totalArs != null ? datos.totalArs : (sug ? sug.totalPool : null);
+    accion   = (montoSug != null && haBase) ? 'usar_sugerido' : 'cargar';
+  }
+
+  return { haBase, tasaHaDia, montoSug, origen: datos.origen, accion,
+           esDVSY, haPool, cantFacturas: sug ? sug.cantFacturas : null };
+}
+
   module.exports = {
     mgNormalizarCampania, mgCampaniaDeFecha, mgInicioTemporada, mgFinTemporada,
     mgNormalizarCultivo, mgEsAlfalfa, mgEsPasturaPermanente, mgEsPluranual,
@@ -1064,6 +1097,6 @@ if (typeof module !== 'undefined') {
     mgArsAUsd, mgMontosLinea,
     mgDiasEnCampania, mgDiasTemporada, mgCostoAlquilerCiclo,
     mgNombreCanonCampo, mgAlquilerCampoCampania, mgResolverTarifaLabor,
-    mgCampaniasDePeriodo, mgSugerirAlquilerDeBoletas,
+    mgCampaniasDePeriodo, mgSugerirAlquilerDeBoletas, mgDatosFilaAlquilerPanel,
   };
 }

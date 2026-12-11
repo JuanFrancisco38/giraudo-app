@@ -13,7 +13,7 @@ const {
   mgArsAUsd, mgMontosLinea,
   mgDiasEnCampania, mgDiasTemporada, mgCostoAlquilerCiclo,
   mgNombreCanonCampo, mgAlquilerCampoCampania, mgResolverTarifaLabor,
-  mgCampaniasDePeriodo, mgSugerirAlquilerDeBoletas,
+  mgCampaniasDePeriodo, mgSugerirAlquilerDeBoletas, mgDatosFilaAlquilerPanel,
 } = require('../js/agricultura/margenes_calc.js');
 
 let passed = 0, failed = 0;
@@ -1122,6 +1122,52 @@ console.log('\n── C1-7b: DV/SY filtro por campaña ──');
   assert('C1-7b: DV 25/26 estimado true', dv2526.estimado, true);
   assert('C1-7b: DV 25/26 sugerencia totalPool = 3.000.000', dv2526.sugerencia && dv2526.sugerencia.totalPool, 3000000);
   assert('C1-7b: DV 25/26 hectareasTotales = 490', dv2526.sugerencia && dv2526.sugerencia.hectareasTotales, 490);
+}
+
+// C1-7c: mgDatosFilaAlquilerPanel — lógica pura del panel (sin HTML)
+console.log('\n── C1-7c: mgDatosFilaAlquilerPanel ──');
+{
+  const boletasDV = [
+    { id: 10, fecha: '2026-04-01', concepto: 'Arriendo 25/26', monto: 3000000,
+      proveedor: 'Est. La Norteña', categoria: 'Arrendamientos Rurales',
+      observaciones: JSON.stringify({ tipo_factura: 'recibida', campania: '25/26' }) },
+  ];
+
+  // DV 25/26 con sugerencia → haBase = 490, accion = 'usar_sugerido', montoSug = 3.000.000
+  const datosDV = mgAlquilerCampoCampania('Doña Vica', '25/26', [], [], [], [],
+    { tcDolar: 1050, boletas: boletasDV });
+  const filaDV = mgDatosFilaAlquilerPanel(datosDV, 'Doña Vica', '25/26');
+  assert('C1-7c: DV 25/26 haBase = 490', filaDV.haBase, 490);
+  assert('C1-7c: DV 25/26 origen = sugerido_boletas', filaDV.origen, 'sugerido_boletas');
+  assert('C1-7c: DV 25/26 montoSug = 3.000.000 (totalPool)', filaDV.montoSug, 3000000);
+  assert('C1-7c: DV 25/26 accion = usar_sugerido', filaDV.accion, 'usar_sugerido');
+  assert('C1-7c: DV 25/26 esDVSY = true', filaDV.esDVSY, true);
+  assert('C1-7c: DV 25/26 haPool = 490', filaDV.haPool, 490);
+
+  // DV 26/27 sin dato → haBase = null, origen = faltante, accion = cargar, no lanza excepción
+  const datosDV2627 = mgAlquilerCampoCampania('Doña Vica', '26/27', [], [], [], [],
+    { tcDolar: 1050, boletas: boletasDV });
+  let filaDV2627;
+  let threw = false;
+  try { filaDV2627 = mgDatosFilaAlquilerPanel(datosDV2627, 'Doña Vica', '26/27'); }
+  catch (e) { threw = true; }
+  assert('C1-7c: DV 26/27 no lanza excepción', threw, false);
+  assert('C1-7c: DV 26/27 haBase = null', filaDV2627 && filaDV2627.haBase, null);
+  assert('C1-7c: DV 26/27 origen = faltante', filaDV2627 && filaDV2627.origen, 'faltante');
+  assert('C1-7c: DV 26/27 accion = cargar', filaDV2627 && filaDV2627.accion, 'cargar');
+
+  // Azcona con sugerencia sin hectareasBase (totalArs null) → haBase = null (no es DV/SY)
+  const boletasAz = [
+    { id: 1, fecha: '2026-03-01', concepto: 'Arriendo 25/26', monto: 2000000,
+      proveedor: 'Azcona SRL', categoria: 'Arrendamientos Rurales',
+      observaciones: JSON.stringify({ tipo_factura: 'recibida', campania: '25/26' }) },
+  ];
+  const datosAz = mgAlquilerCampoCampania('Don Alfredo (Azcona)', '25/26', [], [], [], [],
+    { tcDolar: 1050, boletas: boletasAz });
+  const filaAz = mgDatosFilaAlquilerPanel(datosAz, 'Don Alfredo (Azcona)', '25/26');
+  assert('C1-7c: Azcona 25/26 origen = sugerido_boletas', filaAz.origen, 'sugerido_boletas');
+  assert('C1-7c: Azcona 25/26 esDVSY = false', filaAz.esDVSY, false);
+  assert('C1-7c: Azcona 25/26 haBase = null (sin hectareasBase de contrato)', filaAz.haBase, null);
 }
 
 console.log(`\n${passed} pasados · ${failed} fallidos`);

@@ -1873,6 +1873,50 @@ async function mgCambiarModoAlquiler(modo) {
 
 // ── Panel Alquiler por campo ──────────────────────────────────────────────────
 
+function mgFilaAlquilerPanel(datos, campo, campania) {
+  const { haBase, tasaHaDia, montoSug, origen, accion, esDVSY, haPool, cantFacturas } =
+    mgDatosFilaAlquilerPanel(datos, campo, campania);
+
+  let montoCell, origenTag, accionesCell;
+
+  if (origen === 'alquileres') {
+    const estimadoTag = datos.estimado ? ' <span style="font-size:10px;color:#e67e22">~est.</span>' : '';
+    montoCell    = montoSug != null ? fmtMonto(montoSug,'ARS')+estimadoTag : '—';
+    origenTag    = '<span style="font-size:10px;color:var(--texto-suave)">Contratos</span>';
+    accionesCell = '';
+  } else if (origen === 'manual') {
+    montoCell    = fmtMonto(montoSug,'ARS');
+    origenTag    = '<span style="font-size:10px;color:var(--texto-suave)">Manual</span>';
+    accionesCell = `<button class="btn-sm" onclick="mgEditarAlquilerManual('${_esc(campo)}','${_esc(campania)}')">✎ Editar</button>`;
+  } else if (origen === 'sugerido_boletas') {
+    const factTag = `(${cantFacturas || '?'} factura${cantFacturas !== 1 ? 's' : ''})`;
+    const poolTag = esDVSY && haPool
+      ? ` <span style="font-size:10px;color:var(--texto-suave)">(pool DV + SY, ${haPool} ha) ${factTag}</span>`
+      : ` <span style="font-size:10px;color:var(--texto-suave)">${factTag}</span>`;
+    montoCell    = montoSug != null
+      ? `<span style="color:#e67e22">${fmtMonto(montoSug,'ARS')}</span>${poolTag}`
+      : '—';
+    origenTag    = '<span style="font-size:10px;color:#e67e22">Sugerido boletas</span>';
+    accionesCell = accion === 'usar_sugerido'
+      ? `<button class="btn-sm" onclick="mgUsarMontoSugerido('${_esc(campo)}','${_esc(campania)}',${Math.round(montoSug)},${haBase})">✔ Usar este monto</button>`
+        + `<button class="btn-sm" style="margin-left:4px" onclick="mgEditarAlquilerManual('${_esc(campo)}','${_esc(campania)}')">✎ Editar</button>`
+      : `<button class="btn-sm" onclick="mgEditarAlquilerManual('${_esc(campo)}','${_esc(campania)}')">✎ Cargar</button>`;
+  } else {
+    montoCell    = '<span style="color:var(--rojo);font-weight:600">—</span>';
+    origenTag    = '<span style="font-size:10px;color:var(--rojo)">Falta cargar</span>';
+    accionesCell = `<button class="btn-sm" onclick="mgEditarAlquilerManual('${_esc(campo)}','${_esc(campania)}')">✎ Cargar</button>`;
+  }
+
+  return `<tr>
+    <td style="padding-left:16px">${_esc(campo)}</td>
+    <td style="text-align:right">${haBase != null ? fmtNum(haBase) : '—'}</td>
+    <td style="text-align:right">${montoCell}</td>
+    <td style="text-align:right">${tasaHaDia != null ? fmtMonto(tasaHaDia,'ARS')+'/ha/día' : '—'}</td>
+    <td>${origenTag}</td>
+    <td>${accionesCell}</td>
+  </tr>`;
+}
+
 async function mgAbrirPanelAlquiler() {
   const cont = document.getElementById('mg-main');
   if (!cont || !_mgCicloFicha) return;
@@ -1919,60 +1963,7 @@ async function mgAbrirPanelAlquiler() {
     for (const campo of camposCanon) {
       const datos = mgAlquilerCampoCampania(campo, c, contratos, cuotas, manuales, indices,
         { tcDolar: _mgTcUsd, boletas: boletasP });
-      const ha    = datos.hectareasBase;
-      const tasaHaDia = (datos.totalArs != null && datos.hectareasBase && mgDiasTemporada(c))
-        ? datos.totalArs / datos.hectareasBase / mgDiasTemporada(c) : null;
-      const esDesdeMod = datos.origen === 'alquileres'; // viene del módulo → no tocar
-      const estimadoTag = datos.estimado && datos.origen !== 'sugerido_boletas'
-        ? ' <span style="font-size:10px;color:#e67e22">~est.</span>' : '';
-      let montoCell, origenTag, accionesCell;
-      if (esDesdeMod) {
-        montoCell  = datos.totalArs != null ? fmtMonto(datos.totalArs,'ARS')+estimadoTag : '—';
-        origenTag  = '<span style="font-size:10px;color:var(--texto-suave)">Contratos</span>';
-        accionesCell = '';
-      } else if (datos.origen === 'manual') {
-        montoCell  = fmtMonto(datos.totalArs,'ARS');
-        origenTag  = '<span style="font-size:10px;color:var(--texto-suave)">Manual</span>';
-        accionesCell = `<button class="btn-sm" onclick="mgEditarAlquilerManual('${_esc(campo)}','${_esc(c)}')">✎ Editar</button>`;
-      } else if (datos.origen === 'sugerido_boletas') {
-        const sug = datos.sugerencia;
-        const esDVSY = campo === 'Doña Vica' || campo === 'Sant-Yago';
-        // Para DV/SY: sug.totalPool es el total del pool (490 ha). No hay hectareasBase del lote.
-        // Mostramos el total del pool con aclaración, y en Ha base → 490.
-        const haPool = sug ? sug.hectareasTotales : null;
-        const montoSug = datos.totalArs != null
-          ? datos.totalArs
-          : (sug ? sug.totalPool : null); // para DV/SY mostramos el total del pool completo
-        const factTag = `(${sug?.cantFacturas || '?'} factura${sug?.cantFacturas !== 1 ? 's' : ''})`;
-        const poolTag = esDVSY && haPool ? ` <span style="font-size:10px;color:var(--texto-suave)">(pool DV + SY, ${haPool} ha) ${factTag}</span>` : ` <span style="font-size:10px;color:var(--texto-suave)">${factTag}</span>`;
-        montoCell  = montoSug != null
-          ? `<span style="color:#e67e22">${fmtMonto(montoSug,'ARS')}</span>${poolTag}`
-          : '—';
-        // Sobreescribir la celda Ha base con haPool para DV/SY
-        if (esDVSY && haPool != null) {
-          filasCampos = filasCampos; // se sobreescribe abajo con haDisplay
-        }
-        origenTag  = '<span style="font-size:10px;color:#e67e22">Sugerido boletas</span>';
-        const haArg = ha || haPool;
-        accionesCell = montoSug != null && haArg
-          ? `<button class="btn-sm" onclick="mgUsarMontoSugerido('${_esc(campo)}','${_esc(c)}',${Math.round(montoSug)},${haArg})">✔ Usar este monto</button>`
-          + `<button class="btn-sm" style="margin-left:4px" onclick="mgEditarAlquilerManual('${_esc(campo)}','${_esc(c)}')">✎ Editar</button>`
-          : `<button class="btn-sm" onclick="mgEditarAlquilerManual('${_esc(campo)}','${_esc(c)}')">✎ Cargar</button>`;
-        // Para Ha base: usar haPool si es DV/SY y no hay hectareas propias del lote
-        if (esDVSY && ha == null && haPool != null) ha = haPool;
-      } else {
-        montoCell  = '<span style="color:var(--rojo);font-weight:600">—</span>';
-        origenTag  = '<span style="font-size:10px;color:var(--rojo)">Falta cargar</span>';
-        accionesCell = `<button class="btn-sm" onclick="mgEditarAlquilerManual('${_esc(campo)}','${_esc(c)}')">✎ Cargar</button>`;
-      }
-      filasCampos += `<tr>
-        <td style="padding-left:16px">${_esc(campo)}</td>
-        <td style="text-align:right">${ha != null ? fmtNum(ha) : '—'}</td>
-        <td style="text-align:right">${montoCell}</td>
-        <td style="text-align:right">${tasaHaDia != null ? fmtMonto(tasaHaDia,'ARS')+'/ha/día' : '—'}</td>
-        <td>${origenTag}</td>
-        <td>${accionesCell}</td>
-      </tr>`;
+      filasCampos += mgFilaAlquilerPanel(datos, campo, c);
     }
   }
 
