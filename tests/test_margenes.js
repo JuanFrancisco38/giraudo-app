@@ -780,20 +780,27 @@ console.log('\n── C1-6.4: Sin ciclo anterior → fecha_inicio − 30 días �
   assert('C1-6.4: con ciclo anterior sinCicloAnterior = false', ocupCon.sinCicloAnterior, false);
 }
 
-// C1-6.5: Azcona — cuotas con total → suma correcta, estimado=false
+// C1-6.5: Azcona — cuotas con total → suma correcta, USD = total/dolar
 console.log('\n── C1-6.5: mgAlquilerCampoCampania — Azcona cuotas confirmadas ──');
 {
   const contratos = [{ id: 10, sentido: 'paga', campo: 'Azcona', hectareas: 278 }];
+  // dolar es el TC de la cuota, no un monto USD
+  // cuota 1: $1.480.000 ÷ 1480 TC = US$1.000
+  // cuota 2: $900.000 ÷ 1500 TC = US$600
   const cuotas = [
-    { contrato_id: 10, campania: '25/26', total: 1200000, dolar: 800, kg: null },
-    { contrato_id: 10, campania: '25/26', total:  900000, dolar: 600, kg: null },
+    { contrato_id: 10, campania: '25/26', total: 1480000, dolar: 1480, kg: null },
+    { contrato_id: 10, campania: '25/26', total:  900000, dolar: 1500, kg: null },
   ];
   const r = mgAlquilerCampoCampania('Don Alfredo (Azcona)', '25/26', contratos, cuotas, [], []);
-  assert('C1-6.5: totalArs = 2100000', r.totalArs, 2100000);
-  assert('C1-6.5: totalUsd = 1400', r.totalUsd, 1400);
+  assert('C1-6.5: totalArs = 2380000', r.totalArs, 2380000);
+  assertCerca('C1-6.5: totalUsd = 1600 (1000 + 600)', r.totalUsd, 1600, 0.01);
   assert('C1-6.5: hectareasBase = 278', r.hectareasBase, 278);
   assert('C1-6.5: estimado = false (todas tienen total)', r.estimado, false);
   assert('C1-6.5: origen = alquileres', r.origen, 'alquileres');
+  // Test específico: $1.480.000 ÷ TC 1.480 = US$1.000
+  const c2 = [{ contrato_id: 10, campania: '25/26', total: 1480000, dolar: 1480, kg: null }];
+  const r2 = mgAlquilerCampoCampania('Azcona', '25/26', contratos, c2, [], []);
+  assertCerca('C1-6.5: 1480000 ÷ 1480 = US$1000 exacto', r2.totalUsd, 1000, 0.01);
 }
 
 // C1-6.6: Azcona — cuota sin total → estimado=true con índice

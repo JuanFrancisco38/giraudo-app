@@ -745,7 +745,7 @@ function mgCostoAlquilerCiclo(alquileresCampania, ocupacion, hectareasCiclo) {
 //
 // Devuelve { totalArs, totalUsd, hectareasBase, origen, estimado }
 // totalArs=null cuando no hay dato y el margen quedará incompleto
-function mgAlquilerCampoCampania(campo, campania, contratos, cuotas, manuales, indices) {
+function mgAlquilerCampoCampania(campo, campania, contratos, cuotas, manuales, indices, opts) {
   const campoN = mgNombreCanonCampo(campo);
   const campN  = mgNormalizarCampania(campania);
 
@@ -772,14 +772,25 @@ function mgAlquilerCampoCampania(campo, campania, contratos, cuotas, manuales, i
       return { totalArs: null, totalUsd: null, hectareasBase, origen: 'alquileres', estimado: false };
     }
 
-    let totalArs = 0, totalUsd = 0, estimado = false;
+    // opts.tcDolar: TC de referencia para cuotas sin dolar (marca estimadoUsd)
+    const tcRef = (opts && opts.tcDolar) || null;
+    let totalArs = 0, totalUsd = 0, estimado = false, estimadoUsd = false;
     for (const cuota of cuotasCamp) {
+      let montoArs;
       if (cuota.total != null) {
-        totalArs += cuota.total;
-        if (cuota.dolar != null) totalUsd += cuota.dolar;
+        montoArs = cuota.total;
       } else {
+        // Sin total confirmado: estimar con último índice disponible
         estimado = true;
-        if (ultimoIndice && cuota.kg) totalArs += cuota.kg * ultimoIndice;
+        montoArs = (ultimoIndice && cuota.kg) ? cuota.kg * ultimoIndice : 0;
+      }
+      totalArs += montoArs;
+      // dolar en alquiler_cuotas es el TIPO DE CAMBIO de esa cuota, no monto USD
+      if (cuota.dolar != null && cuota.dolar > 0) {
+        totalUsd += montoArs / cuota.dolar;
+      } else if (tcRef) {
+        totalUsd += montoArs / tcRef;
+        estimadoUsd = true;
       }
     }
     return {
@@ -788,6 +799,7 @@ function mgAlquilerCampoCampania(campo, campania, contratos, cuotas, manuales, i
       hectareasBase,
       origen: 'alquileres',
       estimado,
+      estimadoUsd,
     };
   }
 

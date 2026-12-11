@@ -891,6 +891,10 @@ let _mgTcUsd        = null; // TC de referencia (localStorage)
 let _mgMoneda       = 'ARS'; // selector de moneda
 let _mgKgCosechaActual = 0; // kgCosecha del ciclo abierto (para re-render al cambiar moneda)
 let _mgSinPrecioActual = false; // sinPrecioEstimado del ciclo abierto
+let _mgAlqContratosCache = []; // alquiler_contratos cargados en la sesión de la ficha
+let _mgAlqCuotasCache    = []; // alquiler_cuotas cargados en la sesión de la ficha
+let _mgAlqIndicesCache   = []; // alquiler_indices cargados en la sesión de la ficha
+let _mgAlqManualesCache  = []; // margen_alquiler_campo cargados en la sesión de la ficha
 
 function mgAbrirFichaCiclo(id) {
   _mgCicloFicha = _mgCiclos.find(c => c.id === id) || null;
@@ -902,6 +906,56 @@ function mgAbrirFichaCiclo(id) {
 function mgCambiarFichaTab(tab) {
   _mgFichaTab = tab;
   _mgRenderFichaCiclo();
+}
+
+// Bloque de ocupación editable en la ficha técnica
+function _mgRenderOcupacionFicha(c) {
+  const cultNorm = mgNormalizarCultivo(c.cultivo);
+  const ciclosDelLote = _mgCiclos
+    .filter(x => x.lote_id === c.lote_id && mgNormalizarCultivo(x.cultivo) === cultNorm)
+    .sort((a, b) => (a.fecha_inicio || '').localeCompare(b.fecha_inicio || ''));
+  const idxCiclo = ciclosDelLote.findIndex(x => x.id === c.id);
+  const cicloAnterior = idxCiclo > 0 ? ciclosDelLote[idxCiclo - 1] : null;
+  const ocup = mgCalcularOcupacion(c, cicloAnterior);
+  const dias = mgDuracionDias(ocup.desde, ocup.hasta);
+  const meses = dias != null ? (dias / 30.44).toFixed(1) : '—';
+  const avisoCicloAnterior = ocup.sinCicloAnterior
+    ? ' <span style="color:#e67e22;font-size:11px" title="Sin ciclo anterior — se usó fecha_inicio − 30 días. Ajustá si es necesario.">⚠ sin ciclo anterior</span>'
+    : '';
+  return `
+    <div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--gris-borde)">
+      <div style="font-size:11px;font-weight:600;color:var(--texto-suave);margin-bottom:6px">Período de ocupación (alquiler)</div>
+      <div style="display:flex;gap:16px;flex-wrap:wrap;align-items:flex-end">
+        <div>
+          <label style="font-size:11px;color:var(--texto-suave)">Desde${avisoCicloAnterior}</label><br>
+          <input type="date" id="mg-ocup-desde" value="${ocup.desde || ''}"
+            style="padding:4px 6px;border:1px solid var(--gris-borde);border-radius:5px;font-size:12px"
+            onchange="mgGuardarOcupacion()">
+        </div>
+        <div>
+          <label style="font-size:11px;color:var(--texto-suave)">Hasta</label><br>
+          <input type="date" id="mg-ocup-hasta" value="${ocup.hasta || ''}"
+            style="padding:4px 6px;border:1px solid var(--gris-borde);border-radius:5px;font-size:12px"
+            onchange="mgGuardarOcupacion()">
+        </div>
+        <div style="font-size:12px;color:var(--texto-suave);padding-bottom:4px">
+          ${dias != null ? `${dias} días · ${meses} meses` : '—'}
+        </div>
+      </div>
+    </div>`;
+}
+
+async function mgGuardarOcupacion() {
+  const ciclo = _mgCicloFicha;
+  if (!ciclo) return;
+  const desde = document.getElementById('mg-ocup-desde')?.value || null;
+  const hasta  = document.getElementById('mg-ocup-hasta')?.value  || null;
+  const r = await _sbW('PATCH', 'lote_ciclos', { ocupacion_desde: desde, ocupacion_hasta: hasta }, `?id=eq.${ciclo.id}`, 'ocupación');
+  if (!r) return;
+  _mgCicloFicha = { ..._mgCicloFicha, ocupacion_desde: desde, ocupacion_hasta: hasta };
+  const idx = _mgCiclos.findIndex(c => c.id === ciclo.id);
+  if (idx >= 0) _mgCiclos[idx] = { ..._mgCiclos[idx], ocupacion_desde: desde, ocupacion_hasta: hasta };
+  toast('Período de ocupación guardado');
 }
 
 function _mgRenderFichaCiclo() {
@@ -1038,6 +1092,7 @@ function _mgRenderFichaCiclo() {
           ${duracion != null ? `<div><span style="color:var(--texto-suave)">Duración</span><br><strong>${duracion} días</strong></div>` : ''}
           ${c.plurianual ? `<div><span style="color:var(--texto-suave)">Vida útil</span><br><strong>${c.vida_util_campanias ? c.vida_util_campanias + ' camp.' : 'Permanente'}</strong></div>` : ''}
         </div>
+        ${_mgRenderOcupacionFicha(c)}
         ${pasadasHtml ? `<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--gris-borde)">${pasadasHtml}</div>` : ''}
       </div>
     </div>
@@ -1087,13 +1142,28 @@ async function _mgRenderTabMargen(cont, ciclo, lote, headerHtml) {
   // (evita desincronía por formatos "25/26" vs "2025/2026")
   // margenes_lote NO tiene created_at → filtrar por ciclo_id+campania
   const campN = mgNormalizarCampania(ciclo.campania);
-  const [margenRows, todasLiquidaciones, todosPrecios, tarifas, tablaPrecios] = await Promise.all([
+  const lote  = _mgLotes.find(l => l.id === ciclo.lote_id) || {};
+  const campoCanon = mgNombreCanonCampo(lote.campo || '');
+
+  const [margenRows, todasLiquidaciones, todosPrecios, tarifas, tablaPrecios,
+         alqContratos, alqCuotas, alqIndices, alqManuales] = await Promise.all([
     _mgGet('margenes_lote', `?ciclo_id=eq.${ciclo.id}&campania=eq.${encodeURIComponent(campN)}&limit=1`),
     _mgGet('liquidaciones_granos', '?order=fecha.asc'),
     _mgGet('margen_precios', '?order=campania.desc,producto.asc'),
     _mgGet('tarifas_trabajos', ''),
     _mgGet('tabla_precios', '?order=rubro,producto'),
+    _mgGet('alquiler_contratos', '?select=id,nombre,sentido,campo,hectareas,activo&activo=eq.true'),
+    _mgGet('alquiler_cuotas', '?select=id,contrato_id,campania,kg,indice,total,dolar&order=mes.asc'),
+    _mgGet('alquiler_indices', '?select=mes,promedio&order=mes.desc&limit=12'),
+    _mgGet('margen_alquiler_campo', ''),
   ]);
+
+  // Guardar en cache para el panel de alquiler y recalcular
+  _mgAlqContratosCache = alqContratos;
+  _mgAlqCuotasCache    = alqCuotas;
+  _mgAlqIndicesCache   = alqIndices;
+  _mgAlqManualesCache  = alqManuales;
+
   const liquidaciones = todasLiquidaciones.filter(l => mgNormalizarCampania(l.campania) === campN);
   const precios       = todosPrecios.filter(p => mgNormalizarCampania(p.campania) === campN);
   _mgMargenData = margenRows[0] || null;
@@ -1113,17 +1183,43 @@ async function _mgRenderTabMargen(cont, ciclo, lote, headerHtml) {
     return mgNormalizarCampania(t.campania) === campN;
   });
 
-  // kgTotalCultivo: total cosechado del cultivo+campaña en TODOS los lotes propios
+  // kgTotalCultivo y kgTotalVendidosCultivo para distribución de comercialización
   const kgTotalCultivo = _mgTrabajos
     .filter(t => mgNormalizarCultivo(t.cultivo) === cultNorm &&
                  mgNormalizarCampania(t.campania) === campN &&
                  t.tipo_labor === 'cosecha' && t.rendimiento > 0)
     .reduce((s, t) => s + (t.rendimiento || 0), 0);
+  const kgTotalVendidosCultivo = liquidaciones
+    .filter(l => mgNormalizarCultivo(l.grano || '') === cultNorm)
+    .reduce((s, l) => s + (l.kg || 0), 0);
+
+  // Calcular alquiler del campo para este ciclo
+  const alqData = mgAlquilerCampoCampania(
+    campoCanon, campN, alqContratos, alqCuotas, alqManuales, alqIndices,
+    { tcDolar: _mgTcUsd }
+  );
+  // alquileresPorCampania: { '25/26': { totalArs, hectareasBase, estimado }, ... }
+  const alquileresPorCampania = alqData.totalArs != null
+    ? { [campN]: alqData }
+    : (alqData.origen === 'faltante' ? { [campN]: alqData } : {});
+
+  // Ocupación del ciclo (respeta fechas editadas en lote_ciclos)
+  const ciclosDelLote = _mgCiclos
+    .filter(c => c.lote_id === ciclo.lote_id && mgNormalizarCultivo(c.cultivo) === cultNorm)
+    .sort((a, b) => (a.fecha_inicio || '').localeCompare(b.fecha_inicio || ''));
+  const idxCiclo = ciclosDelLote.findIndex(c => c.id === ciclo.id);
+  const cicloAnterior = idxCiclo > 0 ? ciclosDelLote[idxCiclo - 1] : null;
+  const ocupacion = mgCalcularOcupacion(ciclo, cicloAnterior);
+
+  const modoAlquiler = ciclo.modo_alquiler || 'auto';
 
   const { lineas: lineasCalc, estado, kgCosecha, sinPrecioEstimado } =
     mgCalcularLineasCiclo(ciclo, trabajosCiclo, liquidaciones, precios, tarifas || [],
       { tcUsd: _mgTcUsd, kgTotalCultivo: kgTotalCultivo || undefined,
-        tablaPrecios: tablaPrecios || [] });
+        tablaPrecios: tablaPrecios || [],
+        alquileresPorCampania: Object.keys(alquileresPorCampania).length ? alquileresPorCampania : undefined,
+        ocupacion, modoAlquiler,
+        kgTotalVendidosCultivo: kgTotalVendidosCultivo || undefined });
 
   // Mezclar con líneas guardadas: respetar ajustes y manuales
   _mgMargenLineas = _mgMergeLineas(lineasCalc, lineasGuardadas);
@@ -1231,16 +1327,19 @@ function _mgRenderMargenContenido(mc, ciclo, lote, estado, kgCosecha, sinPrecioE
 
   // ── Tabla agrupada ─────────────────────────────────────────────────────────
   const RUBROS_INSUMO = ['semilla','herbicida','fungicida','insecticida','fertilizante','agroquímicos','otros'];
-  const esRubroInsumo = r => RUBROS_INSUMO.includes((r||'').toLowerCase()) || !['labores','contratistas','alquiler','granos'].includes((r||'').toLowerCase());
+  const RUBROS_NO_INSUMO = ['labores','contratistas','alquiler','granos','comercializacion'];
+  const esRubroInsumo = r => RUBROS_INSUMO.includes((r||'').toLowerCase()) &&
+    !RUBROS_NO_INSUMO.includes((r||'').toLowerCase());
 
   // Categorizar líneas manteniendo índice global
   const lineasIdx = _mgMargenLineas.map((l, i) => ({ ...l, _gi: i }));
-  const ingresos      = lineasIdx.filter(l => l.tipo === 'ingreso');
-  const insumos       = lineasIdx.filter(l => l.tipo === 'costo' && esRubroInsumo(l.rubro) && l.origen !== 'manual');
-  const labores       = lineasIdx.filter(l => l.tipo === 'costo' && (l.rubro||'').toLowerCase() === 'labores');
-  const contratistas  = lineasIdx.filter(l => l.tipo === 'costo' && (l.rubro||'').toLowerCase() === 'contratistas');
-  const alquiler      = lineasIdx.filter(l => l.tipo === 'costo' && (l.rubro||'').toLowerCase() === 'alquiler');
-  const otrosManual   = lineasIdx.filter(l => l.tipo === 'costo' && l.origen === 'manual');
+  const ingresos        = lineasIdx.filter(l => l.tipo === 'ingreso');
+  const insumos         = lineasIdx.filter(l => l.tipo === 'costo' && esRubroInsumo(l.rubro) && l.origen !== 'manual');
+  const labores         = lineasIdx.filter(l => l.tipo === 'costo' && (l.rubro||'').toLowerCase() === 'labores');
+  const contratistas    = lineasIdx.filter(l => l.tipo === 'costo' && (l.rubro||'').toLowerCase() === 'contratistas');
+  const alquiler        = lineasIdx.filter(l => l.tipo === 'costo' && (l.rubro||'').toLowerCase() === 'alquiler');
+  const comercializacion = lineasIdx.filter(l => l.tipo === 'costo' && (l.rubro||'').toLowerCase() === 'comercializacion');
+  const otrosManual     = lineasIdx.filter(l => l.tipo === 'costo' && l.origen === 'manual');
 
   // Ordenar insumos por rubro según RUBROS_INSUMO
   const rubroIdx = r => { const i = RUBROS_INSUMO.indexOf((r||'').toLowerCase()); return i >= 0 ? i : 99; };
@@ -1357,9 +1456,23 @@ function _mgRenderMargenContenido(mc, ciclo, lote, estado, kgCosecha, sinPrecioE
 
   // — Alquiler
   if (alquiler.length) {
-    rows += `<tr><td colspan="${NCOLS}" style="font-size:11px;font-weight:600;padding:4px 8px 2px;color:var(--texto-suave)">Alquiler</td></tr>`;
+    const modoAlqUI = (_mgCicloFicha?.modo_alquiler || 'auto');
+    const modoSel = modoAlqUI === 'manual'
+      ? '<option value="auto">Automático</option><option value="manual" selected>Manual</option>'
+      : '<option value="auto" selected>Automático</option><option value="manual">Manual</option>';
+    rows += `<tr><td colspan="${NCOLS}" style="font-size:11px;font-weight:600;padding:4px 8px 2px;color:var(--texto-suave)">
+      Alquiler
+      <select onchange="mgCambiarModoAlquiler(this.value)" style="margin-left:8px;padding:2px 6px;border:1px solid var(--gris-borde);border-radius:4px;font-size:10px;font-weight:400">${modoSel}</select>
+    </td></tr>`;
     alquiler.forEach(l => { rows += trLinea(l, 'color:var(--bordo)'); });
     rows += trSubtotal('Subtotal alquiler', sumar(alquiler), 'color:var(--bordo)', false);
+  }
+
+  // — Comercialización
+  if (comercializacion.length) {
+    rows += `<tr><td colspan="${NCOLS}" style="font-size:11px;font-weight:600;padding:4px 8px 2px;color:var(--texto-suave)">Comercialización</td></tr>`;
+    comercializacion.forEach(l => { rows += trLinea(l, 'color:var(--bordo)'); });
+    rows += trSubtotal('Subtotal comercialización', sumar(comercializacion), 'color:var(--bordo)', false);
   }
 
   // — Otros / manuales
@@ -1369,7 +1482,7 @@ function _mgRenderMargenContenido(mc, ciclo, lote, estado, kgCosecha, sinPrecioE
     rows += trSubtotal('Subtotal otros', sumar(otrosManual), 'color:var(--bordo)', false);
   }
 
-  if (insumos.length || labores.length || contratistas.length || alquiler.length || otrosManual.length) {
+  if (insumos.length || labores.length || contratistas.length || alquiler.length || comercializacion.length || otrosManual.length) {
     rows += trSubtotal('Total costos', costo, 'color:var(--bordo)', true);
   }
 
@@ -1396,6 +1509,7 @@ function _mgRenderMargenContenido(mc, ciclo, lote, estado, kgCosecha, sinPrecioE
       </select>
       ${tcInfo}
       <span style="flex:1"></span>
+      <button class="btn-sm btn-outline" onclick="mgAbrirPanelAlquiler()">🏠 Alquiler</button>
       ${!cerrado ? `
         <button class="btn-sm" onclick="mgRecalcularMargen()">↻ Recalcular</button>
         <button class="btn-sm btn-outline" onclick="mgAgregarLineaManual()">+ Línea</button>
@@ -1407,6 +1521,7 @@ function _mgRenderMargenContenido(mc, ciclo, lote, estado, kgCosecha, sinPrecioE
     </div>
 
     ${sinPrecioEstimado ? `<div style="padding:8px 12px;background:#fff3cd;border-radius:6px;font-size:12px;border:1px solid #ffc107;margin-bottom:10px">⚠ Faltan precios estimados. <a href="#" onclick="mgAbrirPreciosEstimados();return false">Cargar precios</a></div>` : ''}
+    ${_mgMargenLineas.some(l => l.id_ref === 'alquiler_faltante' && !l.excluida) ? `<div style="padding:8px 12px;background:#fde;border-radius:6px;font-size:12px;border:1px solid var(--rojo);margin-bottom:10px">⚠ Falta cargar el alquiler de este campo. <a href="#" onclick="mgAbrirPanelAlquiler();return false">Ver panel</a></div>` : ''}
 
     ${tarjetasHtml}
 
@@ -1525,18 +1640,29 @@ function mgConfirmarLineaManual() {
 }
 
 async function mgRecalcularMargen() {
-  // Recargar datos y recalcular, respetando ajustes
   const ciclo = _mgCicloFicha;
   const mc = document.getElementById('mg-margen-cont');
   if (!mc || !ciclo) return;
   mc.innerHTML = '<div style="padding:16px;color:var(--texto-suave);font-size:13px">Recalculando…</div>';
-  const [todasLiquidaciones, todosPrecios, tarifas, tablaPrecios2] = await Promise.all([
+  const [todasLiquidaciones, todosPrecios, tarifas, tablaPrecios2,
+         alqContratos2, alqCuotas2, alqIndices2, alqManuales2] = await Promise.all([
     _mgGet('liquidaciones_granos', '?order=fecha.asc'),
     _mgGet('margen_precios', '?order=campania.desc,producto.asc'),
     _mgGet('tarifas_trabajos', ''),
     _mgGet('tabla_precios', '?order=rubro,producto'),
+    _mgGet('alquiler_contratos', '?select=id,nombre,sentido,campo,hectareas,activo&activo=eq.true'),
+    _mgGet('alquiler_cuotas', '?select=id,contrato_id,campania,kg,indice,total,dolar&order=mes.asc'),
+    _mgGet('alquiler_indices', '?select=mes,promedio&order=mes.desc&limit=12'),
+    _mgGet('margen_alquiler_campo', ''),
   ]);
+  _mgAlqContratosCache = alqContratos2;
+  _mgAlqCuotasCache    = alqCuotas2;
+  _mgAlqIndicesCache   = alqIndices2;
+  _mgAlqManualesCache  = alqManuales2;
+
   const campN2 = mgNormalizarCampania(ciclo.campania);
+  const lote2  = _mgLotes.find(l => l.id === ciclo.lote_id) || {};
+  const campoCanon2 = mgNombreCanonCampo(lote2.campo || '');
   const liquidaciones = todasLiquidaciones.filter(l => mgNormalizarCampania(l.campania) === campN2);
   const precios       = todosPrecios.filter(p => mgNormalizarCampania(p.campania) === campN2);
   const cultNorm2 = mgNormalizarCultivo(ciclo.cultivo);
@@ -1551,10 +1677,30 @@ async function mgRecalcularMargen() {
                  mgNormalizarCampania(t.campania) === campN2 &&
                  t.tipo_labor === 'cosecha' && t.rendimiento > 0)
     .reduce((s, t) => s + (t.rendimiento || 0), 0);
+  const kgTotalVendidos2 = liquidaciones
+    .filter(l => mgNormalizarCultivo(l.grano || '') === cultNorm2)
+    .reduce((s, l) => s + (l.kg || 0), 0);
+
+  const alqData2 = mgAlquilerCampoCampania(
+    campoCanon2, campN2, alqContratos2, alqCuotas2, alqManuales2, alqIndices2,
+    { tcDolar: _mgTcUsd }
+  );
+  const alquileresPorCampania2 = alqData2.totalArs != null || alqData2.origen === 'faltante'
+    ? { [campN2]: alqData2 } : {};
+
+  const ciclosDelLote2 = _mgCiclos
+    .filter(c => c.lote_id === ciclo.lote_id && mgNormalizarCultivo(c.cultivo) === cultNorm2)
+    .sort((a, b) => (a.fecha_inicio || '').localeCompare(b.fecha_inicio || ''));
+  const idx2 = ciclosDelLote2.findIndex(c => c.id === ciclo.id);
+  const ocupacion2 = mgCalcularOcupacion(ciclo, idx2 > 0 ? ciclosDelLote2[idx2 - 1] : null);
+
   const { lineas: lineasCalc, estado, kgCosecha, sinPrecioEstimado } =
     mgCalcularLineasCiclo(ciclo, trabajosCiclo, liquidaciones, precios, tarifas || [],
       { tcUsd: _mgTcUsd, kgTotalCultivo: kgTotalCultivo2 || undefined,
-        tablaPrecios: tablaPrecios2 || [] });
+        tablaPrecios: tablaPrecios2 || [],
+        alquileresPorCampania: Object.keys(alquileresPorCampania2).length ? alquileresPorCampania2 : undefined,
+        ocupacion: ocupacion2, modoAlquiler: ciclo.modo_alquiler || 'auto',
+        kgTotalVendidosCultivo: kgTotalVendidos2 || undefined });
 
   // Recalcular respetando ajustes
   const lineasActualizadas = _mgMergeLineas(lineasCalc, _mgMargenLineas.map((l, i) => ({ ...l, id_ref: l.id_ref })));
@@ -1658,6 +1804,137 @@ async function mgReabrirMargen() {
   _mgMargenData = { ..._mgMargenData, estado: 'borrador' };
   toast('Margen reabierto');
   _mgRenderFichaCiclo();
+}
+
+// ── Modo alquiler (Auto / Manual) ────────────────────────────────────────────
+
+async function mgCambiarModoAlquiler(modo) {
+  const ciclo = _mgCicloFicha;
+  if (!ciclo) return;
+  const r = await _sbW('PATCH', 'lote_ciclos', { modo_alquiler: modo }, `?id=eq.${ciclo.id}`, 'modo alquiler');
+  if (!r) return;
+  _mgCicloFicha = { ..._mgCicloFicha, modo_alquiler: modo };
+  // Actualizar en cache global
+  const idx = _mgCiclos.findIndex(c => c.id === ciclo.id);
+  if (idx >= 0) _mgCiclos[idx] = { ..._mgCiclos[idx], modo_alquiler: modo };
+  toast(modo === 'manual' ? 'Alquiler: modo Manual — recalculá para aplicar' : 'Alquiler: modo Automático — recalculá para aplicar');
+  mgRecalcularMargen();
+}
+
+// ── Panel Alquiler por campo ──────────────────────────────────────────────────
+
+async function mgAbrirPanelAlquiler() {
+  const cont = document.getElementById('mg-main');
+  if (!cont || !_mgCicloFicha) return;
+  const ciclo = _mgCicloFicha;
+  const lote  = _mgLotes.find(l => l.id === ciclo.lote_id) || {};
+  const campoCanon = mgNombreCanonCampo(lote.campo || '');
+  const campN = mgNormalizarCampania(ciclo.campania);
+
+  cont.innerHTML = '<div style="padding:24px;text-align:center;color:var(--texto-suave)">Cargando alquiler…</div>';
+
+  const [contratos, cuotas, indices, manuales] = await Promise.all([
+    _mgGet('alquiler_contratos', '?select=id,nombre,sentido,campo,hectareas,activo'),
+    _mgGet('alquiler_cuotas', '?select=id,contrato_id,campania,kg,indice,total,dolar&order=mes.asc'),
+    _mgGet('alquiler_indices', '?select=mes,promedio&order=mes.desc&limit=12'),
+    _mgGet('margen_alquiler_campo', ''),
+  ]);
+  _mgAlqContratosCache = contratos;
+  _mgAlqCuotasCache    = cuotas;
+  _mgAlqIndicesCache   = indices;
+  _mgAlqManualesCache  = manuales;
+
+  // Calcular datos para todos los campos propios y la campaña actual
+  const camposCanon = [...new Set(_mgLotes.map(l => mgNombreCanonCampo(l.campo)))].sort();
+  const filasCampos = camposCanon.map(campo => {
+    const datos = mgAlquilerCampoCampania(campo, campN, contratos, cuotas, manuales, indices, { tcDolar: _mgTcUsd });
+    const ha    = datos.hectareasBase || '—';
+    const tasaHaDia = (datos.totalArs != null && datos.hectareasBase && mgDiasTemporada(campN))
+      ? datos.totalArs / datos.hectareasBase / mgDiasTemporada(campN) : null;
+    const faltaStyle = datos.origen === 'faltante' ? 'color:var(--rojo);font-weight:600' : '';
+    const estimadoTag = datos.estimado ? ' <span style="font-size:10px;color:#e67e22">~est.</span>' : '';
+    const origenTag = datos.origen === 'alquileres'
+      ? '<span style="font-size:10px;color:var(--texto-suave)">Contratos</span>'
+      : datos.origen === 'manual'
+        ? '<span style="font-size:10px;color:var(--texto-suave)">Manual</span>'
+        : '<span style="font-size:10px;color:var(--rojo)">Falta cargar</span>';
+    const acciones = datos.origen !== 'alquileres'
+      ? `<button class="btn-sm" onclick="mgEditarAlquilerManual('${_esc(campo)}','${_esc(campN)}')">✎ Cargar</button>`
+      : '';
+    return `<tr>
+      <td>${_esc(campo)}</td>
+      <td style="text-align:right">${typeof ha === 'number' ? fmtNum(ha) : ha}</td>
+      <td style="text-align:right${datos.totalArs != null ? '' : ';'+faltaStyle}">${datos.totalArs != null ? fmtMonto(datos.totalArs,'ARS')+estimadoTag : '—'}</td>
+      <td style="text-align:right">${tasaHaDia != null ? fmtMonto(tasaHaDia,'ARS')+'/ha/día' : '—'}</td>
+      <td>${origenTag}</td>
+      <td>${acciones}</td>
+    </tr>`;
+  }).join('');
+
+  cont.innerHTML = `
+    <div style="margin-bottom:14px;display:flex;gap:8px;align-items:center">
+      <button class="btn-sm" onclick="mgCambiarFichaTab('margen')">← Volver al margen</button>
+      <span style="font-size:13px;font-weight:600">Alquiler por campo — Campaña ${_esc(campN)}</span>
+    </div>
+    <div class="card">
+      <div class="card-body">
+        <div class="table-wrap"><table>
+          <thead><tr>
+            <th>Campo</th>
+            <th style="text-align:right">Ha base</th>
+            <th style="text-align:right">Total ${_esc(campN)}</th>
+            <th style="text-align:right">Tasa/ha/día</th>
+            <th>Origen</th>
+            <th></th>
+          </tr></thead>
+          <tbody>${filasCampos || '<tr><td colspan="6" style="text-align:center;color:var(--texto-suave)">Sin campos propios</td></tr>'}</tbody>
+        </table></div>
+        <div style="margin-top:10px;font-size:11px;color:var(--texto-suave)">
+          Contratos: datos tomados de <code>alquiler_contratos/cuotas</code> (solo lectura).<br>
+          Manual: completá el total anual de alquiler para Doña Vica y Sant-Yago campo por campaña.
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function mgEditarAlquilerManual(campo, campania) {
+  const existing = _mgAlqManualesCache.find(m =>
+    mgNombreCanonCampo(m.campo) === mgNombreCanonCampo(campo) &&
+    mgNormalizarCampania(m.campania) === mgNormalizarCampania(campania)
+  );
+  _mgAbrirModal(`
+    <div style="padding:20px;min-width:320px">
+      <h3 style="margin:0 0 14px">Alquiler — ${_esc(campo)} ${_esc(campania)}</h3>
+      <label style="font-size:12px">Total ARS (anual)</label>
+      <input id="mg-alq-total" type="number" value="${existing?.monto_total_ars ?? ''}" style="width:100%;padding:6px;margin-bottom:8px;border:1px solid var(--gris-borde);border-radius:5px">
+      <label style="font-size:12px">Ha base</label>
+      <input id="mg-alq-ha" type="number" value="${existing?.hectareas_base ?? ''}" style="width:100%;padding:6px;margin-bottom:8px;border:1px solid var(--gris-borde);border-radius:5px">
+      <label style="font-size:12px">Nota (opcional)</label>
+      <input id="mg-alq-nota" value="${_esc(existing?.nota || '')}" style="width:100%;padding:6px;margin-bottom:14px;border:1px solid var(--gris-borde);border-radius:5px">
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button class="btn-sm" onclick="cerrarModalGeneric()">Cancelar</button>
+        <button class="btn-sm btn-primary" onclick="mgGuardarAlquilerManual('${_esc(campo)}','${_esc(campania)}','${existing?.id||''}')">Guardar</button>
+      </div>
+    </div>`);
+}
+
+async function mgGuardarAlquilerManual(campo, campania, idExisting) {
+  const total = parseFloat(document.getElementById('mg-alq-total')?.value);
+  const ha    = parseFloat(document.getElementById('mg-alq-ha')?.value);
+  const nota  = document.getElementById('mg-alq-nota')?.value || null;
+  if (isNaN(total) || isNaN(ha)) { toast('Completá total y hectáreas', 'var(--rojo)'); return; }
+  const payload = { campo, campania, monto_total_ars: total, hectareas_base: ha, nota };
+  let r;
+  if (idExisting) {
+    r = await _sbW('PATCH', 'margen_alquiler_campo', payload, `?id=eq.${idExisting}`, 'alquiler campo');
+  } else {
+    r = await _sbW('POST', 'margen_alquiler_campo', payload, '', 'alquiler campo');
+  }
+  if (!r) return;
+  cerrarModalGeneric();
+  toast('Alquiler guardado');
+  mgAbrirPanelAlquiler();
 }
 
 // ── Panel precios estimados ───────────────────────────────────────────────────
