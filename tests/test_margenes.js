@@ -8,7 +8,9 @@ const {
   mgPasadasPorLabor, mgAgruparCiclos,
   mgPrecioGranoPonderado, mgDistribuirGrano,
   mgImplantacionPorCampania, mgRedistribuirImplantacion,
-  mgCalcularMargen, mgAjustarLinea, mgRecalcularLinea,
+  mgCalcularMargen, mgCalcularLineasCiclo, mgCostoRealLabor,
+  mgAjustarLinea, mgRecalcularLinea,
+  mgArsAUsd, mgMontosLinea,
   mgDiasEnCampania, mgDiasTemporada, mgCostoAlquilerCiclo,
   mgNombreCanonCampo,
 } = require('../js/agricultura/margenes_calc.js');
@@ -360,6 +362,129 @@ console.log('\n── Pasadas por labor ──');
   const r = mgPasadasPorLabor(trabajos);
   assert('3 pulverizaciones', r.pulverizacion, 3);
   assert('1 siembra', r.siembra, 1);
+}
+
+// ════════════════════════════════════════════════════════════════════════════
+// ── Fase B: cálculo de márgenes ──────────────────────────────────────────────
+// ════════════════════════════════════════════════════════════════════════════
+
+// B-1: Precio ponderado
+console.log('\n── Fase B-1: Precio ponderado ──');
+{
+  const liq = [
+    { grano: 'soja', campania: '26/27', kg: 100000, subtotal: 30000000, precio_tt: 300 },
+    { grano: 'soja', campania: '26/27', kg:  50000, subtotal: 16500000, precio_tt: 330 },
+  ];
+  const precio = mgPrecioGranoPonderado(liq, 'Soja', '26/27');
+  assertCerca('precio ponderado 100k@300 + 50k@330 = 310 $/kg', precio, 310, 0.1);
+}
+
+// B-2: Vendido / sin vender
+console.log('\n── Fase B-2: Vendido / sin vender ──');
+{
+  const liq = [
+    { grano: 'soja', campania: '26/27', kg: 150000, subtotal: 46500000, precio_tt: 310 },
+  ];
+  const r = mgDistribuirGrano(217000, liq, 'Soja', '26/27');
+  assert('vendidos = 150000', r.kgVendidos, 150000);
+  assert('sin vender = 67000', r.kgSinVender, 67000);
+  assertCerca('precio real $/kg = 310', r.precioRealKg, 310, 0.01);
+}
+
+// B-3: Sin precio estimado → monto null, margen incompleto
+console.log('\n── Fase B-3: Sin precio estimado ──');
+{
+  const ciclo = { lote_id: 'l1', cultivo: 'Trigo', campania: '26/27', hectareas: 100, fecha_inicio: '2026-06-01', fecha_fin: '2026-12-01' };
+  const trabajos = [
+    { id: 't1', tipo_labor: 'cosecha', rendimiento: 3000, hectareas: 100,
+      trabajo_insumos: [], trabajo_maquinaria: [], trabajo_contratista: [] },
+  ];
+  const liq = []; // nada vendido
+  const precios = []; // sin precio estimado
+  const { lineas, sinPrecioEstimado, estado } = mgCalcularLineasCiclo(ciclo, trabajos, liq, precios, [], {});
+  const sinVender = lineas.find(l => l.id_ref === 'granos_sin_vender');
+  assert('sin precio estimado: monto_ars null', sinVender?.monto_ars, null);
+  assert('sinPrecioEstimado = true', sinPrecioEstimado, true);
+  assert('estado = incompleto', estado, 'incompleto');
+}
+
+// B-4: Margen demo soja 62 ha
+console.log('\n── Fase B-4: Margen demo soja 62 ha ──');
+{
+  // Datos según spec:
+  // Ingresos: 47.700 vendido + 20.435 sin vender = 68.135
+  // Costos base tarifa: semilla 8.292 + herbicida 3.708 + fungicida 620 + labor tarifa 15.872 + contratista 3.054
+  //   total = 31.546; margen = 36.589; margen/ha = 36.589/62 = 590,1
+  // Con tarifa labores = 4.489 en lugar de 3.708 → costos = 32.321; margen = 35.814 ~ 35808 (spec)
+  const HA = 62;
+  const lineas = [
+    { tipo: 'ingreso', monto_ars: 47700, excluida: false },
+    { tipo: 'ingreso', monto_ars: 20435, excluida: false },
+    { tipo: 'costo',  monto_ars:  8292, excluida: false },
+    { tipo: 'costo',  monto_ars:  3708, excluida: false },
+    { tipo: 'costo',  monto_ars:   620, excluida: false },
+    { tipo: 'costo',  monto_ars: 15872, excluida: false },
+    { tipo: 'costo',  monto_ars:  3054, excluida: false },
+  ];
+  const r = mgCalcularMargen(lineas, HA);
+  assertCerca('ingreso = 68135', r.ingreso, 68135, 1);
+  assertCerca('costo = 31546',   r.costo,   31546, 1);
+  assertCerca('margen = 36589',  r.margen,  36589, 1);
+  assertCerca('margen/ha = 590.1', r.margenHa, 590.1, 0.5);
+}
+
+// B-5: Ajuste de línea + recalcular respeta ajuste
+console.log('\n── Fase B-5: Ajuste y recalcular ──');
+{
+  const linea = { id_ref: 'granos_vendidos', tipo: 'ingreso', monto_ars: 50000, monto_ars_calc: 50000, ajustada: false, origen: 'calculado' };
+  const ajustada = mgAjustarLinea(linea, 48000, 'descuento calidad');
+  assert('monto ajustado = 48000', ajustada.monto_ars, 48000);
+  assert('monto_calc preservado',  linea.monto_ars_calc, 50000);
+  assert('ajustada = true', ajustada.ajustada, true);
+  // Recalcular: línea ajustada NO se pisa
+  const recalc = mgRecalcularLinea(ajustada, 52000, null);
+  assert('recalcular: monto ajustado no pisado', recalc.monto_ars, 48000);
+  assert('recalcular: monto_calc actualizado', recalc.monto_ars_calc, 52000);
+  // Línea no ajustada SÍ se pisa
+  const linea2 = { id_ref: 'labor_siembra', tipo: 'costo', monto_ars: 10000, monto_ars_calc: 10000, ajustada: false, origen: 'calculado' };
+  const recalc2 = mgRecalcularLinea(linea2, 12000, null);
+  assert('recalcular: sin ajuste se actualiza', recalc2.monto_ars, 12000);
+}
+
+// B-6: Ciclo en curso (sin cosecha) → sin ingresos de grano, estado en_curso
+console.log('\n── Fase B-6: Ciclo en curso ──');
+{
+  const ciclo = { lote_id: 'l1', cultivo: 'Soja', campania: '26/27', hectareas: 50, fecha_inicio: '2026-10-01', fecha_fin: null };
+  const trabajos = [
+    { id: 't1', tipo_labor: 'siembra', rendimiento: null, hectareas: 50,
+      trabajo_insumos: [{ insumo: 'Semilla soja RR', cantidad: 60, costo_total: 90000 }],
+      trabajo_maquinaria: [{}], trabajo_contratista: [] },
+    { id: 't2', tipo_labor: 'pulverizacion', rendimiento: null, hectareas: 50,
+      trabajo_insumos: [{ insumo: 'Glifosato', cantidad: 4, costo_total: 20000 }],
+      trabajo_maquinaria: [{}], trabajo_contratista: [] },
+  ];
+  const { lineas, estado, kgCosecha } = mgCalcularLineasCiclo(ciclo, trabajos, [], [], [], {});
+  assert('en curso: sin ingresos de grano', lineas.filter(l => l.rubro === 'granos').length, 0);
+  assert('en curso: tiene costos de insumos', lineas.filter(l => l.tipo === 'costo').length > 0, true);
+  assert('en curso: estado = en_curso', estado, 'en_curso');
+  assert('en curso: kgCosecha = 0', kgCosecha, 0);
+}
+
+// B-7: Moneda — TC de referencia, marca tc_estimado
+console.log('\n── Fase B-7: Moneda ──');
+{
+  const r = mgMontosLinea(1200000, null, 1300);
+  assertCerca('monto_usd = 1200000/1300', r.monto_usd, 923.08, 0.1);
+  assert('tc_estimado = true sin TC de fecha', r.tc_estimado, true);
+  const r2 = mgMontosLinea(1300000, 1300, null);
+  assert('tc_estimado = false con TC de fecha', r2.tc_estimado, false);
+  assertCerca('monto_usd con TC fecha', r2.monto_usd, 1000, 0.01);
+}
+
+// B-9: mgCostoRealLabor siempre null
+console.log('\n── Fase B-9: mgCostoRealLabor → null ──');
+{
+  assert('costo real = null', mgCostoRealLabor({ id: 'x', origen_id: 'abc' }), null);
 }
 
 console.log(`\n${passed} pasados · ${failed} fallidos`);

@@ -315,6 +315,34 @@ function mgDistribuirGrano(kgCosecha, liquidaciones, grano, campania) {
   };
 }
 
+// ── Moneda ────────────────────────────────────────────────────────────────────
+
+// Convierte ARS a USD con un TC. Si no hay TC, devuelve null y marca tc_estimado.
+function mgArsAUsd(montoArs, tcUsd) {
+  if (montoArs == null || !tcUsd || tcUsd <= 0) return null;
+  return montoArs / tcUsd;
+}
+
+// Construye montos en ambas monedas para una línea.
+// tcLinea: TC del momento del dato (preferido). tcRef: TC de referencia del margen (fallback).
+function mgMontosLinea(montoArs, tcLinea, tcRef) {
+  const tc = tcLinea || tcRef || null;
+  const montoUsd = tc ? montoArs / tc : null;
+  return {
+    monto_ars: montoArs,
+    monto_usd: montoUsd,
+    monto_ars_calc: montoArs,
+    monto_usd_calc: montoUsd,
+    tc_estimado: !tcLinea && !!tcRef,
+  };
+}
+
+// ── Costo real de labor propia ────────────────────────────────────────────────
+// Hoy siempre devuelve null (Fase C: conectar a trabajos_agricolas.extras vía origen_id).
+function mgCostoRealLabor(_trabajo) {
+  return null;
+}
+
 // ── Prorrateo de implantación de alfalfa ─────────────────────────────────────
 
 function mgImplantacionPorCampania(costoTotal, vidaUtilCampanias) {
@@ -342,6 +370,169 @@ function mgCalcularMargen(lineas, hectareas) {
   const margen = ingreso - costo;
   const margenHa = hectareas > 0 ? margen / hectareas : null;
   return { ingreso, costo, margen, margenHa, incompleto };
+}
+
+// ── Motor de cálculo de líneas de margen ─────────────────────────────────────
+//
+// ciclo: { lote_id, cultivo, campania, hectareas, fecha_inicio, fecha_fin }
+// trabajos: lista de trabajos del ciclo (con trabajo_insumos, trabajo_maquinaria, trabajo_contratista)
+// liquidaciones: registros de liquidaciones_granos
+// precios: registros de margen_precios (tipo='estimado', campania, cultivo, precio_ars_tn o precio_usd_tn)
+// tarifas: registros de tarifas_trabajos
+// opts: { tcUsd }
+//
+// Devuelve: { lineas, estado, kgCosecha, sinPrecioEstimado }
+//   estado: 'en_curso' | 'con_datos' | 'incompleto'
+//   lineas: [{ id_ref, origen, tipo, rubro, concepto, cantidad, unidad,
+//              monto_ars, monto_usd, monto_ars_calc, monto_usd_calc,
+//              tc_estimado, es_estimado, ajustada, excluida, nota }]
+
+function mgCalcularLineasCiclo(ciclo, trabajos, liquidaciones, precios, tarifas, opts) {
+  const tcUsd  = (opts && opts.tcUsd) || null;
+  const ha     = ciclo.hectareas || 0;
+  const camp   = mgNormalizarCampania(ciclo.campania);
+  const cultN  = mgNormalizarCultivo(ciclo.cultivo);
+  const lineas = [];
+  let sinPrecioEstimado = false;
+
+  // ── A) Ingresos de granos ─────────────────────────────────────────────────
+  const cosechas = (trabajos || []).filter(t => t.tipo_labor === 'cosecha' && t.rendimiento > 0);
+  const kgCosecha = cosechas.reduce((s, t) => s + ((t.rendimiento || 0) * (t.hectareas || ha)), 0);
+
+  if (kgCosecha > 0) {
+    const { kgVendidos, kgSinVender, precioRealKg } = mgDistribuirGrano(kgCosecha, liquidaciones, ciclo.cultivo, camp);
+
+    if (kgVendidos > 0 && precioRealKg != null) {
+      const montoArs = kgVendidos * precioRealKg;
+      lineas.push({
+        id_ref: 'granos_vendidos', origen: 'calculado', tipo: 'ingreso', rubro: 'granos',
+        concepto: `${ciclo.cultivo} vendido`, cantidad: kgVendidos, unidad: 'kg',
+        precio_unitario: precioRealKg,
+        ...mgMontosLinea(montoArs, null, tcUsd),
+        es_estimado: false, ajustada: false, excluida: false, nota: null,
+      });
+    }
+
+    if (kgSinVender > 0) {
+      const precEst = _mgBuscarPrecioEstimado(precios, ciclo.cultivo, camp);
+      const montoArs = precEst != null ? kgSinVender * precEst : null;
+      if (precEst == null) sinPrecioEstimado = true;
+      lineas.push({
+        id_ref: 'granos_sin_vender', origen: 'calculado', tipo: 'ingreso', rubro: 'granos',
+        concepto: `${ciclo.cultivo} sin vender`, cantidad: kgSinVender, unidad: 'kg',
+        precio_unitario: precEst,
+        ...mgMontosLinea(montoArs, null, tcUsd),
+        es_estimado: true, ajustada: false, excluida: false,
+        nota: precEst == null ? `Falta precio estimado de ${ciclo.cultivo} ${camp}` : null,
+      });
+    }
+  }
+
+  // ── B) Costos de insumos ──────────────────────────────────────────────────
+  const insumosVisto = new Set();
+  (trabajos || []).forEach(t => {
+    (t.trabajo_insumos || []).forEach(ins => {
+      const key = `${t.id}|${ins.insumo}`;
+      if (insumosVisto.has(key)) return;
+      insumosVisto.add(key);
+      const montoArs = ins.costo_total != null ? ins.costo_total : null;
+      lineas.push({
+        id_ref: `ins_${t.id}_${ins.insumo}`, origen: 'calculado', tipo: 'costo',
+        rubro: _mgRubroInsumo(ins.insumo),
+        concepto: ins.insumo, cantidad: ins.cantidad, unidad: null,
+        precio_unitario: null,
+        ...mgMontosLinea(montoArs, null, tcUsd),
+        es_estimado: false, ajustada: false, excluida: false,
+        nota: montoArs == null ? 'Sin precio' : null,
+      });
+    });
+  });
+
+  // ── C) Labores propias (con maquinaria propia, no contratista) ────────────
+  // Agrupar por tipo_labor para mostrar una línea por tipo con cantidad de pasadas
+  const laboresPropias = (trabajos || []).filter(t =>
+    (t.trabajo_maquinaria && t.trabajo_maquinaria.length > 0) &&
+    !(t.trabajo_contratista && t.trabajo_contratista.length > 0)
+  );
+  const porTipoLabor = {};
+  laboresPropias.forEach(t => {
+    const tipo = t.tipo_labor;
+    if (!porTipoLabor[tipo]) porTipoLabor[tipo] = { pasadas: 0, haTotal: 0, tarifaHa: null, trabajos: [] };
+    porTipoLabor[tipo].pasadas++;
+    porTipoLabor[tipo].haTotal += (t.hectareas || ha);
+    // Tarifa: del trabajo, o de tarifas_trabajos
+    if (t.tarifa_ha) {
+      porTipoLabor[tipo].tarifaHa = t.tarifa_ha;
+    } else if (!porTipoLabor[tipo].tarifaHa) {
+      const tar = (tarifas || []).find(r => (r.tipo || '').toLowerCase() === tipo.toLowerCase());
+      if (tar) porTipoLabor[tipo].tarifaHa = tar.tarifa_ha;
+    }
+    porTipoLabor[tipo].trabajos.push(t);
+  });
+
+  Object.entries(porTipoLabor).forEach(([tipo, g]) => {
+    const montoArs = g.tarifaHa != null ? g.haTotal * g.tarifaHa : null;
+    lineas.push({
+      id_ref: `labor_${tipo}`, origen: 'calculado', tipo: 'costo', rubro: 'labores',
+      concepto: `${tipo} (${g.pasadas} pasada${g.pasadas > 1 ? 's' : ''})`,
+      cantidad: g.haTotal, unidad: 'ha', precio_unitario: g.tarifaHa,
+      costo_real: null, // mgCostoRealLabor: siempre null en Fase B
+      ...mgMontosLinea(montoArs, null, tcUsd),
+      es_estimado: false, ajustada: false, excluida: false,
+      nota: montoArs == null ? 'Sin tarifa de referencia' : null,
+    });
+  });
+
+  // ── D) Contratistas ───────────────────────────────────────────────────────
+  (trabajos || []).forEach(t => {
+    (t.trabajo_contratista || []).forEach(con => {
+      const montoArs = con.costo != null ? con.costo : null;
+      const nombre = con.partes?.nombre || 'Contratista';
+      lineas.push({
+        id_ref: `contra_${t.id}`, origen: 'calculado', tipo: 'costo', rubro: 'contratistas',
+        concepto: `${t.tipo_labor} — ${nombre}`, cantidad: t.hectareas || ha, unidad: 'ha',
+        precio_unitario: null,
+        ...mgMontosLinea(montoArs, null, tcUsd),
+        es_estimado: false, ajustada: false, excluida: false, nota: null,
+      });
+    });
+  });
+
+  // ── E) Estado del ciclo ───────────────────────────────────────────────────
+  const tieneCosecha = cosechas.length > 0;
+  const estado = !tieneCosecha ? 'en_curso'
+    : (sinPrecioEstimado || lineas.some(l => l.monto_ars == null && !l.excluida)) ? 'incompleto'
+    : 'con_datos';
+
+  return { lineas, estado, kgCosecha, sinPrecioEstimado };
+}
+
+// Busca precio estimado en margen_precios. Devuelve $/kg o null.
+function _mgBuscarPrecioEstimado(precios, cultivo, campania) {
+  const cultN = mgNormalizarCultivo(cultivo);
+  const campN = mgNormalizarCampania(campania);
+  const r = (precios || []).find(p =>
+    p.tipo === 'estimado' &&
+    mgNormalizarCultivo(p.cultivo || p.grano || '') === cultN &&
+    mgNormalizarCampania(p.campania) === campN
+  );
+  if (!r) return null;
+  // precio_ars_tn o precio_usd_tn * tc — usamos precio_ars si existe
+  if (r.precio_ars_tn) return r.precio_ars_tn / 1000;
+  if (r.precio_tn)     return r.precio_tn     / 1000; // alias legacy
+  return null;
+}
+
+// Infiere el rubro de un insumo por su nombre.
+function _mgRubroInsumo(nombre) {
+  if (!nombre) return 'otros';
+  const n = nombre.toLowerCase();
+  if (/semilla|soja|trigo|maiz|girasol|sorgo/.test(n)) return 'semilla';
+  if (/herbicida|glifosato|atrazina|2,4-d/.test(n))    return 'herbicida';
+  if (/fungicida|epoxiconazol|trifloxistrobin/.test(n)) return 'fungicida';
+  if (/insecticida|clorpirifos|lambda/.test(n))         return 'insecticida';
+  if (/fertilizante|urea|fosfato|sulfato|nitro/.test(n)) return 'fertilizante';
+  return 'otros';
 }
 
 // ── Ajuste de línea ───────────────────────────────────────────────────────────
@@ -440,7 +631,9 @@ if (typeof module !== 'undefined') {
     mgPasadasPorLabor, mgAgruparCiclos,
     mgPrecioGranoPonderado, mgDistribuirGrano,
     mgImplantacionPorCampania, mgRedistribuirImplantacion,
-    mgCalcularMargen, mgAjustarLinea, mgRecalcularLinea,
+    mgCalcularMargen, mgCalcularLineasCiclo, mgCostoRealLabor,
+    mgAjustarLinea, mgRecalcularLinea,
+    mgArsAUsd, mgMontosLinea,
     mgDiasEnCampania, mgDiasTemporada, mgCostoAlquilerCiclo,
     mgNombreCanonCampo,
   };

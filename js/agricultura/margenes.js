@@ -868,9 +868,21 @@ async function mgAsignarTrabajo(id) {
 
 // ── ABM de ciclos ─────────────────────────────────────────────────────────────
 
+let _mgFichaTab = 'tecnica'; // 'tecnica' | 'margen'
+let _mgMargenLineas = [];   // líneas del margen abierto (con ediciones pendientes)
+let _mgMargenData   = null; // registro de margenes_lote cargado
+let _mgTcUsd        = null; // TC de referencia (localStorage)
+let _mgMoneda       = 'ARS'; // selector de moneda
+
 function mgAbrirFichaCiclo(id) {
   _mgCicloFicha = _mgCiclos.find(c => c.id === id) || null;
   if (!_mgCicloFicha) return;
+  _mgFichaTab = 'tecnica';
+  _mgRenderFichaCiclo();
+}
+
+function mgCambiarFichaTab(tab) {
+  _mgFichaTab = tab;
   _mgRenderFichaCiclo();
 }
 
@@ -879,6 +891,40 @@ function _mgRenderFichaCiclo() {
   if (!cont || !_mgCicloFicha) return;
   const c    = _mgCicloFicha;
   const lote = _mgLotes.find(l => l.id === c.lote_id) || {};
+  const campoCanon = mgNombreCanonCampo(lote.campo || '');
+
+  // Cabecera con tabs
+  const headerHtml = `
+    <div style="margin-bottom:14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
+      <button class="btn-sm" onclick="_mgRenderResumen()">← Volver</button>
+      <span style="flex:1"></span>
+      <button class="btn-sm btn-outline" onclick="mgAbrirEditarCiclo('${c.id}')">✎ Editar ciclo</button>
+      <button class="btn-sm btn-outline" style="color:var(--rojo)" onclick="mgBorrarCiclo('${c.id}')">🗑 Borrar</button>
+    </div>
+    <div class="card" style="margin-bottom:14px">
+      <div class="card-body">
+        <div style="display:flex;gap:24px;flex-wrap:wrap;font-size:13px">
+          <div><span style="color:var(--texto-suave)">Campo</span><br><strong>${_esc(campoCanon || '—')}</strong></div>
+          <div><span style="color:var(--texto-suave)">Lote</span><br><strong>${_esc(lote.lote  || '—')}</strong></div>
+          <div><span style="color:var(--texto-suave)">Cultivo</span><br><strong>${_esc(c.cultivo)}</strong></div>
+          <div><span style="color:var(--texto-suave)">Campaña</span><br><strong>${_esc(c.campania)}</strong></div>
+          <div><span style="color:var(--texto-suave)">Ha</span><br><strong>${c.hectareas ? fmtNum(c.hectareas) : '—'}</strong></div>
+          <div><span style="color:var(--texto-suave)">Estado</span><br><strong>${_esc(c.estado || '—')}</strong></div>
+        </div>
+      </div>
+    </div>
+    <div style="display:flex;gap:0;margin-bottom:14px;border-bottom:2px solid var(--gris-borde)">
+      <button onclick="mgCambiarFichaTab('tecnica')" style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;border-bottom:${_mgFichaTab==='tecnica'?'3px solid var(--bordo);font-weight:600':'none'};margin-bottom:-2px">📋 Ficha técnica</button>
+      <button onclick="mgCambiarFichaTab('margen')"  style="padding:8px 16px;border:none;background:none;cursor:pointer;font-size:13px;border-bottom:${_mgFichaTab==='margen' ?'3px solid var(--bordo);font-weight:600':'none'};margin-bottom:-2px">💰 Margen bruto</button>
+    </div>
+  `;
+
+  if (_mgFichaTab === 'margen') {
+    _mgRenderTabMargen(cont, c, lote, headerHtml);
+    return;
+  }
+
+  // ── Tab técnica ───────────────────────────────────────────────────────────
 
   // Trabajos del ciclo: por lote_id; para plurianual todos los trabajos del lote con ese cultivo
   const cultNorm = mgNormalizarCultivo(c.cultivo);
@@ -939,26 +985,13 @@ function _mgRenderFichaCiclo() {
     `<div style="display:inline-block;margin-right:12px;font-size:12px"><strong>${n}</strong> ${_esc(tipo)}</div>`
   ).join('');
 
-  cont.innerHTML = `
-    <div style="margin-bottom:14px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-      <button class="btn-sm" onclick="_mgRenderResumen()">← Volver</button>
-      <span style="flex:1"></span>
-      <button class="btn-sm btn-outline" onclick="mgAbrirEditarCiclo('${c.id}')">✎ Editar ciclo</button>
-      <button class="btn-sm btn-outline" style="color:var(--rojo)" onclick="mgBorrarCiclo('${c.id}')">🗑 Borrar</button>
-    </div>
-
+  cont.innerHTML = headerHtml + `
     <div class="card" style="margin-bottom:14px">
       <div class="card-body">
         <div style="display:flex;gap:24px;flex-wrap:wrap;font-size:13px">
-          <div><span style="color:var(--texto-suave)">Campo</span><br><strong>${_esc(lote.campo || '—')}</strong></div>
-          <div><span style="color:var(--texto-suave)">Lote</span><br><strong>${_esc(lote.lote  || '—')}</strong></div>
-          <div><span style="color:var(--texto-suave)">Cultivo</span><br><strong>${_esc(c.cultivo)}</strong></div>
-          <div><span style="color:var(--texto-suave)">Campaña</span><br><strong>${_esc(c.campania)}</strong></div>
-          <div><span style="color:var(--texto-suave)">Hectáreas</span><br><strong>${c.hectareas ? fmtNum(c.hectareas) : '—'}</strong></div>
           <div><span style="color:var(--texto-suave)">Siembra</span><br><strong>${c.fecha_inicio || '—'}</strong></div>
           <div><span style="color:var(--texto-suave)">Cosecha</span><br><strong>${c.fecha_fin || 'Abierto'}</strong></div>
           ${duracion != null ? `<div><span style="color:var(--texto-suave)">Duración</span><br><strong>${duracion} días</strong></div>` : ''}
-          <div><span style="color:var(--texto-suave)">Estado</span><br><strong>${_esc(c.estado || '—')}</strong></div>
           ${c.plurianual ? `<div><span style="color:var(--texto-suave)">Vida útil</span><br><strong>${c.vida_util_campanias ? c.vida_util_campanias + ' camp.' : 'Permanente'}</strong></div>` : ''}
         </div>
         ${pasadasHtml ? `<div style="margin-top:10px;padding-top:10px;border-top:1px solid var(--gris-borde)">${pasadasHtml}</div>` : ''}
@@ -978,8 +1011,7 @@ function _mgRenderFichaCiclo() {
           <tbody>${filasLabores}</tbody>
         </table></div>
         <p style="font-size:11px;color:var(--texto-suave);margin-top:6px">
-          Costo real: <code>cobro_total_pesos</code> de <code>trabajo_maquinaria</code>
-          (disponible solo para trabajos cobrados a tercero en el módulo Trabajos).
+          Costo real: disponible en Fase C (vía <code>trabajos_agricolas.extras</code>).
         </p>` : '<div style="font-size:13px;color:var(--texto-suave)">Sin labores registradas para este ciclo.</div>'}
       </div>
     </div>
@@ -995,6 +1027,502 @@ function _mgRenderFichaCiclo() {
       </div>
     </div>` : ''}
   `;
+}
+
+// ── Tab Margen bruto ──────────────────────────────────────────────────────────
+
+async function _mgRenderTabMargen(cont, ciclo, lote, headerHtml) {
+  cont.innerHTML = headerHtml + '<div id="mg-margen-cont" style="padding:4px 0"><div style="padding:24px;text-align:center;color:var(--texto-suave);font-size:13px">Cargando margen…</div></div>';
+  const mc = document.getElementById('mg-margen-cont');
+
+  // Leer TC de localStorage
+  _mgTcUsd = parseFloat(localStorage.getItem('tc_dolar')) || null;
+
+  // Cargar datos: margenes_lote del ciclo + liquidaciones + precios estimados + tarifas
+  const [margenRows, liquidaciones, precios, tarifas] = await Promise.all([
+    sb('GET', 'margenes_lote', '', `?ciclo_id=eq.${ciclo.id}&order=created_at.desc&limit=1`) || [],
+    sb('GET', 'liquidaciones_granos', '', `?campania=eq.${encodeURIComponent(ciclo.campania)}&order=fecha.asc`) || [],
+    sb('GET', 'margen_precios', '', `?campania=eq.${encodeURIComponent(ciclo.campania)}&tipo=eq.estimado`) || [],
+    sb('GET', 'tarifas_trabajos', '', '') || [],
+  ]);
+  _mgMargenData = margenRows[0] || null;
+
+  // Si hay margen guardado, cargar sus líneas
+  let lineasGuardadas = [];
+  if (_mgMargenData) {
+    lineasGuardadas = await sb('GET', 'margen_lineas', '', `?margen_id=eq.${_mgMargenData.id}&order=orden.asc`) || [];
+  }
+
+  // Calcular líneas desde cero
+  const trabajosCiclo = _mgTrabajos.filter(t => {
+    if (t.lote_id !== ciclo.lote_id) return false;
+    const cultNorm = mgNormalizarCultivo(ciclo.cultivo);
+    if (mgNormalizarCultivo(t.cultivo) !== cultNorm) return false;
+    if (ciclo.plurianual) return true;
+    return mgNormalizarCampania(t.campania) === mgNormalizarCampania(ciclo.campania);
+  });
+  const { lineas: lineasCalc, estado, kgCosecha, sinPrecioEstimado } =
+    mgCalcularLineasCiclo(ciclo, trabajosCiclo, liquidaciones || [], precios || [], tarifas || [], { tcUsd: _mgTcUsd });
+
+  // Mezclar con líneas guardadas: respetar ajustes y manuales
+  _mgMargenLineas = _mgMergeLineas(lineasCalc, lineasGuardadas);
+
+  _mgRenderMargenContenido(mc, ciclo, lote, estado, kgCosecha, sinPrecioEstimado);
+}
+
+// Mezcla líneas calculadas con líneas guardadas (respeta ajustes y manuales)
+function _mgMergeLineas(lineasCalc, lineasGuardadas) {
+  if (!lineasGuardadas.length) return lineasCalc.map((l, i) => ({ ...l, _idx: i }));
+  const guardMap = Object.fromEntries(lineasGuardadas.map(l => [l.id_ref, l]));
+  const result = lineasCalc.map((l, i) => {
+    const g = guardMap[l.id_ref];
+    if (!g) return { ...l, _idx: i };
+    return {
+      ...l, _idx: i,
+      monto_ars: g.ajustada ? g.monto_ars : l.monto_ars,
+      monto_usd: g.ajustada ? g.monto_usd : l.monto_usd,
+      monto_ars_calc: l.monto_ars,
+      monto_usd_calc: l.monto_usd,
+      ajustada: g.ajustada || false,
+      excluida: g.excluida || false,
+      nota: g.nota || l.nota,
+    };
+  });
+  // Agregar líneas manuales guardadas que no están en lineasCalc
+  lineasGuardadas.filter(g => g.origen === 'manual').forEach((g, i) => {
+    result.push({ ...g, _idx: result.length });
+  });
+  return result;
+}
+
+function _mgRenderMargenContenido(mc, ciclo, lote, estado, kgCosecha, sinPrecioEstimado) {
+  const ha = ciclo.hectareas || 1;
+  const { ingreso, costo, margen, margenHa, incompleto } = mgCalcularMargen(_mgMargenLineas, ha);
+  const cerrado = _mgMargenData?.estado === 'cerrado';
+  const enCurso = estado === 'en_curso';
+
+  const estadoBadge = cerrado
+    ? '<span class="badge badge-verde">Cerrado</span>'
+    : enCurso
+      ? '<span class="badge badge-celeste">En curso</span>'
+      : incompleto
+        ? '<span class="badge" style="background:#ffc107;color:#000">Incompleto</span>'
+        : '<span class="badge badge-celeste">Con datos</span>';
+
+  const moneda = _mgMoneda;
+  const mFmt = (ars, usd) => moneda === 'USD'
+    ? (usd != null ? fmtMonto(usd, 'USD') : '<span style="color:var(--texto-suave)">—</span>')
+    : fmtMonto(ars || 0, 'ARS');
+
+  // Tarjetas resumen
+  const tarjetasHtml = enCurso
+    ? `<div style="padding:12px;background:var(--fondo-alt,#f9f9f9);border-radius:8px;font-size:13px;color:var(--texto-suave)">
+         Ciclo en curso — sin cosecha registrada. Se muestran los costos acumulados. El margen se calculará al registrar la cosecha.
+       </div>`
+    : `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:12px;margin-bottom:14px">
+        <div class="card" style="padding:12px;text-align:center">
+          <div style="font-size:11px;color:var(--texto-suave)">Margen bruto</div>
+          <div style="font-size:18px;font-weight:700;color:${margen >= 0 ? 'var(--verde)' : 'var(--rojo)'}">${mFmt(margen, margen / (_mgTcUsd || 1))}</div>
+        </div>
+        <div class="card" style="padding:12px;text-align:center">
+          <div style="font-size:11px;color:var(--texto-suave)">Margen / ha</div>
+          <div style="font-size:18px;font-weight:700">${margenHa != null ? mFmt(margenHa, margenHa / (_mgTcUsd || 1)) : '—'}</div>
+        </div>
+        <div class="card" style="padding:12px;text-align:center">
+          <div style="font-size:11px;color:var(--texto-suave)">Ingresos</div>
+          <div style="font-size:16px;font-weight:600">${mFmt(ingreso, ingreso / (_mgTcUsd || 1))}</div>
+        </div>
+        <div class="card" style="padding:12px;text-align:center">
+          <div style="font-size:11px;color:var(--texto-suave)">Costos</div>
+          <div style="font-size:16px;font-weight:600">${mFmt(costo, costo / (_mgTcUsd || 1))}</div>
+        </div>
+      </div>`;
+
+  // Tabla de líneas
+  const lineasHtml = _mgMargenLineas.map((l, i) => {
+    if (l.excluida) {
+      return `<tr style="opacity:0.4;text-decoration:line-through">
+        <td>${_esc(l.rubro||'')}</td><td colspan="3">${_esc(l.concepto||'')}</td>
+        <td colspan="2" style="text-align:right"><em>excluida</em></td>
+        <td><button class="btn-sm" onclick="mgRestaurarLinea(${i})">↩</button></td>
+      </tr>`;
+    }
+    const montoFmt = l.monto_ars != null ? mFmt(l.monto_ars, l.monto_usd) : '<span style="color:var(--rojo)">Sin precio</span>';
+    const ajusteTag = l.ajustada
+      ? `<span style="font-size:10px;color:var(--bordo)" title="Calculado: ${fmtMonto(l.monto_ars_calc||0,'ARS')}">ajustada</span>`
+      : (l.es_estimado ? '<span style="font-size:10px;color:#e67e22">estimado</span>' : '');
+    const notaHtml = l.nota ? `<span style="font-size:10px;color:var(--rojo)"> ${_esc(l.nota)}</span>` : '';
+    const tipoStyle = l.tipo === 'ingreso' ? 'color:var(--verde)' : 'color:var(--bordo)';
+    return `<tr>
+      <td style="font-size:11px">${_esc(l.rubro||'')}</td>
+      <td>${_esc(l.concepto||'')} ${ajusteTag} ${notaHtml}</td>
+      <td style="text-align:right;font-size:11px">${l.cantidad != null ? fmtNum(l.cantidad) + (l.unidad ? ' '+l.unidad : '') : '—'}</td>
+      <td style="text-align:right;font-size:11px">${l.precio_unitario != null ? fmtMonto(l.precio_unitario,'ARS')+'/kg' : '—'}</td>
+      <td style="text-align:right;font-weight:600;${tipoStyle}">${montoFmt}</td>
+      <td style="text-align:right;font-size:11px">${l.tc_estimado ? '<span style="color:var(--texto-suave)" title="TC estimado">~TC</span>' : ''}</td>
+      ${!cerrado ? `<td style="white-space:nowrap">
+        <button class="btn-sm" onclick="mgEditarLinea(${i})" title="Editar">✎</button>
+        <button class="btn-sm" onclick="mgExcluirLinea(${i})" title="Excluir" style="color:var(--texto-suave)">✕</button>
+        ${l.ajustada ? `<button class="btn-sm" onclick="mgRestaurarLinea(${i})" title="Restaurar">↩</button>` : ''}
+      </td>` : '<td></td>'}
+    </tr>`;
+  }).join('');
+
+  const tcInfo = _mgTcUsd
+    ? `<span style="font-size:11px;color:var(--texto-suave)">TC ref: $${fmtNum(_mgTcUsd)}</span>`
+    : `<span style="font-size:11px;color:var(--rojo)">Sin TC — guardá el TC en localStorage ("tc_dolar") para ver USD</span>`;
+
+  mc.innerHTML = `
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:12px">
+      ${estadoBadge}
+      <select onchange="_mgMoneda=this.value;_mgRenderMargenContenido(document.getElementById('mg-margen-cont'),_mgCicloFicha,{},_mgFichaTab,0,false)" style="padding:4px 8px;border:1px solid var(--gris-borde);border-radius:5px;font-size:12px">
+        <option value="ARS"${moneda==='ARS'?' selected':''}>Pesos</option>
+        <option value="USD"${moneda==='USD'?' selected':''}>Dólares</option>
+      </select>
+      ${tcInfo}
+      <span style="flex:1"></span>
+      ${!cerrado ? `
+        <button class="btn-sm" onclick="mgRecalcularMargen()">↻ Recalcular</button>
+        <button class="btn-sm btn-outline" onclick="mgAgregarLineaManual()">+ Línea</button>
+        <button class="btn-sm btn-primary" onclick="mgGuardarMargen()">💾 Guardar</button>
+        <button class="btn-sm" onclick="mgCerrarMargen()" style="background:var(--verde);color:#fff">✓ Cerrar y guardar</button>
+      ` : `
+        <button class="btn-sm btn-outline" onclick="mgReabrirMargen()">Reabrir</button>
+      `}
+    </div>
+
+    ${sinPrecioEstimado ? `<div style="padding:8px 12px;background:#fff3cd;border-radius:6px;font-size:12px;border:1px solid #ffc107;margin-bottom:10px">⚠ Faltan precios estimados. <a href="#" onclick="mgAbrirPreciosEstimados();return false">Cargar precios</a></div>` : ''}
+
+    ${tarjetasHtml}
+
+    <div class="card">
+      <div class="card-header" style="display:flex;justify-content:space-between;align-items:center">
+        <h3>Líneas del margen</h3>
+        <span style="font-size:11px;color:var(--texto-suave)">${kgCosecha ? fmtNum(kgCosecha) + ' kg cosechados' : ''}</span>
+      </div>
+      <div class="card-body">
+        <div class="table-wrap"><table>
+          <thead><tr>
+            <th>Rubro</th><th>Concepto</th>
+            <th style="text-align:right">Cantidad</th>
+            <th style="text-align:right">P. unit.</th>
+            <th style="text-align:right">Monto (${moneda})</th>
+            <th></th><th></th>
+          </tr></thead>
+          <tbody>${lineasHtml || '<tr><td colspan="7" style="text-align:center;color:var(--texto-suave)">Sin líneas. Calculá para generarlas.</td></tr>'}</tbody>
+        </table></div>
+      </div>
+    </div>
+  `;
+}
+
+function mgExcluirLinea(idx) {
+  if (!_mgMargenLineas[idx]) return;
+  _mgMargenLineas[idx] = { ..._mgMargenLineas[idx], excluida: true };
+  _mgRenderMargenContenido(document.getElementById('mg-margen-cont'), _mgCicloFicha, {}, 'margen', 0, false);
+}
+
+function mgRestaurarLinea(idx) {
+  if (!_mgMargenLineas[idx]) return;
+  const l = _mgMargenLineas[idx];
+  _mgMargenLineas[idx] = { ...l, excluida: false, ajustada: false,
+    monto_ars: l.monto_ars_calc ?? l.monto_ars, monto_usd: l.monto_usd_calc ?? l.monto_usd };
+  _mgRenderMargenContenido(document.getElementById('mg-margen-cont'), _mgCicloFicha, {}, 'margen', 0, false);
+}
+
+function mgEditarLinea(idx) {
+  const l = _mgMargenLineas[idx];
+  if (!l) return;
+  _mgCrearModal();
+  const m = document.getElementById('mg-modal');
+  m.innerHTML = `
+    <div style="padding:20px;min-width:320px">
+      <h3 style="margin:0 0 14px">Editar línea</h3>
+      <div style="font-size:13px;margin-bottom:10px;color:var(--texto-suave)">${_esc(l.concepto)}</div>
+      ${l.monto_ars_calc != null ? `<div style="font-size:11px;margin-bottom:8px">Calculado: ${fmtMonto(l.monto_ars_calc,'ARS')}</div>` : ''}
+      <label style="font-size:12px">Monto ARS</label>
+      <input id="mg-ed-ars" type="number" value="${l.monto_ars ?? ''}" style="width:100%;padding:6px;margin-bottom:8px;border:1px solid var(--gris-borde);border-radius:5px">
+      <label style="font-size:12px">Nota (opcional)</label>
+      <input id="mg-ed-nota" value="${_esc(l.nota || '')}" style="width:100%;padding:6px;margin-bottom:14px;border:1px solid var(--gris-borde);border-radius:5px">
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button class="btn-sm" onclick="cerrarModalGeneric()">Cancelar</button>
+        <button class="btn-sm btn-primary" onclick="mgConfirmarEditarLinea(${idx})">Guardar</button>
+      </div>
+    </div>`;
+  document.getElementById('mg-modal-overlay').style.display = 'flex';
+}
+
+function mgConfirmarEditarLinea(idx) {
+  const ars  = parseFloat(document.getElementById('mg-ed-ars')?.value);
+  const nota = document.getElementById('mg-ed-nota')?.value || null;
+  if (isNaN(ars)) { toast('Ingresá un monto válido'); return; }
+  _mgMargenLineas[idx] = mgAjustarLinea(_mgMargenLineas[idx], ars, nota);
+  cerrarModalGeneric();
+  _mgRenderMargenContenido(document.getElementById('mg-margen-cont'), _mgCicloFicha, {}, 'margen', 0, false);
+}
+
+function mgAgregarLineaManual() {
+  _mgCrearModal();
+  const m = document.getElementById('mg-modal');
+  m.innerHTML = `
+    <div style="padding:20px;min-width:320px">
+      <h3 style="margin:0 0 14px">Agregar línea manual</h3>
+      <label style="font-size:12px">Tipo</label>
+      <select id="mg-mn-tipo" style="width:100%;padding:6px;margin-bottom:8px;border:1px solid var(--gris-borde);border-radius:5px">
+        <option value="ingreso">Ingreso</option>
+        <option value="costo">Costo</option>
+      </select>
+      <label style="font-size:12px">Rubro</label>
+      <input id="mg-mn-rubro" placeholder="ej: alquiler" style="width:100%;padding:6px;margin-bottom:8px;border:1px solid var(--gris-borde);border-radius:5px">
+      <label style="font-size:12px">Concepto</label>
+      <input id="mg-mn-concepto" placeholder="descripción libre" style="width:100%;padding:6px;margin-bottom:8px;border:1px solid var(--gris-borde);border-radius:5px">
+      <label style="font-size:12px">Monto ARS</label>
+      <input id="mg-mn-ars" type="number" style="width:100%;padding:6px;margin-bottom:8px;border:1px solid var(--gris-borde);border-radius:5px">
+      <label style="font-size:12px">Nota</label>
+      <input id="mg-mn-nota" style="width:100%;padding:6px;margin-bottom:14px;border:1px solid var(--gris-borde);border-radius:5px">
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button class="btn-sm" onclick="cerrarModalGeneric()">Cancelar</button>
+        <button class="btn-sm btn-primary" onclick="mgConfirmarLineaManual()">Agregar</button>
+      </div>
+    </div>`;
+  document.getElementById('mg-modal-overlay').style.display = 'flex';
+}
+
+function mgConfirmarLineaManual() {
+  const tipo     = document.getElementById('mg-mn-tipo')?.value;
+  const rubro    = document.getElementById('mg-mn-rubro')?.value.trim();
+  const concepto = document.getElementById('mg-mn-concepto')?.value.trim();
+  const ars      = parseFloat(document.getElementById('mg-mn-ars')?.value);
+  const nota     = document.getElementById('mg-mn-nota')?.value.trim() || null;
+  if (!concepto || isNaN(ars)) { toast('Completá concepto y monto'); return; }
+  _mgMargenLineas.push({
+    id_ref: `manual_${Date.now()}`, origen: 'manual', tipo, rubro: rubro || tipo,
+    concepto, cantidad: null, unidad: null, precio_unitario: null,
+    monto_ars: ars, monto_usd: _mgTcUsd ? ars / _mgTcUsd : null,
+    monto_ars_calc: null, monto_usd_calc: null,
+    tc_estimado: !_mgTcUsd, es_estimado: false, ajustada: false, excluida: false, nota,
+    _idx: _mgMargenLineas.length,
+  });
+  cerrarModalGeneric();
+  _mgRenderMargenContenido(document.getElementById('mg-margen-cont'), _mgCicloFicha, {}, 'margen', 0, false);
+}
+
+async function mgRecalcularMargen() {
+  // Recargar datos y recalcular, respetando ajustes
+  const ciclo = _mgCicloFicha;
+  const mc = document.getElementById('mg-margen-cont');
+  if (!mc || !ciclo) return;
+  mc.innerHTML = '<div style="padding:16px;color:var(--texto-suave);font-size:13px">Recalculando…</div>';
+  const [liquidaciones, precios, tarifas] = await Promise.all([
+    sb('GET', 'liquidaciones_granos', '', `?campania=eq.${encodeURIComponent(ciclo.campania)}&order=fecha.asc`) || [],
+    sb('GET', 'margen_precios', '', `?campania=eq.${encodeURIComponent(ciclo.campania)}&tipo=eq.estimado`) || [],
+    sb('GET', 'tarifas_trabajos', '', '') || [],
+  ]);
+  const trabajosCiclo = _mgTrabajos.filter(t => {
+    if (t.lote_id !== ciclo.lote_id) return false;
+    if (mgNormalizarCultivo(t.cultivo) !== mgNormalizarCultivo(ciclo.cultivo)) return false;
+    if (ciclo.plurianual) return true;
+    return mgNormalizarCampania(t.campania) === mgNormalizarCampania(ciclo.campania);
+  });
+  const { lineas: lineasCalc, estado, kgCosecha, sinPrecioEstimado } =
+    mgCalcularLineasCiclo(ciclo, trabajosCiclo, liquidaciones || [], precios || [], tarifas || [], { tcUsd: _mgTcUsd });
+
+  // Recalcular respetando ajustes
+  const lineasActualizadas = _mgMergeLineas(lineasCalc, _mgMargenLineas.map((l, i) => ({ ...l, id_ref: l.id_ref })));
+  const cambios = [];
+  lineasActualizadas.forEach((l, i) => {
+    const prev = _mgMargenLineas.find(p => p.id_ref === l.id_ref);
+    if (prev && !prev.ajustada && prev.monto_ars_calc != null && Math.abs((l.monto_ars||0) - (prev.monto_ars||0)) > 0.5) {
+      cambios.push(`${l.concepto}: ${fmtMonto(prev.monto_ars||0,'ARS')} → ${fmtMonto(l.monto_ars||0,'ARS')}`);
+    }
+  });
+  _mgMargenLineas = lineasActualizadas;
+  if (cambios.length) toast(`Recalculado. Cambios: ${cambios.slice(0,3).join('; ')}${cambios.length>3?'…':''}`, 'var(--azul,#2980b9)');
+  else toast('Recalculado. Sin cambios en las líneas.');
+  _mgRenderMargenContenido(mc, ciclo, {}, estado, kgCosecha, sinPrecioEstimado);
+}
+
+async function mgGuardarMargen() {
+  const ciclo = _mgCicloFicha;
+  if (!ciclo || !_mgMargenLineas.length) { toast('Calculá primero el margen'); return; }
+  const ha = ciclo.hectareas || 1;
+  const { ingreso, costo, margen, margenHa } = mgCalcularMargen(_mgMargenLineas, ha);
+  const tcUsd = _mgTcUsd || null;
+
+  const payload = {
+    ciclo_id:   ciclo.id,
+    lote_id:    ciclo.lote_id,
+    campania:   ciclo.campania,
+    cultivo:    ciclo.cultivo,
+    hectareas:  ciclo.hectareas,
+    ingreso_ars: ingreso,
+    costo_ars:   costo,
+    margen_ars:  margen,
+    margen_ha_ars: margenHa,
+    ingreso_usd: tcUsd ? ingreso / tcUsd : null,
+    margen_usd:  tcUsd ? margen  / tcUsd : null,
+    margen_ha_usd: tcUsd ? margenHa / tcUsd : null,
+    tc_usd:     tcUsd,
+    estado:     'borrador',
+  };
+
+  let margenId;
+  if (_mgMargenData) {
+    await sb('PATCH', 'margenes_lote', payload, `?id=eq.${_mgMargenData.id}`);
+    margenId = _mgMargenData.id;
+  } else {
+    const r = await sb('POST', 'margenes_lote', payload);
+    margenId = r?.[0]?.id || r?.id;
+    if (!margenId) { toast('Error al guardar margen', 'var(--rojo)'); return; }
+  }
+
+  // Guardar líneas: borrar las anteriores y reinsertar
+  await sb('DELETE', 'margen_lineas', null, `?margen_id=eq.${margenId}`);
+  for (let i = 0; i < _mgMargenLineas.length; i++) {
+    const l = _mgMargenLineas[i];
+    await sb('POST', 'margen_lineas', {
+      margen_id:      margenId,
+      orden:          i,
+      id_ref:         l.id_ref,
+      origen:         l.origen || 'calculado',
+      tipo:           l.tipo,
+      rubro:          l.rubro,
+      concepto:       l.concepto,
+      cantidad:       l.cantidad,
+      unidad:         l.unidad,
+      precio_unitario: l.precio_unitario,
+      monto_ars:       l.monto_ars,
+      monto_usd:       l.monto_usd,
+      monto_ars_calc:  l.monto_ars_calc,
+      monto_usd_calc:  l.monto_usd_calc,
+      tc_estimado:     l.tc_estimado || false,
+      es_estimado:     l.es_estimado || false,
+      ajustada:        l.ajustada   || false,
+      excluida:        l.excluida   || false,
+      nota:            l.nota,
+    });
+  }
+  _mgMargenData = { ...(await sb('GET', 'margenes_lote', '', `?id=eq.${margenId}`)||[])[0] };
+  toast('Margen guardado');
+}
+
+async function mgCerrarMargen() {
+  await mgGuardarMargen();
+  if (!_mgMargenData) return;
+  await sb('PATCH', 'margenes_lote', { estado: 'cerrado', cerrado_at: new Date().toISOString() }, `?id=eq.${_mgMargenData.id}`);
+  _mgMargenData = { ..._mgMargenData, estado: 'cerrado' };
+  toast('Margen cerrado y guardado', 'var(--verde)');
+  _mgRenderFichaCiclo();
+}
+
+async function mgReabrirMargen() {
+  if (!_mgMargenData) return;
+  await sb('PATCH', 'margenes_lote', { estado: 'borrador', cerrado_at: null }, `?id=eq.${_mgMargenData.id}`);
+  _mgMargenData = { ..._mgMargenData, estado: 'borrador' };
+  toast('Margen reabierto');
+  _mgRenderFichaCiclo();
+}
+
+// ── Panel precios estimados ───────────────────────────────────────────────────
+
+let _mgPreciosData = [];
+let _mgPreciosCampSel = '';
+
+async function mgAbrirPreciosEstimados() {
+  const cont = document.getElementById('mg-main');
+  if (!cont) return;
+  cont.innerHTML = '<div style="padding:24px;text-align:center;color:var(--texto-suave)">Cargando precios…</div>';
+  _mgPreciosData = await sb('GET', 'margen_precios', '', '?order=campania.desc,cultivo.asc') || [];
+  _mgRenderPreciosEstimados(cont);
+}
+
+function _mgRenderPreciosEstimados(cont) {
+  const campañas = [...new Set(_mgPreciosData.map(p => p.campania))].sort().reverse();
+  if (!_mgPreciosCampSel && campañas.length) _mgPreciosCampSel = campañas[0];
+  const filtrados = _mgPreciosData.filter(p => !_mgPreciosCampSel || p.campania === _mgPreciosCampSel);
+
+  const filas = filtrados.map(p => `<tr>
+    <td>${_esc(p.campania)}</td>
+    <td>${_esc(p.cultivo || p.grano || '—')}</td>
+    <td>${_esc(p.tipo)}</td>
+    <td style="text-align:right">${p.precio_ars_tn != null ? fmtMonto(p.precio_ars_tn,'ARS')+'/tn' : '—'}</td>
+    <td style="text-align:right">${p.precio_usd_tn != null ? fmtMonto(p.precio_usd_tn,'USD')+'/tn' : '—'}</td>
+    <td>
+      <button class="btn-sm" onclick="mgEditarPrecio('${p.id}')">✎</button>
+      <button class="btn-sm" onclick="mgBorrarPrecio('${p.id}')" style="color:var(--rojo)">🗑</button>
+    </td>
+  </tr>`).join('');
+
+  const campOpts = campañas.map(c => `<option${c===_mgPreciosCampSel?' selected':''}>${_esc(c)}</option>`).join('');
+
+  cont.innerHTML = `
+    <div style="margin-bottom:14px;display:flex;gap:8px;align-items:center">
+      <button class="btn-sm" onclick="_mgRenderResumen()">← Volver</button>
+      <span style="flex:1"></span>
+      <button class="btn-sm btn-primary" onclick="mgNuevoPrecio()">+ Precio</button>
+    </div>
+    <div class="card">
+      <div class="card-header" style="display:flex;justify-content:space-between;align-items:center">
+        <h3>💲 Precios estimados</h3>
+        <select onchange="_mgPreciosCampSel=this.value;_mgRenderPreciosEstimados(document.getElementById('mg-main'))" style="padding:4px 8px;border:1px solid var(--gris-borde);border-radius:5px;font-size:12px">
+          <option value="">Todas</option>${campOpts}
+        </select>
+      </div>
+      <div class="card-body">
+        <div class="table-wrap"><table>
+          <thead><tr><th>Campaña</th><th>Cultivo</th><th>Tipo</th><th style="text-align:right">ARS/tn</th><th style="text-align:right">USD/tn</th><th></th></tr></thead>
+          <tbody>${filas || '<tr><td colspan="6" style="text-align:center;color:var(--texto-suave)">Sin precios cargados</td></tr>'}</tbody>
+        </table></div>
+      </div>
+    </div>
+  `;
+}
+
+function mgNuevoPrecio(id) {
+  const p = id ? _mgPreciosData.find(x => x.id === id) : null;
+  _mgCrearModal();
+  const m = document.getElementById('mg-modal');
+  m.innerHTML = `
+    <div style="padding:20px;min-width:300px">
+      <h3 style="margin:0 0 14px">${p ? 'Editar precio' : 'Nuevo precio estimado'}</h3>
+      <label style="font-size:12px">Campaña</label>
+      <input id="mg-pr-camp" value="${_esc(p?.campania || _mgCampSel || '')}" style="width:100%;padding:6px;margin-bottom:8px;border:1px solid var(--gris-borde);border-radius:5px">
+      <label style="font-size:12px">Cultivo</label>
+      <input id="mg-pr-cult" value="${_esc(p?.cultivo || p?.grano || '')}" placeholder="ej: Trigo" style="width:100%;padding:6px;margin-bottom:8px;border:1px solid var(--gris-borde);border-radius:5px">
+      <label style="font-size:12px">Precio ARS/tn</label>
+      <input id="mg-pr-ars" type="number" value="${p?.precio_ars_tn ?? ''}" style="width:100%;padding:6px;margin-bottom:8px;border:1px solid var(--gris-borde);border-radius:5px">
+      <label style="font-size:12px">Precio USD/tn</label>
+      <input id="mg-pr-usd" type="number" value="${p?.precio_usd_tn ?? ''}" style="width:100%;padding:6px;margin-bottom:14px;border:1px solid var(--gris-borde);border-radius:5px">
+      <div style="display:flex;gap:8px;justify-content:flex-end">
+        <button class="btn-sm" onclick="cerrarModalGeneric()">Cancelar</button>
+        <button class="btn-sm btn-primary" onclick="mgGuardarPrecio('${p?.id||''}')">Guardar</button>
+      </div>
+    </div>`;
+  document.getElementById('mg-modal-overlay').style.display = 'flex';
+}
+function mgEditarPrecio(id) { mgNuevoPrecio(id); }
+
+async function mgGuardarPrecio(id) {
+  const camp = document.getElementById('mg-pr-camp')?.value.trim();
+  const cult = document.getElementById('mg-pr-cult')?.value.trim();
+  const ars  = parseFloat(document.getElementById('mg-pr-ars')?.value) || null;
+  const usd  = parseFloat(document.getElementById('mg-pr-usd')?.value) || null;
+  if (!camp || !cult || (!ars && !usd)) { toast('Completá campaña, cultivo y al menos un precio'); return; }
+  const payload = { campania: mgNormalizarCampania(camp), cultivo: cult, tipo: 'estimado',
+                    precio_ars_tn: ars, precio_usd_tn: usd };
+  if (id) {
+    await sb('PATCH', 'margen_precios', payload, `?id=eq.${id}`);
+  } else {
+    await sb('POST', 'margen_precios', payload);
+  }
+  cerrarModalGeneric();
+  mgAbrirPreciosEstimados();
+}
+
+async function mgBorrarPrecio(id) {
+  if (!confirm('¿Borrar este precio estimado?')) return;
+  await sb('DELETE', 'margen_precios', null, `?id=eq.${id}`);
+  mgAbrirPreciosEstimados();
 }
 
 // ── Editar / crear ciclo ──────────────────────────────────────────────────────
