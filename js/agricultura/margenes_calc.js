@@ -99,13 +99,30 @@ function mgPasadasPorLabor(trabajos) {
 
 // ── Detección de ciclos ───────────────────────────────────────────────────────
 
+// Infiere las hectáreas de un grupo de trabajos.
+// Regla: suma de siembras; si no hay siembra, máximo de ha entre los trabajos.
+// No supera haLote si se pasa.
+function _mgHaDeTrabCrebajos(trabajos, haLote) {
+  const siembras = trabajos.filter(t => t.tipo_labor === 'siembra' && t.hectareas > 0);
+  let ha;
+  if (siembras.length) {
+    ha = siembras.reduce((s, t) => s + (t.hectareas || 0), 0);
+  } else {
+    ha = Math.max(0, ...trabajos.map(t => t.hectareas || 0));
+  }
+  if (!ha) return haLote || null;
+  if (haLote && ha > haLote) ha = haLote; // no superar el lote
+  return ha;
+}
+
 // Agrupa trabajos en ciclos propuestos.
-// trabajos: [{id, lote_id, tipo_labor, cultivo, campania, fecha, rendimiento, cantidad_rollos}]
+// trabajos: [{id, lote_id, tipo_labor, cultivo, campania, fecha, hectareas, rendimiento, cantidad_rollos}]
 // lotes: [{id, campo, lote, hectareas}]
 // existentes: ciclos ya guardados en DB [{lote_id, cultivo(normalizado), campania}]
-// Devuelve: { ciclosPropuestos, sinCiclo }
+// Devuelve: { ciclosPropuestos, sinCiclo, avisos }
 function mgAgruparCiclos(trabajos, lotes, existentes) {
-  const lotesActivos = new Set((lotes || []).map(l => l.id));
+  const loteMap = Object.fromEntries((lotes || []).map(l => [l.id, l]));
+  const lotesActivos = new Set(Object.keys(loteMap));
   const existentesSet = new Set(
     (existentes || []).map(c => `${c.lote_id}|${mgNormalizarCampania(c.campania)}|${mgNormalizarCultivo(c.cultivo)}`)
   );
@@ -132,6 +149,7 @@ function mgAgruparCiclos(trabajos, lotes, existentes) {
 
   const ciclosPropuestos = [];
   const llavesPlurianual = new Set();
+  const avisos = [];
 
   // Plurianuales: alfalfa y pasturas permanentes → un solo ciclo por lote+cultivo
   const porLoteCultivo = {};
@@ -150,27 +168,32 @@ function mgAgruparCiclos(trabajos, lotes, existentes) {
       || todosTrabajos.map(t => t.fecha).filter(Boolean).sort()[0]
       || null;
     const esPermanente = mgEsPasturaPermanente(lista[0].cultivo);
-    const lote = lotes.find(l => l.id === lista[0].lote_id);
+    const lote = loteMap[lista[0].lote_id];
+    const haLote = lote ? lote.hectareas : null;
+    // Para plurianual: tomar trabajos de implantación (campaña de siembra)
+    const trabsImpl = lista[0].trabajos;
+    const ha = _mgHaDeTrabCrebajos(trabsImpl, haLote);
 
     // No duplicar si ya existe un ciclo con la campaña de implantación
     const keyExist = `${lista[0].lote_id}|${campImplantacion}|${lista[0].cultivo}`;
     if (!existentesSet.has(keyExist)) {
       ciclosPropuestos.push({
-        lote_id:              lista[0].lote_id,
-        cultivo:              lista[0].cultivo,
-        campania:             campImplantacion,
+        lote_id:               lista[0].lote_id,
+        cultivo:               lista[0].cultivo,
+        campania:              campImplantacion,
         campania_implantacion: campImplantacion,
-        plurianual:           true,
-        vida_util_campanias:  esPermanente ? null : 4,
-        uso:                  esPermanente ? 'pastoreo' : 'mixto',
-        hectareas:            lote ? lote.hectareas : null,
-        hectareas_ganaderia:  esPermanente ? (lote ? lote.hectareas : null) : 0,
-        fecha_inicio:         fechaSiembra,
-        fecha_fin:            null,
-        estado:               'abierto',
-        _campanias:           lista.map(g => g.campania),
-        _trabajos:            todosTrabajos,
-        _lote:                lote,
+        plurianual:            true,
+        vida_util_campanias:   esPermanente ? null : 4,
+        uso:                   esPermanente ? 'pastoreo' : 'mixto',
+        hectareas:             ha,
+        hectareas_ganaderia:   esPermanente ? ha : 0,
+        fecha_inicio:          fechaSiembra,
+        fecha_fin:             null,
+        estado:                'abierto',
+        _campanias:            lista.map(g => g.campania),
+        _trabajos:             todosTrabajos,
+        _lote:                 lote,
+        _ha_lote:              haLote,
       });
     }
 
@@ -183,28 +206,50 @@ function mgAgruparCiclos(trabajos, lotes, existentes) {
   Object.entries(grupos).forEach(([key, g]) => {
     if (llavesPlurianual.has(key)) return;
     if (existentesSet.has(key)) return; // ya existe
-    const lote = lotes.find(l => l.id === g.lote_id);
+    const lote = loteMap[g.lote_id];
+    const haLote = lote ? lote.hectareas : null;
+    const ha = _mgHaDeTrabCrebajos(g.trabajos, haLote);
     const fechasSiembra = g.trabajos.filter(t => t.tipo_labor === 'siembra').map(t => t.fecha).filter(Boolean).sort();
     const fechasCosecha = g.trabajos.filter(t => t.tipo_labor === 'cosecha').map(t => t.fecha).filter(Boolean).sort();
     ciclosPropuestos.push({
-      lote_id:     g.lote_id,
-      cultivo:     g.cultivo,
-      campania:    g.campania,
-      plurianual:  false,
+      lote_id:             g.lote_id,
+      cultivo:             g.cultivo,
+      campania:            g.campania,
+      plurianual:          false,
       vida_util_campanias: null,
-      uso:         'agricola',
-      hectareas:   lote ? lote.hectareas : null,
+      uso:                 'agricola',
+      hectareas:           ha,
       hectareas_ganaderia: 0,
-      fecha_inicio: fechasSiembra[0] || g.trabajos.map(t => t.fecha).filter(Boolean).sort()[0] || null,
-      fecha_fin:   fechasCosecha[fechasCosecha.length - 1] || null,
-      estado:      fechasCosecha.length ? 'cerrado' : 'abierto',
-      _trabajos:   g.trabajos,
-      _lote:       lote,
+      fecha_inicio:        fechasSiembra[0] || g.trabajos.map(t => t.fecha).filter(Boolean).sort()[0] || null,
+      fecha_fin:           fechasCosecha[fechasCosecha.length - 1] || null,
+      estado:              fechasCosecha.length ? 'cerrado' : 'abierto',
+      _trabajos:           g.trabajos,
+      _lote:               lote,
+      _ha_lote:            haLote,
     });
   });
 
-  return { ciclosPropuestos, sinCiclo };
+  // Detectar si la suma de ha de ciclos del mismo lote+campaña supera las ha del lote
+  const sumaPorLoteCamp = {};
+  ciclosPropuestos.forEach(c => {
+    const k = `${c.lote_id}|${c.campania}`;
+    sumaPorLoteCamp[k] = (sumaPorLoteCamp[k] || 0) + (c.hectareas || 0);
+  });
+  ciclosPropuestos.forEach(c => {
+    const k = `${c.lote_id}|${c.campania}`;
+    const haLote = c._ha_lote;
+    if (haLote && sumaPorLoteCamp[k] > haLote + 0.01) {
+      c._aviso_ha = true;
+      const lote = c._lote || {};
+      avisos.push(`${lote.campo || '?'} Lote ${lote.lote || '?'} campaña ${c.campania}: suma de ha (${fmtNumPuro(sumaPorLoteCamp[k])}) supera las ha del lote (${fmtNumPuro(haLote)})`);
+    }
+  });
+
+  return { ciclosPropuestos, sinCiclo, avisos };
 }
+
+// Formatea número sin dependencias externas (usado internamente)
+function fmtNumPuro(n) { return n != null ? String(Math.round(n * 10) / 10) : ''; }
 
 // ── Precio ponderado de granos ────────────────────────────────────────────────
 

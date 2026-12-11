@@ -87,7 +87,8 @@ function _mgRenderResumen() {
     if (!ciclosCampo.length) return '';
     const filas = ciclosCampo.map(c => {
       const lote = loteMap[c.lote_id] || {};
-      const ha   = c.hectareas || lote.hectareas || 0;
+      const ha     = c.hectareas || lote.hectareas || 0;
+      const haLote = lote.hectareas || 0;
       const estadoBadge = c.estado === 'cerrado'
         ? '<span class="badge badge-verde" style="font-size:10px">Cerrado</span>'
         : c.estado === 'abierto'
@@ -96,7 +97,7 @@ function _mgRenderResumen() {
       return `<tr style="cursor:pointer" onclick="mgAbrirFichaCiclo('${c.id}')">
         <td>${_esc(lote.lote || '—')}</td>
         <td>${_esc(c.cultivo)}</td>
-        <td>${ha ? fmtNum(ha) : '—'}</td>
+        <td>${ha ? (haLote && ha < haLote - 0.01 ? `${fmtNum(ha)} de ${fmtNum(haLote)}` : fmtNum(ha)) : '—'}</td>
         <td style="text-align:right;color:var(--texto-suave)">—</td>
         <td style="text-align:right;color:var(--texto-suave)">—</td>
         <td style="text-align:right;color:var(--texto-suave)">—</td>
@@ -228,7 +229,7 @@ async function mgDetectarCiclos() {
   const ciclosExist = await sb('GET', 'lote_ciclos', '', '?select=lote_id,cultivo,campania') || [];
   const trabajosPropios = trabajos.filter(t => _mgLotes.some(l => l.id === t.lote_id));
 
-  const { ciclosPropuestos, sinCiclo } = mgAgruparCiclos(trabajosPropios, _mgLotes, ciclosExist);
+  const { ciclosPropuestos, sinCiclo, avisos } = mgAgruparCiclos(trabajosPropios, _mgLotes, ciclosExist);
 
   if (!ciclosPropuestos.length && !sinCiclo.length) {
     panel.innerHTML = '<div class="card"><div class="card-body" style="font-size:13px;color:var(--texto-suave)">No se encontraron ciclos nuevos para agregar.</div></div>';
@@ -250,7 +251,9 @@ async function mgDetectarCiclos() {
       <td>${_esc(c.campania)}</td>
       <td>${fechaIni}</td>
       <td>${fechaFin}</td>
-      <td style="font-size:11px;color:var(--texto-suave)">${fmtNum(c.hectareas || 0)} ha${extra}</td>
+      <td style="font-size:11px;color:${c._aviso_ha ? 'var(--rojo)' : 'var(--texto-suave)'}">
+        ${fmtNum(c.hectareas || 0)} ha${c._ha_lote && c.hectareas !== c._ha_lote ? ` de ${fmtNum(c._ha_lote)}` : ''}${c._aviso_ha ? ' ⚠' : ''}${extra}
+      </td>
     </tr>`;
   }).join('');
 
@@ -281,6 +284,11 @@ async function mgDetectarCiclos() {
           <thead><tr><th></th><th>Campo</th><th>Lote</th><th>Cultivo</th><th>Campaña</th><th>Inicio</th><th>Fin</th><th>Detalle</th></tr></thead>
           <tbody>${filasHtml}</tbody>
         </table></div>
+        ${avisos && avisos.length ? `
+          <div style="margin-top:12px;padding:10px 12px;background:#fff3cd;border-radius:6px;font-size:12px;border:1px solid #ffc107">
+            ⚠ <strong>Aviso de hectáreas:</strong>
+            <ul style="margin:4px 0 0 16px">${avisos.map(a => `<li>${_esc(a)}</li>`).join('')}</ul>
+          </div>` : ''}
         ${sinCicloHtml}
       </div>
     </div>

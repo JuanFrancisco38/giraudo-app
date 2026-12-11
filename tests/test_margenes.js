@@ -161,6 +161,47 @@ console.log('\n── Test 8: Agrupación de ciclos ──');
   assert('vida útil 4', ciclosPropuestos[0].vida_util_campanias, 4);
 }
 
+// Ha de trabajos: dos cultivos 30+30 en un lote de 60 ha
+{
+  const lotes = [{ id: 'l3', campo: 'Doña Vica', lote: '3', hectareas: 60 }];
+  const trabajos = [
+    { id: 'w1', lote_id: 'l3', tipo_labor: 'siembra', cultivo: 'Trigo',   campania: '26/27', fecha: '2026-06-10', hectareas: 30 },
+    { id: 'w2', lote_id: 'l3', tipo_labor: 'cosecha', cultivo: 'Trigo',   campania: '26/27', fecha: '2026-12-05', hectareas: 30 },
+    { id: 'w3', lote_id: 'l3', tipo_labor: 'siembra', cultivo: 'Girasol', campania: '26/27', fecha: '2026-10-20', hectareas: 30 },
+    { id: 'w4', lote_id: 'l3', tipo_labor: 'cosecha', cultivo: 'Girasol', campania: '26/27', fecha: '2027-03-15', hectareas: 30 },
+  ];
+  const { ciclosPropuestos, avisos } = mgAgruparCiclos(trabajos, lotes, []);
+  assert('dos ciclos 30+30', ciclosPropuestos.length, 2);
+  const haTrigo   = ciclosPropuestos.find(c => c.cultivo === 'trigo')?.hectareas;
+  const haGirasol = ciclosPropuestos.find(c => c.cultivo === 'girasol')?.hectareas;
+  assert('trigo: 30 ha', haTrigo, 30);
+  assert('girasol: 30 ha', haGirasol, 30);
+  assert('sin aviso (30+30 = 60, no supera)', avisos.length, 0);
+}
+
+// Si suman más de 60 → aviso
+{
+  const lotes = [{ id: 'l4', campo: 'Doña Vica', lote: '4', hectareas: 60 }];
+  const trabajos = [
+    { id: 'x1', lote_id: 'l4', tipo_labor: 'siembra', cultivo: 'Soja', campania: '25/26', fecha: '2025-10-01', hectareas: 40 },
+    { id: 'x2', lote_id: 'l4', tipo_labor: 'siembra', cultivo: 'Maíz', campania: '25/26', fecha: '2025-09-15', hectareas: 35 },
+  ];
+  const { ciclosPropuestos, avisos } = mgAgruparCiclos(trabajos, lotes, []);
+  assert('dos ciclos soja+maíz', ciclosPropuestos.length, 2);
+  assert('aviso por superar ha lote', avisos.length > 0, true);
+}
+
+// Si no hay siembra: usar máximo de ha de los trabajos
+{
+  const lotes = [{ id: 'l5', campo: 'Sant-Yago', lote: '2', hectareas: 80 }];
+  const trabajos = [
+    { id: 'y1', lote_id: 'l5', tipo_labor: 'pulverizacion', cultivo: 'Soja', campania: '25/26', fecha: '2025-11-10', hectareas: 50 },
+    { id: 'y2', lote_id: 'l5', tipo_labor: 'cosecha',       cultivo: 'Soja', campania: '25/26', fecha: '2026-04-01', hectareas: 50 },
+  ];
+  const { ciclosPropuestos } = mgAgruparCiclos(trabajos, lotes, []);
+  assert('sin siembra: usa máximo de ha trabajos', ciclosPropuestos[0]?.hectareas, 50);
+}
+
 // No duplicar si ya existe
 {
   const lotes = [{ id: 'l1', campo: 'Doña Vica', lote: '1', hectareas: 100 }];
