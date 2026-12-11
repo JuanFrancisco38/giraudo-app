@@ -397,32 +397,41 @@ function mgCalcularLineasCiclo(ciclo, trabajos, liquidaciones, precios, tarifas,
 
   // ── A) Ingresos de granos ─────────────────────────────────────────────────
   const cosechas = (trabajos || []).filter(t => t.tipo_labor === 'cosecha' && t.rendimiento > 0);
-  const kgCosecha = cosechas.reduce((s, t) => s + ((t.rendimiento || 0) * (t.hectareas || ha)), 0);
+  // rendimiento = kg TOTALES cosechados en ese trabajo (no kg/ha)
+  const kgCosecha = cosechas.reduce((s, t) => s + (t.rendimiento || 0), 0);
 
   if (kgCosecha > 0) {
-    const { kgVendidos, kgSinVender, precioRealKg } = mgDistribuirGrano(kgCosecha, liquidaciones, ciclo.cultivo, camp);
+    // kgTotalCultivo: total cosechado del cultivo+campaña en TODOS los lotes propios.
+    // Si no viene en opts, se usa kgCosecha (asume un solo lote → proporción 100 %).
+    const kgTotalCultivo = (opts && opts.kgTotalCultivo != null) ? opts.kgTotalCultivo : kgCosecha;
+    const { kgVendidos, kgSinVender, precioRealKg } = mgDistribuirGrano(kgTotalCultivo, liquidaciones, ciclo.cultivo, camp);
+    // Escalar vendidos/sin vender al peso de ESTE ciclo dentro del total
+    const proporcionCiclo = kgTotalCultivo > 0 ? kgCosecha / kgTotalCultivo : 1;
+    const kgVendidosCiclo  = Math.round(kgVendidos  * proporcionCiclo);
+    const kgSinVenderCiclo = kgCosecha - kgVendidosCiclo;
 
-    if (kgVendidos > 0 && precioRealKg != null) {
-      const montoArs = kgVendidos * precioRealKg;
+    if (kgVendidosCiclo > 0 && precioRealKg != null) {
+      const montoArs = kgVendidosCiclo * precioRealKg;
       lineas.push({
         id_ref: 'granos_vendidos', origen: 'calculado', tipo: 'ingreso', rubro: 'granos',
-        concepto: `${ciclo.cultivo} vendido`, cantidad: kgVendidos, unidad: 'kg',
+        concepto: `${ciclo.cultivo} vendido`, cantidad: kgVendidosCiclo, unidad: 'kg',
         precio_unitario: precioRealKg,
         ...mgMontosLinea(montoArs, null, tcUsd),
         es_estimado: false, ajustada: false, excluida: false, nota: null,
       });
     }
 
-    if (kgSinVender > 0) {
-      const precEst = _mgBuscarPrecioEstimado(precios, ciclo.cultivo, camp);
-      const montoArs = precEst != null ? kgSinVender * precEst : null;
+    if (kgSinVenderCiclo > 0) {
+      const precEst = _mgBuscarPrecioEstimado(precios, ciclo.cultivo, camp, tcUsd);
+      const montoArs = precEst != null ? kgSinVenderCiclo * precEst.precioKg : null;
       if (precEst == null) sinPrecioEstimado = true;
       lineas.push({
         id_ref: 'granos_sin_vender', origen: 'calculado', tipo: 'ingreso', rubro: 'granos',
-        concepto: `${ciclo.cultivo} sin vender`, cantidad: kgSinVender, unidad: 'kg',
-        precio_unitario: precEst,
+        concepto: `${ciclo.cultivo} sin vender`, cantidad: kgSinVenderCiclo, unidad: 'kg',
+        precio_unitario: precEst?.precioKg ?? null,
         ...mgMontosLinea(montoArs, null, tcUsd),
         es_estimado: true, ajustada: false, excluida: false,
+        tc_estimado: precEst?.tcEstimado || false,
         nota: precEst == null ? `Falta precio estimado de ${ciclo.cultivo} ${camp}` : null,
       });
     }
@@ -507,19 +516,26 @@ function mgCalcularLineasCiclo(ciclo, trabajos, liquidaciones, precios, tarifas,
   return { lineas, estado, kgCosecha, sinPrecioEstimado };
 }
 
-// Busca precio estimado en margen_precios. Devuelve $/kg o null.
-function _mgBuscarPrecioEstimado(precios, cultivo, campania) {
+// Busca precio estimado en margen_precios.
+// Tabla real: { campania, producto, tipo, precio, unidad, observaciones }
+// Devuelve { precioKg, tcEstimado } o null.
+// unidad: 'ars_tn' → precio ARS/tn; 'usd_tn' → se convierte con tcUsd.
+function _mgBuscarPrecioEstimado(precios, cultivo, campania, tcUsd) {
   const cultN = mgNormalizarCultivo(cultivo);
   const campN = mgNormalizarCampania(campania);
-  const r = (precios || []).find(p =>
-    p.tipo === 'estimado' &&
-    mgNormalizarCultivo(p.cultivo || p.grano || '') === cultN &&
-    mgNormalizarCampania(p.campania) === campN
+  // Buscar primero ars_tn, luego usd_tn
+  const filas = (precios || []).filter(p =>
+    mgNormalizarCultivo(p.producto || p.cultivo || p.grano || '') === cultN &&
+    mgNormalizarCampania(p.campania) === campN &&
+    p.precio > 0
   );
-  if (!r) return null;
-  // precio_ars_tn o precio_usd_tn * tc — usamos precio_ars si existe
-  if (r.precio_ars_tn) return r.precio_ars_tn / 1000;
-  if (r.precio_tn)     return r.precio_tn     / 1000; // alias legacy
+  if (!filas.length) return null;
+  // Preferir ars_tn
+  const ars = filas.find(p => (p.unidad || '').toLowerCase() === 'ars_tn');
+  if (ars) return { precioKg: ars.precio / 1000, tcEstimado: false };
+  const usd = filas.find(p => (p.unidad || '').toLowerCase() === 'usd_tn');
+  if (usd && tcUsd) return { precioKg: (usd.precio * tcUsd) / 1000, tcEstimado: true };
+  if (usd && !tcUsd) return null; // sin TC no podemos convertir
   return null;
 }
 

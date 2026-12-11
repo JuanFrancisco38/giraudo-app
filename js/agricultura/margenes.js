@@ -1039,12 +1039,17 @@ async function _mgRenderTabMargen(cont, ciclo, lote, headerHtml) {
   _mgTcUsd = parseFloat(localStorage.getItem('tc_dolar')) || null;
 
   // Cargar datos: margenes_lote del ciclo + liquidaciones + precios estimados + tarifas
-  const [margenRows, liquidaciones, precios, tarifas] = await Promise.all([
+  // liquidaciones y precios se traen sin filtro de campaña en la URL y se filtran en JS
+  // (evita desincronía por formatos "25/26" vs "2025/2026")
+  const [margenRows, todasLiquidaciones, todosPrecios, tarifas] = await Promise.all([
     sb('GET', 'margenes_lote', '', `?ciclo_id=eq.${ciclo.id}&order=created_at.desc&limit=1`) || [],
-    sb('GET', 'liquidaciones_granos', '', `?campania=eq.${encodeURIComponent(ciclo.campania)}&order=fecha.asc`) || [],
-    sb('GET', 'margen_precios', '', `?campania=eq.${encodeURIComponent(ciclo.campania)}&tipo=eq.estimado`) || [],
+    sb('GET', 'liquidaciones_granos', '', '?order=fecha.asc') || [],
+    sb('GET', 'margen_precios', '', '?order=campania.desc,producto.asc') || [],
     sb('GET', 'tarifas_trabajos', '', '') || [],
   ]);
+  const campN = mgNormalizarCampania(ciclo.campania);
+  const liquidaciones = (todasLiquidaciones || []).filter(l => mgNormalizarCampania(l.campania) === campN);
+  const precios       = (todosPrecios       || []).filter(p => mgNormalizarCampania(p.campania) === campN);
   _mgMargenData = margenRows[0] || null;
 
   // Si hay margen guardado, cargar sus líneas
@@ -1054,15 +1059,24 @@ async function _mgRenderTabMargen(cont, ciclo, lote, headerHtml) {
   }
 
   // Calcular líneas desde cero
+  const cultNorm = mgNormalizarCultivo(ciclo.cultivo);
   const trabajosCiclo = _mgTrabajos.filter(t => {
     if (t.lote_id !== ciclo.lote_id) return false;
-    const cultNorm = mgNormalizarCultivo(ciclo.cultivo);
     if (mgNormalizarCultivo(t.cultivo) !== cultNorm) return false;
     if (ciclo.plurianual) return true;
-    return mgNormalizarCampania(t.campania) === mgNormalizarCampania(ciclo.campania);
+    return mgNormalizarCampania(t.campania) === campN;
   });
+
+  // kgTotalCultivo: total cosechado del cultivo+campaña en TODOS los lotes propios
+  const kgTotalCultivo = _mgTrabajos
+    .filter(t => mgNormalizarCultivo(t.cultivo) === cultNorm &&
+                 mgNormalizarCampania(t.campania) === campN &&
+                 t.tipo_labor === 'cosecha' && t.rendimiento > 0)
+    .reduce((s, t) => s + (t.rendimiento || 0), 0);
+
   const { lineas: lineasCalc, estado, kgCosecha, sinPrecioEstimado } =
-    mgCalcularLineasCiclo(ciclo, trabajosCiclo, liquidaciones || [], precios || [], tarifas || [], { tcUsd: _mgTcUsd });
+    mgCalcularLineasCiclo(ciclo, trabajosCiclo, liquidaciones, precios, tarifas || [],
+      { tcUsd: _mgTcUsd, kgTotalCultivo: kgTotalCultivo || undefined });
 
   // Mezclar con líneas guardadas: respetar ajustes y manuales
   _mgMargenLineas = _mgMergeLineas(lineasCalc, lineasGuardadas);
@@ -1313,19 +1327,29 @@ async function mgRecalcularMargen() {
   const mc = document.getElementById('mg-margen-cont');
   if (!mc || !ciclo) return;
   mc.innerHTML = '<div style="padding:16px;color:var(--texto-suave);font-size:13px">Recalculando…</div>';
-  const [liquidaciones, precios, tarifas] = await Promise.all([
-    sb('GET', 'liquidaciones_granos', '', `?campania=eq.${encodeURIComponent(ciclo.campania)}&order=fecha.asc`) || [],
-    sb('GET', 'margen_precios', '', `?campania=eq.${encodeURIComponent(ciclo.campania)}&tipo=eq.estimado`) || [],
+  const [todasLiquidaciones, todosPrecios, tarifas] = await Promise.all([
+    sb('GET', 'liquidaciones_granos', '', '?order=fecha.asc') || [],
+    sb('GET', 'margen_precios', '', '?order=campania.desc,producto.asc') || [],
     sb('GET', 'tarifas_trabajos', '', '') || [],
   ]);
+  const campN2 = mgNormalizarCampania(ciclo.campania);
+  const liquidaciones = (todasLiquidaciones || []).filter(l => mgNormalizarCampania(l.campania) === campN2);
+  const precios       = (todosPrecios       || []).filter(p => mgNormalizarCampania(p.campania) === campN2);
+  const cultNorm2 = mgNormalizarCultivo(ciclo.cultivo);
   const trabajosCiclo = _mgTrabajos.filter(t => {
     if (t.lote_id !== ciclo.lote_id) return false;
-    if (mgNormalizarCultivo(t.cultivo) !== mgNormalizarCultivo(ciclo.cultivo)) return false;
+    if (mgNormalizarCultivo(t.cultivo) !== cultNorm2) return false;
     if (ciclo.plurianual) return true;
-    return mgNormalizarCampania(t.campania) === mgNormalizarCampania(ciclo.campania);
+    return mgNormalizarCampania(t.campania) === campN2;
   });
+  const kgTotalCultivo2 = _mgTrabajos
+    .filter(t => mgNormalizarCultivo(t.cultivo) === cultNorm2 &&
+                 mgNormalizarCampania(t.campania) === campN2 &&
+                 t.tipo_labor === 'cosecha' && t.rendimiento > 0)
+    .reduce((s, t) => s + (t.rendimiento || 0), 0);
   const { lineas: lineasCalc, estado, kgCosecha, sinPrecioEstimado } =
-    mgCalcularLineasCiclo(ciclo, trabajosCiclo, liquidaciones || [], precios || [], tarifas || [], { tcUsd: _mgTcUsd });
+    mgCalcularLineasCiclo(ciclo, trabajosCiclo, liquidaciones, precios, tarifas || [],
+      { tcUsd: _mgTcUsd, kgTotalCultivo: kgTotalCultivo2 || undefined });
 
   // Recalcular respetando ajustes
   const lineasActualizadas = _mgMergeLineas(lineasCalc, _mgMargenLineas.map((l, i) => ({ ...l, id_ref: l.id_ref })));
@@ -1432,28 +1456,32 @@ async function mgAbrirPreciosEstimados() {
   const cont = document.getElementById('mg-main');
   if (!cont) return;
   cont.innerHTML = '<div style="padding:24px;text-align:center;color:var(--texto-suave)">Cargando precios…</div>';
-  _mgPreciosData = await sb('GET', 'margen_precios', '', '?order=campania.desc,cultivo.asc') || [];
+  // sin filtro de campaña en URL — filtrar en JS
+  _mgPreciosData = await sb('GET', 'margen_precios', '', '?order=campania.desc,producto.asc') || [];
   _mgRenderPreciosEstimados(cont);
 }
 
 function _mgRenderPreciosEstimados(cont) {
   const campañas = [...new Set(_mgPreciosData.map(p => p.campania))].sort().reverse();
   if (!_mgPreciosCampSel && campañas.length) _mgPreciosCampSel = campañas[0];
-  const filtrados = _mgPreciosData.filter(p => !_mgPreciosCampSel || p.campania === _mgPreciosCampSel);
+  const filtrados = _mgPreciosData.filter(p =>
+    !_mgPreciosCampSel || mgNormalizarCampania(p.campania) === mgNormalizarCampania(_mgPreciosCampSel)
+  );
 
+  const unidadLabel = u => u === 'usd_tn' ? 'USD/tn' : u === 'ars_tn' ? 'ARS/tn' : (u || '—');
   const filas = filtrados.map(p => `<tr>
     <td>${_esc(p.campania)}</td>
-    <td>${_esc(p.cultivo || p.grano || '—')}</td>
-    <td>${_esc(p.tipo)}</td>
-    <td style="text-align:right">${p.precio_ars_tn != null ? fmtMonto(p.precio_ars_tn,'ARS')+'/tn' : '—'}</td>
-    <td style="text-align:right">${p.precio_usd_tn != null ? fmtMonto(p.precio_usd_tn,'USD')+'/tn' : '—'}</td>
+    <td>${_esc(p.producto || '—')}</td>
+    <td>${_esc(unidadLabel(p.unidad))}</td>
+    <td style="text-align:right">${p.precio != null ? fmtMonto(p.precio, p.unidad==='usd_tn'?'USD':'ARS') : '—'}</td>
+    <td>${_esc(p.observaciones || '')}</td>
     <td>
       <button class="btn-sm" onclick="mgEditarPrecio('${p.id}')">✎</button>
       <button class="btn-sm" onclick="mgBorrarPrecio('${p.id}')" style="color:var(--rojo)">🗑</button>
     </td>
   </tr>`).join('');
 
-  const campOpts = campañas.map(c => `<option${c===_mgPreciosCampSel?' selected':''}>${_esc(c)}</option>`).join('');
+  const campOpts = campañas.map(c => `<option${mgNormalizarCampania(c)===mgNormalizarCampania(_mgPreciosCampSel)?' selected':''}>${_esc(c)}</option>`).join('');
 
   cont.innerHTML = `
     <div style="margin-bottom:14px;display:flex;gap:8px;align-items:center">
@@ -1470,7 +1498,7 @@ function _mgRenderPreciosEstimados(cont) {
       </div>
       <div class="card-body">
         <div class="table-wrap"><table>
-          <thead><tr><th>Campaña</th><th>Cultivo</th><th>Tipo</th><th style="text-align:right">ARS/tn</th><th style="text-align:right">USD/tn</th><th></th></tr></thead>
+          <thead><tr><th>Campaña</th><th>Cultivo</th><th>Moneda</th><th style="text-align:right">Precio</th><th>Obs.</th><th></th></tr></thead>
           <tbody>${filas || '<tr><td colspan="6" style="text-align:center;color:var(--texto-suave)">Sin precios cargados</td></tr>'}</tbody>
         </table></div>
       </div>
@@ -1480,6 +1508,7 @@ function _mgRenderPreciosEstimados(cont) {
 
 function mgNuevoPrecio(id) {
   const p = id ? _mgPreciosData.find(x => x.id === id) : null;
+  const esUsd = p ? p.unidad === 'usd_tn' : false;
   _mgCrearModal();
   const m = document.getElementById('mg-modal');
   m.innerHTML = `
@@ -1487,12 +1516,17 @@ function mgNuevoPrecio(id) {
       <h3 style="margin:0 0 14px">${p ? 'Editar precio' : 'Nuevo precio estimado'}</h3>
       <label style="font-size:12px">Campaña</label>
       <input id="mg-pr-camp" value="${_esc(p?.campania || _mgCampSel || '')}" style="width:100%;padding:6px;margin-bottom:8px;border:1px solid var(--gris-borde);border-radius:5px">
-      <label style="font-size:12px">Cultivo</label>
-      <input id="mg-pr-cult" value="${_esc(p?.cultivo || p?.grano || '')}" placeholder="ej: Trigo" style="width:100%;padding:6px;margin-bottom:8px;border:1px solid var(--gris-borde);border-radius:5px">
-      <label style="font-size:12px">Precio ARS/tn</label>
-      <input id="mg-pr-ars" type="number" value="${p?.precio_ars_tn ?? ''}" style="width:100%;padding:6px;margin-bottom:8px;border:1px solid var(--gris-borde);border-radius:5px">
-      <label style="font-size:12px">Precio USD/tn</label>
-      <input id="mg-pr-usd" type="number" value="${p?.precio_usd_tn ?? ''}" style="width:100%;padding:6px;margin-bottom:14px;border:1px solid var(--gris-borde);border-radius:5px">
+      <label style="font-size:12px">Cultivo / producto</label>
+      <input id="mg-pr-cult" value="${_esc(p?.producto || '')}" placeholder="ej: Trigo" style="width:100%;padding:6px;margin-bottom:8px;border:1px solid var(--gris-borde);border-radius:5px">
+      <label style="font-size:12px">Moneda</label>
+      <select id="mg-pr-mon" style="width:100%;padding:6px;margin-bottom:8px;border:1px solid var(--gris-borde);border-radius:5px">
+        <option value="ars_tn"${!esUsd?' selected':''}>Pesos / tn</option>
+        <option value="usd_tn"${esUsd?' selected':''}>Dólares / tn</option>
+      </select>
+      <label style="font-size:12px">Precio</label>
+      <input id="mg-pr-precio" type="number" value="${p?.precio ?? ''}" style="width:100%;padding:6px;margin-bottom:8px;border:1px solid var(--gris-borde);border-radius:5px">
+      <label style="font-size:12px">Observaciones</label>
+      <input id="mg-pr-obs" value="${_esc(p?.observaciones || '')}" style="width:100%;padding:6px;margin-bottom:14px;border:1px solid var(--gris-borde);border-radius:5px">
       <div style="display:flex;gap:8px;justify-content:flex-end">
         <button class="btn-sm" onclick="cerrarModalGeneric()">Cancelar</button>
         <button class="btn-sm btn-primary" onclick="mgGuardarPrecio('${p?.id||''}')">Guardar</button>
@@ -1503,17 +1537,22 @@ function mgNuevoPrecio(id) {
 function mgEditarPrecio(id) { mgNuevoPrecio(id); }
 
 async function mgGuardarPrecio(id) {
-  const camp = document.getElementById('mg-pr-camp')?.value.trim();
-  const cult = document.getElementById('mg-pr-cult')?.value.trim();
-  const ars  = parseFloat(document.getElementById('mg-pr-ars')?.value) || null;
-  const usd  = parseFloat(document.getElementById('mg-pr-usd')?.value) || null;
-  if (!camp || !cult || (!ars && !usd)) { toast('Completá campaña, cultivo y al menos un precio'); return; }
-  const payload = { campania: mgNormalizarCampania(camp), cultivo: cult, tipo: 'estimado',
-                    precio_ars_tn: ars, precio_usd_tn: usd };
+  const camp   = document.getElementById('mg-pr-camp')?.value.trim();
+  const cult   = document.getElementById('mg-pr-cult')?.value.trim();
+  const mon    = document.getElementById('mg-pr-mon')?.value || 'ars_tn';
+  const precio = parseFloat(document.getElementById('mg-pr-precio')?.value);
+  const obs    = document.getElementById('mg-pr-obs')?.value.trim() || null;
+  if (!camp || !cult || isNaN(precio)) { toast('Completá campaña, cultivo y precio'); return; }
+  const campNorm = mgNormalizarCampania(camp);
+  const prodNorm = mgNormalizarCultivo(cult);
+  const payload = { campania: campNorm, producto: prodNorm, tipo: 'estimado',
+                    precio, unidad: mon, observaciones: obs };
   if (id) {
     await sb('PATCH', 'margen_precios', payload, `?id=eq.${id}`);
   } else {
-    await sb('POST', 'margen_precios', payload);
+    // upsert por clave única (campania, producto, tipo)
+    await sb('POST', 'margen_precios', payload,
+      '?on_conflict=campania,producto,tipo&resolution=merge-duplicates');
   }
   cerrarModalGeneric();
   mgAbrirPreciosEstimados();

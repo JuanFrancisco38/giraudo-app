@@ -487,5 +487,84 @@ console.log('\n── Fase B-9: mgCostoRealLabor → null ──');
   assert('costo real = null', mgCostoRealLabor({ id: 'x', origen_id: 'abc' }), null);
 }
 
+// ════════════════════════════════════════════════════════════════════════════
+// ── Correcciones Fase B ───────────────────────────────────────────────────────
+// ════════════════════════════════════════════════════════════════════════════
+
+// C-1: kgCosecha = Σ rendimiento sin multiplicar por ha
+console.log('\n── Corr C-1: kgCosecha = rendimiento total (no × ha) ──');
+{
+  const ciclo = { lote_id: 'l1', cultivo: 'Trigo', campania: '26/27', hectareas: 100,
+                  fecha_inicio: '2026-06-01', fecha_fin: '2026-11-30' };
+  // rendimiento = 30000 kg TOTALES (rinde 300 kg/ha × 100 ha)
+  const trabajos = [
+    { id: 't1', tipo_labor: 'cosecha', rendimiento: 30000, hectareas: 100,
+      trabajo_insumos: [], trabajo_maquinaria: [], trabajo_contratista: [] },
+  ];
+  const liq = [{ grano: 'trigo', campania: '26/27', kg: 30000, subtotal: 7500000, precio_tt: 250 }];
+  const { kgCosecha, lineas } = mgCalcularLineasCiclo(ciclo, trabajos, liq, [], [], {});
+  assert('C-1: kgCosecha = 30000 (no 3.000.000)', kgCosecha, 30000);
+  const vendida = lineas.find(l => l.id_ref === 'granos_vendidos');
+  assert('C-1: cantidad vendida = 30000', vendida?.cantidad, 30000);
+}
+
+// C-2: Vendido parcial entre dos lotes del mismo cultivo
+console.log('\n── Corr C-2: Vendido parcial — dos lotes mismo cultivo ──');
+{
+  // Lote A: 60.000 kg cosechados. Lote B: 40.000 kg. Total = 100.000 kg.
+  // Liquidaciones: 60.000 kg vendidos de soja 26/27.
+  // proporción = 60.000/100.000 = 60 % → lote A vende 36.000, sin vender 24.000.
+  const cicloA = { lote_id: 'lA', cultivo: 'Soja', campania: '26/27', hectareas: 60,
+                   fecha_inicio: '2026-10-01', fecha_fin: '2027-04-01' };
+  const trabajosA = [
+    { id: 'tA1', tipo_labor: 'cosecha', rendimiento: 60000, hectareas: 60,
+      trabajo_insumos: [], trabajo_maquinaria: [], trabajo_contratista: [] },
+  ];
+  // Lote B (también cosecha soja, viene en _mgTrabajos pero se pasa como kgTotalCultivo)
+  const liq = [{ grano: 'soja', campania: '26/27', kg: 60000, subtotal: 18000000, precio_tt: 300 }];
+  const kgTotalCultivo = 100000; // 60.000 lote A + 40.000 lote B
+  const { lineas } = mgCalcularLineasCiclo(cicloA, trabajosA, liq, [], [], { kgTotalCultivo });
+  const vendida   = lineas.find(l => l.id_ref === 'granos_vendidos');
+  const sinVender = lineas.find(l => l.id_ref === 'granos_sin_vender');
+  assert('C-2: kg vendidos lote A = 36000', vendida?.cantidad, 36000);
+  assert('C-2: kg sin vender lote A = 24000', sinVender?.cantidad, 24000);
+}
+
+// C-3: Precio en dólares convertido a pesos con TC → marca tc_estimado
+console.log('\n── Corr C-3: Precio USD/tn convertido ──');
+{
+  // Precio trigo: 220 USD/tn, TC = 1300 → 286 $/kg
+  const ciclo = { lote_id: 'lx', cultivo: 'Trigo', campania: '26/27', hectareas: 50,
+                  fecha_inicio: '2026-06-01', fecha_fin: '2026-11-30' };
+  const trabajos = [
+    { id: 'tx1', tipo_labor: 'cosecha', rendimiento: 15000, hectareas: 50,
+      trabajo_insumos: [], trabajo_maquinaria: [], trabajo_contratista: [] },
+  ];
+  // Sin liquidaciones → todo sin vender; precio en USD/tn
+  const precios = [
+    { campania: '26/27', producto: 'trigo', tipo: 'estimado', precio: 220, unidad: 'usd_tn' },
+  ];
+  const tcUsd = 1300;
+  const { lineas } = mgCalcularLineasCiclo(ciclo, trabajos, [], precios, [], { tcUsd });
+  const sinVender = lineas.find(l => l.id_ref === 'granos_sin_vender');
+  assertCerca('C-3: precio_unitario = 220×1300/1000 = 286 $/kg', sinVender?.precio_unitario, 286, 0.1);
+  assert('C-3: tc_estimado = true', sinVender?.tc_estimado, true);
+}
+
+// C-4: Campaña con formatos distintos en liquidaciones se normaliza
+console.log('\n── Corr C-4: Normalización de campaña en liquidaciones ──');
+{
+  const liq = [
+    { grano: 'soja', campania: '2026/2027', kg: 50000, subtotal: 15000000, precio_tt: 300 },
+    { grano: 'soja', campania: '26/27',     kg: 30000, subtotal:  9000000, precio_tt: 300 },
+  ];
+  // mgPrecioGranoPonderado normaliza la campaña → debe sumar ambas filas
+  const precio = mgPrecioGranoPonderado(liq, 'Soja', '26/27');
+  assertCerca('C-4: suma ambos formatos → precio = 300 $/kg', precio, 300, 0.01);
+  // mgDistribuirGrano también
+  const r = mgDistribuirGrano(100000, liq, 'Soja', '26/27');
+  assert('C-4: kgVendidos = 80000 (50k + 30k)', r.kgVendidos, 80000);
+}
+
 console.log(`\n${passed} pasados · ${failed} fallidos`);
 if (failed) process.exit(1);
