@@ -111,19 +111,85 @@ async function _mgCargarDiagnosticoLegacy() {
   const propios = legAll.filter(r => _MG_CAMPOS_PROPIOS_RE.test(r.campo || ''));
 
   // --- Cruce origen_id ---
-  // trabajos.origen_id es TEXT que guarda el UUID del registro en trabajos_agricolas
-  // Construimos el set con String() para garantizar comparación de strings
   const migradosSet = new Set(
     _mgTodosTrabajos.map(t => t.origen_id ? String(t.origen_id).trim() : null).filter(Boolean)
   );
-
-  // Debug: cuántos trabajos tienen origen_id vs cuántos propios tienen match
   const propiosConMatch = propios.filter(r => migradosSet.has(String(r.id).trim()));
 
-  return { propios, migradosSet, propiosConMatch, legAll };
+  // --- Diagnóstico de tipos: 5 pares de ejemplo ---
+  const conOrigenId = _mgTodosTrabajos.filter(t => t.origen_id);
+  const muestrasOrigen = conOrigenId.slice(0, 5).map(t => ({
+    trabajo_id: t.id,
+    origen_id:  t.origen_id,
+    tipo_origen_id: typeof t.origen_id,
+    len: String(t.origen_id).length,
+  }));
+  const muestrasLegId = legAll.slice(0, 5).map(r => ({
+    id:   r.id,
+    tipo: typeof r.id,
+    len:  String(r.id).length,
+    campo: r.campo,
+  }));
+
+  // --- 26/27: trabajos propios con lote_id ---
+  const lotesPropiosIds = new Set(_mgLotes.map(l => l.id));
+  const trab2627 = _mgTrabajos.filter(t => mgNormalizarCampania(t.campania || '') === '26/27');
+  const legMap   = Object.fromEntries(legAll.map(r => [String(r.id).trim(), r]));
+
+  const trab2627detalle = trab2627.map(t => {
+    const oid   = t.origen_id ? String(t.origen_id).trim() : null;
+    const legRec = oid ? (legMap[oid] || null) : null;
+    return {
+      id:        t.id,
+      fecha:     t.fecha,
+      tipo:      t.tipo_labor,
+      cultivo:   t.cultivo,
+      ha:        t.hectareas,
+      origen_id: oid,
+      leg_campo: legRec?.campo || null,
+      leg_lote:  legRec?.lote  || null,
+      leg_cliente: legRec?.cliente || null,
+      es_propio_campo: legRec ? _MG_CAMPOS_PROPIOS_RE.test(legRec.campo || '') : null,
+      leg_encontrado:  !!legRec,
+    };
+  });
+
+  // --- 26/27 legacy: cruce por fecha+tipo+ha+lote contra trabajos ---
+  const leg2627 = legAll.filter(r => {
+    const c = r.campania ? mgNormalizarCampania(r.campania) : _mgCampaniaDeFechaStr(r.fecha);
+    return c === '26/27';
+  });
+  const { lote: _l, ..._ } = {}; // unused
+
+  // Para cada legacy 26/27 propio, buscar si hay un trabajo con mismo fecha+tipo+ha+lote texto
+  const loteMap2 = Object.fromEntries(_mgLotes.map(l => [l.id, l]));
+  const leg2627propios = leg2627.filter(r => _MG_CAMPOS_PROPIOS_RE.test(r.campo || ''));
+
+  const leg2627analisis = leg2627propios.map(r => {
+    // ¿Tiene match por origen_id?
+    const matchOid = migradosSet.has(String(r.id).trim());
+    // ¿Tiene match por fecha+tipo+ha? (fuzzy, para detectar trabajos sin origen_id)
+    const rFecha  = (r.fecha || '').slice(0, 10);
+    const rTipo   = (r.tipo || '').toLowerCase().replace(/\s/g, '');
+    const rHa     = Number(r.hectareas) || 0;
+    const { loteId: rLoteId } = _mgResolverLoteId(r.campo, r.lote);
+    const matchFuzzy = _mgTodosTrabajos.some(t => {
+      if ((t.fecha || '').slice(0, 10) !== rFecha) return false;
+      const tTipo = (t.tipo_labor || '').toLowerCase().replace(/\s/g, '');
+      if (tTipo !== rTipo && !tTipo.startsWith(rTipo.slice(0, 4)) && !rTipo.startsWith(tTipo.slice(0, 4))) return false;
+      if (rHa && Math.abs((Number(t.hectareas) || 0) - rHa) > 0.1) return false;
+      if (rLoteId && t.lote_id !== rLoteId) return false;
+      return true;
+    });
+    return { r, matchOid, matchFuzzy, rLoteId };
+  });
+
+  return { propios, migradosSet, propiosConMatch, legAll, muestrasOrigen, muestrasLegId,
+           trab2627detalle, leg2627analisis };
 }
 
-function _mgActualizarDiagnosticoLegacy({ propios, migradosSet, propiosConMatch, legAll }) {
+function _mgActualizarDiagnosticoLegacy({ propios, migradosSet, propiosConMatch, legAll,
+    muestrasOrigen, muestrasLegId, trab2627detalle, leg2627analisis }) {
   // ── A) Separar migrados y sin migrar ──────────────────────────────────────
   const propiosMigrados    = propios.filter(r => migradosSet.has(String(r.id).trim()));
   const propiosSinMigrar   = propios.filter(r => !migradosSet.has(String(r.id).trim()));
@@ -297,6 +363,70 @@ function _mgActualizarDiagnosticoLegacy({ propios, migradosSet, propiosConMatch,
         <tbody>${ambiguosHtml}</tbody>
       </table></div>
     </details>` : ''}
+
+    <details style="margin-bottom:12px">
+      <summary style="cursor:pointer;font-size:13px;font-weight:600">
+        🔬 Diagnóstico tipos origen_id
+      </summary>
+      <div style="font-size:11px;font-family:monospace;background:var(--fondo-alt,#f5f5f5);padding:8px;border-radius:4px;overflow-x:auto">
+        <strong>5 trabajos.origen_id:</strong><br>
+        ${(muestrasOrigen||[]).map(x =>
+          `id=${x.trabajo_id.slice(0,8)}… → origen_id="${_esc(String(x.origen_id))}" tipo=${x.tipo_origen_id} len=${x.len}`
+        ).join('<br>') || '(ninguno con origen_id)'}
+        <br><br>
+        <strong>5 trabajos_agricolas.id:</strong><br>
+        ${(muestrasLegId||[]).map(x =>
+          `id="${_esc(String(x.id))}" tipo=${x.tipo} len=${x.len} campo="${_esc(x.campo||'')}"`
+        ).join('<br>') || '(sin registros)'}
+      </div>
+    </details>
+
+    <details style="margin-bottom:12px" open>
+      <summary style="cursor:pointer;font-size:13px;font-weight:600">
+        🔬 Análisis 26/27: trabajos c/lote (${trab2627detalle.length}) y legacy propios (${leg2627analisis.length})
+      </summary>
+      <div style="font-size:11px;margin-bottom:6px">
+        <strong>Trabajos 26/27 con lote_id</strong> — tienen origen_id?
+      </div>
+      <div class="table-wrap" style="margin-bottom:10px"><table style="font-size:11px">
+        <thead><tr><th>Fecha</th><th>Tipo</th><th>Ha</th><th>Cultivo</th><th>origen_id</th><th>leg campo</th><th>leg lote</th><th>leg cliente</th><th>es propio?</th></tr></thead>
+        <tbody>${(trab2627detalle||[]).map(d => `<tr>
+          <td>${_esc(d.fecha||'')}</td>
+          <td>${_esc(d.tipo||'')}</td>
+          <td style="text-align:right">${d.ha||''}</td>
+          <td>${_esc(d.cultivo||'')}</td>
+          <td style="font-family:monospace;font-size:10px">${d.origen_id ? d.origen_id.slice(0,8)+'…' : '<em style="color:var(--rojo)">null</em>'}</td>
+          <td>${d.leg_encontrado ? _esc(d.leg_campo||'—') : (d.origen_id ? '<em style="color:var(--rojo)">no encontrado</em>' : '—')}</td>
+          <td>${_esc(d.leg_lote||'—')}</td>
+          <td>${_esc(d.leg_cliente||'—')}</td>
+          <td>${d.es_propio_campo === null ? '—' : (d.es_propio_campo ? '✓' : '<span style="color:var(--rojo)">✗</span>')}</td>
+        </tr>`).join('') || '<tr><td colspan="9" style="color:var(--texto-suave);text-align:center">Ninguno</td></tr>'}</tbody>
+      </table></div>
+
+      <div style="font-size:11px;margin-bottom:6px">
+        <strong>Legacy propios 26/27</strong> — cruce por origen_id y por fecha+tipo+ha+lote
+      </div>
+      <div class="table-wrap"><table style="font-size:11px">
+        <thead><tr><th>Fecha</th><th>Tipo</th><th>Ha</th><th>Cultivo</th><th>Campo</th><th>Lote txt</th><th>Lote resuelto</th><th>Match oid</th><th>Match fuzzy</th></tr></thead>
+        <tbody>${(leg2627analisis||[]).map(a => `<tr>
+          <td>${_esc(a.r.fecha||'')}</td>
+          <td>${_esc(a.r.tipo||'')}</td>
+          <td style="text-align:right">${a.r.hectareas||''}</td>
+          <td>${_esc(a.r.cultivo||'')}</td>
+          <td>${_esc(mgNombreCanonCampo(a.r.campo||''))}</td>
+          <td>${_esc(a.r.lote||'')}</td>
+          <td style="font-size:10px;font-family:monospace">${a.rLoteId ? a.rLoteId.slice(0,8)+'…' : '<em>no</em>'}</td>
+          <td>${a.matchOid ? '✓' : '✗'}</td>
+          <td>${a.matchFuzzy ? '✓' : '✗'}</td>
+        </tr>`).join('') || '<tr><td colspan="9" style="color:var(--texto-suave);text-align:center">Ninguno</td></tr>'}</tbody>
+      </table></div>
+      <div style="font-size:11px;margin-top:6px;color:var(--texto-suave)">
+        Match oid: ${(leg2627analisis||[]).filter(a=>a.matchOid).length} ·
+        Match fuzzy (fecha+tipo+ha+lote): ${(leg2627analisis||[]).filter(a=>a.matchFuzzy).length} ·
+        Solo fuzzy (no oid): ${(leg2627analisis||[]).filter(a=>!a.matchOid && a.matchFuzzy).length} ·
+        Ningún match: ${(leg2627analisis||[]).filter(a=>!a.matchOid && !a.matchFuzzy).length}
+      </div>
+    </details>
   `;
 }
 
