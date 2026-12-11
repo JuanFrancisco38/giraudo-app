@@ -13,7 +13,7 @@ const {
   mgArsAUsd, mgMontosLinea,
   mgDiasEnCampania, mgDiasTemporada, mgCostoAlquilerCiclo,
   mgNombreCanonCampo, mgAlquilerCampoCampania, mgResolverTarifaLabor,
-  mgCampaniasDePeriodo,
+  mgCampaniasDePeriodo, mgSugerirAlquilerDeBoletas,
 } = require('../js/agricultura/margenes_calc.js');
 
 let passed = 0, failed = 0;
@@ -1040,6 +1040,56 @@ console.log('\n── C1-6.9: Normalización nombres campo ──');
   assert('C1-6.9: Don Alfredo (Azcona) → Don Alfredo (Azcona)', mgNombreCanonCampo('Don Alfredo (Azcona)'), 'Don Alfredo (Azcona)');
   assert('C1-6.9: Doña Vica normaliza', mgNombreCanonCampo('Doña Vica'), 'Doña Vica');
   assert('C1-6.9: Sant-Yago normaliza', mgNombreCanonCampo('Sant-Yago'), 'Sant-Yago');
+}
+
+// C1-7: mgSugerirAlquilerDeBoletas — fallback desde facturas recibidas
+console.log('\n── C1-7: Sugerencia alquiler desde boletas ──');
+{
+  // Dos boletas de Azcona en campaña 25/26
+  const boletas25 = [
+    { id: 1, fecha: '2026-03-01', concepto: 'Arriendo 25/26', monto: 1200000,
+      proveedor: 'Establ. Azcona', categoria: 'Arrendamientos Rurales',
+      observaciones: JSON.stringify({ tipo_factura: 'recibida', campania: '25/26' }) },
+    { id: 2, fecha: '2026-05-01', concepto: 'Arriendo 25/26 2da cuota', monto: 800000,
+      proveedor: 'Azcona SRL', categoria: 'Arrendamientos Rurales',
+      observaciones: JSON.stringify({ tipo_factura: 'recibida', campania: '25/26' }) },
+    // Boleta de otra campaña → debe excluirse
+    { id: 3, fecha: '2025-03-01', concepto: 'Arriendo 24/25', monto: 500000,
+      proveedor: 'Azcona SRL', categoria: 'Arrendamientos Rurales',
+      observaciones: JSON.stringify({ tipo_factura: 'recibida', campania: '24/25' }) },
+    // Boleta de Doña Vica → debe excluirse para Azcona
+    { id: 4, fecha: '2026-03-01', concepto: 'Arriendo campo propio 25/26', monto: 2000000,
+      proveedor: 'Doe SRL', categoria: 'Arrendamientos Rurales',
+      observaciones: JSON.stringify({ tipo_factura: 'recibida', campania: '25/26' }) },
+  ];
+
+  const sug = mgSugerirAlquilerDeBoletas('Don Alfredo (Azcona)', '25/26', boletas25);
+  assert('C1-7: sug no es null', sug != null, true);
+  assert('C1-7: totalPool suma las 2 boletas de Azcona', sug && sug.totalPool, 2000000);
+  assert('C1-7: cantFacturas = 2', sug && sug.cantFacturas, 2);
+  assert('C1-7: hectareasTotales = 278 (pool Azcona)', sug && sug.hectareasTotales, 278);
+
+  // Boleta de campaña diferente no debe encontrarse
+  const sugOtra = mgSugerirAlquilerDeBoletas('Don Alfredo (Azcona)', '24/25', boletas25);
+  assert('C1-7: campaña 24/25 excluye boletas de 25/26', sugOtra && sugOtra.totalPool, 500000);
+
+  // Sin boletas de Azcona para 26/27
+  const sugFutura = mgSugerirAlquilerDeBoletas('Don Alfredo (Azcona)', '26/27', boletas25);
+  assert('C1-7: sin boletas → null', sugFutura, null);
+
+  // mgAlquilerCampoCampania con fallback a boletas para Azcona 25/26 sin cuotas
+  const datosFallback = mgAlquilerCampoCampania(
+    'Don Alfredo (Azcona)', '25/26',
+    [], // sin contratos
+    [], // sin cuotas
+    [], // sin manuales
+    [], // sin índices
+    { tcDolar: 1050, boletas: boletas25 }
+  );
+  assert('C1-7: origen = sugerido_boletas', datosFallback.origen, 'sugerido_boletas');
+  assert('C1-7: estimado = true', datosFallback.estimado, true);
+  assert('C1-7: totalArs es null (Azcona: sin hectareasBase de contrato)', datosFallback.totalArs, null);
+  assert('C1-7: sugerencia existe', datosFallback.sugerencia != null, true);
 }
 
 console.log(`\n${passed} pasados · ${failed} fallidos`);

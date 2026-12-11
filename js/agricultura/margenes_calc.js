@@ -607,6 +607,18 @@ function mgCalcularLineasCiclo(ciclo, trabajos, liquidaciones, precios, tarifas,
             nota: `Alquiler de ${campoNorm} no cargado para ${d.campania}. Ver panel "Alquiler por campo".`,
             faltante: true,
           });
+        } else if (d.origen === 'sugerido_boletas') {
+          // Sugerencia desde facturas: mostrar monto sugerido pero marcar incompleto
+          lineas.push({
+            id_ref: `alquiler_sugerido_${d.campania}`, origen: 'calculado', tipo: 'costo', rubro: 'alquiler',
+            concepto: `Alquiler ${d.campania} (${d.dias} días) — sugerido`,
+            cantidad: d.dias, unidad: 'días',
+            precio_unitario: d.tasaHaDia,
+            ...mgMontosLinea(null, null, tcUsd), // null → estado incompleto
+            es_estimado: true, ajustada: false, excluida: false,
+            nota: `$${Math.round(d.costo).toLocaleString('es-AR')} sugerido desde facturas recibidas — confirmar en el panel "Alquiler por campo"`,
+            sugerido: true, costoSugerido: d.costo,
+          });
         } else {
           lineas.push({
             id_ref: `alquiler_${d.campania}`, origen: 'calculado', tipo: 'costo', rubro: 'alquiler',
@@ -847,7 +859,7 @@ function mgCostoAlquilerCiclo(alquileresCampania, ocupacion, hectareasCiclo) {
     const costo = hectareasCiclo * tasaHaDia * dias;
     total += costo;
     detalle.push({ campania: camp, dias, tasaHaDia, costo, faltante: false,
-                   estimado: !!datos.estimado });
+                   estimado: !!datos.estimado, origen: datos.origen || null });
   });
   return { total, detalle };
 }
@@ -873,6 +885,22 @@ function mgAlquilerCampoCampania(campo, campania, contratos, cuotas, manuales, i
       c.sentido === 'paga' && mgNombreCanonCampo(c.campo) === 'Don Alfredo (Azcona)'
     );
     if (!contratosAzcona.length) {
+      // Sin contratos en BD: intentar fallback manual y boletas (campañas viejas sin contrato cargado)
+      const manualAz = (manuales || []).find(m =>
+        mgNombreCanonCampo(m.campo) === 'Don Alfredo (Azcona)' && mgNormalizarCampania(m.campania) === campN
+      );
+      if (manualAz) {
+        return { totalArs: manualAz.monto_total_ars, totalUsd: null,
+                 hectareasBase: manualAz.hectareas_base || null, origen: 'manual', estimado: false };
+      }
+      const campAnio0 = parseInt(campN.split('/')[0], 10);
+      if (campAnio0 < 26 && opts && opts.boletas) {
+        const sug0 = mgSugerirAlquilerDeBoletas('Don Alfredo (Azcona)', campN, opts.boletas);
+        if (sug0) {
+          return { totalArs: null, totalUsd: null, hectareasBase: null,
+                   origen: 'sugerido_boletas', estimado: true, sugerencia: sug0 };
+        }
+      }
       return { totalArs: null, totalUsd: null, hectareasBase: null, origen: 'alquileres', estimado: false };
     }
     const hectareasBase = contratosAzcona[0].hectareas || null;
@@ -887,7 +915,25 @@ function mgAlquilerCampoCampania(campo, campania, contratos, cuotas, manuales, i
       contIds.has(c.contrato_id) && mgNormalizarCampania(c.campania) === campN
     );
     if (!cuotasCamp.length) {
-      return { totalArs: null, totalUsd: null, hectareasBase, origen: 'alquileres', estimado: false };
+      // Sin cuotas: caer a margen_alquiler_campo (confirmación manual) y luego a boletas
+      const manual = (manuales || []).find(m =>
+        mgNombreCanonCampo(m.campo) === 'Don Alfredo (Azcona)' && mgNormalizarCampania(m.campania) === campN
+      );
+      if (manual) {
+        return { totalArs: manual.monto_total_ars, totalUsd: null,
+                 hectareasBase: manual.hectareas_base || hectareasBase, origen: 'manual', estimado: false };
+      }
+      // Sugerir desde boletas solo para campañas anteriores a 26/27
+      const campAnio = parseInt(campN.split('/')[0], 10);
+      if (campAnio < 26 && opts && opts.boletas) {
+        const sug = mgSugerirAlquilerDeBoletas('Don Alfredo (Azcona)', campN, opts.boletas);
+        if (sug) {
+          return { totalArs: (sug.totalPool / sug.hectareasTotales) * hectareasBase,
+                   totalUsd: null, hectareasBase, origen: 'sugerido_boletas',
+                   estimado: true, sugerencia: sug };
+        }
+      }
+      return { totalArs: null, totalUsd: null, hectareasBase, origen: 'faltante', estimado: false };
     }
 
     // opts.tcDolar: TC de referencia para cuotas sin dolar (marca estimadoUsd)
@@ -921,20 +967,69 @@ function mgAlquilerCampoCampania(campo, campania, contratos, cuotas, manuales, i
     };
   }
 
-  // Doña Vica / Sant-Yago: desde margen_alquiler_campo
+  // Doña Vica / Sant-Yago: desde margen_alquiler_campo con fallback a boletas
   const manual = (manuales || []).find(m =>
     mgNombreCanonCampo(m.campo) === campoN && mgNormalizarCampania(m.campania) === campN
   );
-  if (!manual) {
-    return { totalArs: null, totalUsd: null, hectareasBase: null, origen: 'faltante', estimado: false };
+  if (manual) {
+    return { totalArs: manual.monto_total_ars, totalUsd: null,
+             hectareasBase: manual.hectareas_base, origen: 'manual', estimado: false };
   }
-  return {
-    totalArs: manual.monto_total_ars,
-    totalUsd: null,
-    hectareasBase: manual.hectareas_base,
-    origen: 'manual',
-    estimado: false,
-  };
+  if (opts && opts.boletas) {
+    const sug = mgSugerirAlquilerDeBoletas(campoN, campN, opts.boletas);
+    if (sug) {
+      // Para Doña Vica/Sant-Yago el totalPool es del pool completo; sin hectáreas del lote
+      // → devolver el total del pool y las hectáreas del pool; margenes.js calculará la proporción
+      return { totalArs: null, totalUsd: null, hectareasBase: null,
+               origen: 'sugerido_boletas', estimado: true, sugerencia: sug };
+    }
+  }
+  return { totalArs: null, totalUsd: null, hectareasBase: null, origen: 'faltante', estimado: false };
+}
+
+// ── Sugerencia de alquiler desde facturas recibidas ──────────────────────────
+//
+// Misma lógica que costoArrendamientoLote en lotes.js, pero pura y portable.
+// boletas: filas de la tabla `boletas` filtradas como facturas recibidas
+//          (observaciones.tipo_factura === 'recibida')
+// Devuelve { totalArs, cantFacturas } o null si no hay boletas del campo/campaña.
+const _MG_POOLS_ARR = [
+  { campos: ['Don Alfredo (Azcona)'], proveedorMatch: 'azcona', hectareasTotales: 278 },
+  { campos: ['Doña Vica', 'Sant-Yago'], excluirProveedor: 'azcona', hectareasTotales: 490 },
+];
+
+function _mgCampaniaDeBoleta(b) {
+  let obs = {};
+  try { obs = JSON.parse(b.observaciones || '{}'); } catch(e) {}
+  if (obs.campania) return mgNormalizarCampania(obs.campania);
+  const m = (b.concepto || '').match(/(20)?(\d{2})\s*[\/\-]\s*(20)?(\d{2})/);
+  if (m) return `${m[2]}/${m[4]}`;
+  if (b.fecha) {
+    const f = new Date(b.fecha + 'T12:00:00');
+    const anio = f.getFullYear() % 100;
+    const mes  = f.getMonth() + 1;
+    return mes >= 7 ? `${anio}/${String(anio + 1).slice(-2)}` : `${String(anio - 1).slice(-2)}/${anio}`;
+  }
+  return '';
+}
+
+function mgSugerirAlquilerDeBoletas(campo, campania, boletas) {
+  const campoN = mgNombreCanonCampo(campo);
+  const campN  = mgNormalizarCampania(campania);
+  const pool = _MG_POOLS_ARR.find(p => p.campos.includes(campoN));
+  if (!pool) return null;
+  let totalPool = 0, cantFacturas = 0;
+  (boletas || []).forEach(b => {
+    if (b.categoria !== 'Arrendamientos Rurales') return;
+    const prov = _mgNorm(b.proveedor || '');
+    if (pool.proveedorMatch && !prov.includes(_mgNorm(pool.proveedorMatch))) return;
+    if (pool.excluirProveedor && prov.includes(_mgNorm(pool.excluirProveedor))) return;
+    if (_mgCampaniaDeBoleta(b) !== campN) return;
+    totalPool += parseFloat(b.monto) || 0;
+    cantFacturas++;
+  });
+  if (!cantFacturas) return null;
+  return { totalPool, hectareasTotales: pool.hectareasTotales, cantFacturas };
 }
 
 // ── Normalización de nombre de campo ─────────────────────────────────────────
@@ -970,6 +1065,6 @@ if (typeof module !== 'undefined') {
     mgArsAUsd, mgMontosLinea,
     mgDiasEnCampania, mgDiasTemporada, mgCostoAlquilerCiclo,
     mgNombreCanonCampo, mgAlquilerCampoCampania, mgResolverTarifaLabor,
-    mgCampaniasDePeriodo,
+    mgCampaniasDePeriodo, mgSugerirAlquilerDeBoletas,
   };
 }

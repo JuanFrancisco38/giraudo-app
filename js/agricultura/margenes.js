@@ -1179,7 +1179,7 @@ async function _mgRenderTabMargen(cont, ciclo, lote, headerHtml) {
   const campoCanon = mgNombreCanonCampo(lote.campo || '');
 
   const [margenRows, todasLiquidaciones, todosPrecios, tarifas, tablaPrecios,
-         alqContratos, alqCuotas, alqIndices, alqManuales] = await Promise.all([
+         alqContratos, alqCuotas, alqIndices, alqManuales, boletasRaw] = await Promise.all([
     _mgGet('margenes_lote', `?ciclo_id=eq.${ciclo.id}&campania=eq.${encodeURIComponent(campN)}&limit=1`),
     _mgGet('liquidaciones_granos', '?order=fecha.asc'),
     _mgGet('margen_precios', '?order=campania.desc,producto.asc'),
@@ -1189,7 +1189,11 @@ async function _mgRenderTabMargen(cont, ciclo, lote, headerHtml) {
     _mgGet('alquiler_cuotas', '?select=id,contrato_id,campania,kg,indice,total,dolar&order=mes.asc'),
     _mgGet('alquiler_indices', '?select=mes,promedio&order=mes.desc&limit=12'),
     _mgGet('margen_alquiler_campo', ''),
+    _mgGet('boletas', '?select=id,fecha,concepto,monto,proveedor,categoria,observaciones'),
   ]);
+  const boletas = (boletasRaw || []).filter(b => {
+    try { return JSON.parse(b.observaciones || '{}').tipo_factura === 'recibida'; } catch(e) { return false; }
+  });
 
   // Guardar en cache para el panel de alquiler y recalcular
   _mgAlqContratosCache = alqContratos;
@@ -1240,9 +1244,8 @@ async function _mgRenderTabMargen(cont, ciclo, lote, headerHtml) {
   for (const c of campanasTocadas) {
     const datos = mgAlquilerCampoCampania(
       campoCanon, c, alqContratos, alqCuotas, alqManuales, alqIndices,
-      { tcDolar: _mgTcUsd }
+      { tcDolar: _mgTcUsd, boletas }
     );
-    // Incluir siempre (con o sin datos) para que mgCostoAlquilerCiclo detecte faltantes
     alquileresPorCampania[c] = datos;
   }
 
@@ -1685,7 +1688,7 @@ async function mgRecalcularMargen() {
   if (!mc || !ciclo) return;
   mc.innerHTML = '<div style="padding:16px;color:var(--texto-suave);font-size:13px">Recalculando…</div>';
   const [todasLiquidaciones, todosPrecios, tarifas, tablaPrecios2,
-         alqContratos2, alqCuotas2, alqIndices2, alqManuales2] = await Promise.all([
+         alqContratos2, alqCuotas2, alqIndices2, alqManuales2, boletasRaw2] = await Promise.all([
     _mgGet('liquidaciones_granos', '?order=fecha.asc'),
     _mgGet('margen_precios', '?order=campania.desc,producto.asc'),
     _mgGet('tarifas_trabajos', ''),
@@ -1694,7 +1697,11 @@ async function mgRecalcularMargen() {
     _mgGet('alquiler_cuotas', '?select=id,contrato_id,campania,kg,indice,total,dolar&order=mes.asc'),
     _mgGet('alquiler_indices', '?select=mes,promedio&order=mes.desc&limit=12'),
     _mgGet('margen_alquiler_campo', ''),
+    _mgGet('boletas', '?select=id,fecha,concepto,monto,proveedor,categoria,observaciones'),
   ]);
+  const boletas2 = (boletasRaw2 || []).filter(b => {
+    try { return JSON.parse(b.observaciones || '{}').tipo_factura === 'recibida'; } catch(e) { return false; }
+  });
   _mgAlqContratosCache = alqContratos2;
   _mgAlqCuotasCache    = alqCuotas2;
   _mgAlqIndicesCache   = alqIndices2;
@@ -1732,7 +1739,7 @@ async function mgRecalcularMargen() {
   for (const c of campanasTocadas2) {
     alquileresPorCampania2[c] = mgAlquilerCampoCampania(
       campoCanon2, c, alqContratos2, alqCuotas2, alqManuales2, alqIndices2,
-      { tcDolar: _mgTcUsd }
+      { tcDolar: _mgTcUsd, boletas: boletas2 }
     );
   }
 
@@ -1876,48 +1883,91 @@ async function mgAbrirPanelAlquiler() {
 
   cont.innerHTML = '<div style="padding:24px;text-align:center;color:var(--texto-suave)">Cargando alquiler…</div>';
 
-  const [contratos, cuotas, indices, manuales] = await Promise.all([
+  const [contratos, cuotas, indices, manuales, boletasRawP] = await Promise.all([
     _mgGet('alquiler_contratos', '?select=id,nombre,sentido,campo,hectareas,activo'),
     _mgGet('alquiler_cuotas', '?select=id,contrato_id,campania,kg,indice,total,dolar&order=mes.asc'),
     _mgGet('alquiler_indices', '?select=mes,promedio&order=mes.desc&limit=12'),
     _mgGet('margen_alquiler_campo', ''),
+    _mgGet('boletas', '?select=id,fecha,concepto,monto,proveedor,categoria,observaciones'),
   ]);
   _mgAlqContratosCache = contratos;
   _mgAlqCuotasCache    = cuotas;
   _mgAlqIndicesCache   = indices;
   _mgAlqManualesCache  = manuales;
+  const boletasP = (boletasRawP || []).filter(b => {
+    try { return JSON.parse(b.observaciones || '{}').tipo_factura === 'recibida'; } catch(e) { return false; }
+  });
 
-  // Calcular datos para todos los campos propios y la campaña actual
+  // Campañas a mostrar: las tocadas por el período de ocupación del ciclo abierto
+  const ocup = _mgCicloFicha
+    ? (() => {
+        const cultN2 = mgNormalizarCultivo(_mgCicloFicha.cultivo);
+        const cl2 = _mgCiclos.filter(c => c.lote_id === _mgCicloFicha.lote_id && mgNormalizarCultivo(c.cultivo) === cultN2)
+          .sort((a, b) => (a.fecha_inicio||'').localeCompare(b.fecha_inicio||''));
+        const ix2 = cl2.findIndex(c => c.id === _mgCicloFicha.id);
+        return mgCalcularOcupacion(_mgCicloFicha, ix2 > 0 ? cl2[ix2 - 1] : null);
+      })()
+    : null;
+  const campaniasPeriodo = ocup ? mgCampaniasDePeriodo(ocup.desde, ocup.hasta) : [campN];
   const camposCanon = [...new Set(_mgLotes.map(l => mgNombreCanonCampo(l.campo)))].sort();
-  const filasCampos = camposCanon.map(campo => {
-    const datos = mgAlquilerCampoCampania(campo, campN, contratos, cuotas, manuales, indices, { tcDolar: _mgTcUsd });
-    const ha    = datos.hectareasBase || '—';
-    const tasaHaDia = (datos.totalArs != null && datos.hectareasBase && mgDiasTemporada(campN))
-      ? datos.totalArs / datos.hectareasBase / mgDiasTemporada(campN) : null;
-    const faltaStyle = datos.origen === 'faltante' ? 'color:var(--rojo);font-weight:600' : '';
-    const estimadoTag = datos.estimado ? ' <span style="font-size:10px;color:#e67e22">~est.</span>' : '';
-    const origenTag = datos.origen === 'alquileres'
-      ? '<span style="font-size:10px;color:var(--texto-suave)">Contratos</span>'
-      : datos.origen === 'manual'
-        ? '<span style="font-size:10px;color:var(--texto-suave)">Manual</span>'
-        : '<span style="font-size:10px;color:var(--rojo)">Falta cargar</span>';
-    const acciones = datos.origen !== 'alquileres'
-      ? `<button class="btn-sm" onclick="mgEditarAlquilerManual('${_esc(campo)}','${_esc(campN)}')">✎ Cargar</button>`
-      : '';
-    return `<tr>
-      <td>${_esc(campo)}</td>
-      <td style="text-align:right">${typeof ha === 'number' ? fmtNum(ha) : ha}</td>
-      <td style="text-align:right${datos.totalArs != null ? '' : ';'+faltaStyle}">${datos.totalArs != null ? fmtMonto(datos.totalArs,'ARS')+estimadoTag : '—'}</td>
-      <td style="text-align:right">${tasaHaDia != null ? fmtMonto(tasaHaDia,'ARS')+'/ha/día' : '—'}</td>
-      <td>${origenTag}</td>
-      <td>${acciones}</td>
-    </tr>`;
-  }).join('');
+
+  // Construir filas: una por (campo, campaña)
+  let filasCampos = '';
+  for (const c of campaniasPeriodo) {
+    const campLabel = `<tr><td colspan="7" style="font-size:11px;font-weight:600;color:var(--texto-suave);padding-top:10px">Campaña ${_esc(c)}</td></tr>`;
+    filasCampos += campLabel;
+    for (const campo of camposCanon) {
+      const datos = mgAlquilerCampoCampania(campo, c, contratos, cuotas, manuales, indices,
+        { tcDolar: _mgTcUsd, boletas: boletasP });
+      const ha    = datos.hectareasBase;
+      const tasaHaDia = (datos.totalArs != null && datos.hectareasBase && mgDiasTemporada(c))
+        ? datos.totalArs / datos.hectareasBase / mgDiasTemporada(c) : null;
+      const esDesdeMod = datos.origen === 'alquileres'; // viene del módulo → no tocar
+      const estimadoTag = datos.estimado && datos.origen !== 'sugerido_boletas'
+        ? ' <span style="font-size:10px;color:#e67e22">~est.</span>' : '';
+      let montoCell, origenTag, accionesCell;
+      if (esDesdeMod) {
+        montoCell  = datos.totalArs != null ? fmtMonto(datos.totalArs,'ARS')+estimadoTag : '—';
+        origenTag  = '<span style="font-size:10px;color:var(--texto-suave)">Contratos</span>';
+        accionesCell = '';
+      } else if (datos.origen === 'manual') {
+        montoCell  = fmtMonto(datos.totalArs,'ARS');
+        origenTag  = '<span style="font-size:10px;color:var(--texto-suave)">Manual</span>';
+        accionesCell = `<button class="btn-sm" onclick="mgEditarAlquilerManual('${_esc(campo)}','${_esc(c)}')">✎ Editar</button>`;
+      } else if (datos.origen === 'sugerido_boletas') {
+        const sug = datos.sugerencia;
+        const montoSug = datos.totalArs != null
+          ? datos.totalArs
+          : (sug ? sug.totalPool / sug.hectareasTotales * (ha || sug.hectareasTotales) : null);
+        montoCell  = montoSug != null
+          ? `<span style="color:#e67e22">${fmtMonto(montoSug,'ARS')}</span> <span style="font-size:10px;color:var(--texto-suave)">(${sug?.cantFacturas || '?'} factura${sug?.cantFacturas !== 1 ? 's' : ''})</span>`
+          : '—';
+        origenTag  = '<span style="font-size:10px;color:#e67e22">Sugerido boletas</span>';
+        const haArg = ha || (sug ? sug.hectareasTotales : null);
+        accionesCell = montoSug != null && haArg
+          ? `<button class="btn-sm" onclick="mgUsarMontoSugerido('${_esc(campo)}','${_esc(c)}',${Math.round(montoSug)},${haArg})">✔ Usar este monto</button>`
+          + `<button class="btn-sm" style="margin-left:4px" onclick="mgEditarAlquilerManual('${_esc(campo)}','${_esc(c)}')">✎ Editar</button>`
+          : `<button class="btn-sm" onclick="mgEditarAlquilerManual('${_esc(campo)}','${_esc(c)}')">✎ Cargar</button>`;
+      } else {
+        montoCell  = '<span style="color:var(--rojo);font-weight:600">—</span>';
+        origenTag  = '<span style="font-size:10px;color:var(--rojo)">Falta cargar</span>';
+        accionesCell = `<button class="btn-sm" onclick="mgEditarAlquilerManual('${_esc(campo)}','${_esc(c)}')">✎ Cargar</button>`;
+      }
+      filasCampos += `<tr>
+        <td style="padding-left:16px">${_esc(campo)}</td>
+        <td style="text-align:right">${ha != null ? fmtNum(ha) : '—'}</td>
+        <td style="text-align:right">${montoCell}</td>
+        <td style="text-align:right">${tasaHaDia != null ? fmtMonto(tasaHaDia,'ARS')+'/ha/día' : '—'}</td>
+        <td>${origenTag}</td>
+        <td>${accionesCell}</td>
+      </tr>`;
+    }
+  }
 
   cont.innerHTML = `
     <div style="margin-bottom:14px;display:flex;gap:8px;align-items:center">
       <button class="btn-sm" onclick="mgCambiarFichaTab('margen')">← Volver al margen</button>
-      <span style="font-size:13px;font-weight:600">Alquiler por campo — Campaña ${_esc(campN)}</span>
+      <span style="font-size:13px;font-weight:600">Alquiler por campo</span>
     </div>
     <div class="card">
       <div class="card-body">
@@ -1925,7 +1975,7 @@ async function mgAbrirPanelAlquiler() {
           <thead><tr>
             <th>Campo</th>
             <th style="text-align:right">Ha base</th>
-            <th style="text-align:right">Total ${_esc(campN)}</th>
+            <th style="text-align:right">Total anual</th>
             <th style="text-align:right">Tasa/ha/día</th>
             <th>Origen</th>
             <th></th>
@@ -1933,12 +1983,33 @@ async function mgAbrirPanelAlquiler() {
           <tbody>${filasCampos || '<tr><td colspan="6" style="text-align:center;color:var(--texto-suave)">Sin campos propios</td></tr>'}</tbody>
         </table></div>
         <div style="margin-top:10px;font-size:11px;color:var(--texto-suave)">
-          Contratos: datos tomados de <code>alquiler_contratos/cuotas</code> (solo lectura).<br>
-          Manual: completá el total anual de alquiler para Doña Vica y Sant-Yago campo por campaña.
+          <strong>Contratos:</strong> del módulo de Alquileres (solo lectura).<br>
+          <strong>Sugerido boletas:</strong> suma de facturas recibidas de arrendamiento de esa campaña — confirmá antes de usar.<br>
+          <strong>Manual:</strong> monto cargado a mano para esta campaña.
         </div>
       </div>
     </div>
   `;
+}
+
+async function mgUsarMontoSugerido(campo, campania, montoArs, hectareasBase) {
+  if (!confirm(`¿Guardar $${montoArs.toLocaleString('es-AR')} como alquiler de ${campo} ${campania}?\nEste monto fue sugerido desde facturas recibidas y quedará como "confirmado".`)) return;
+  const existing = _mgAlqManualesCache.find(m =>
+    mgNombreCanonCampo(m.campo) === mgNombreCanonCampo(campo) &&
+    mgNormalizarCampania(m.campania) === mgNormalizarCampania(campania)
+  );
+  const payload = {
+    campo: mgNombreCanonCampo(campo),
+    campania: mgNormalizarCampania(campania),
+    monto_total_ars: montoArs,
+    hectareas_base: hectareasBase,
+    nota: 'desde facturas recibidas',
+  };
+  const r = await _sbW(existing ? 'PATCH' : 'POST', 'margen_alquiler_campo', payload,
+    existing ? `?id=eq.${existing.id}` : '', 'alquiler manual');
+  if (!r) return;
+  toast('Alquiler guardado');
+  mgAbrirPanelAlquiler();
 }
 
 function mgEditarAlquilerManual(campo, campania) {
