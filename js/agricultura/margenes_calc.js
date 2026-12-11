@@ -385,6 +385,21 @@ function mgCalcularMargen(lineas, hectareas) {
 // ciclo: { lote_id, cultivo, campania, hectareas, fecha_inicio, fecha_fin }
 // trabajos: lista de trabajos del ciclo (con trabajo_insumos, trabajo_maquinaria, trabajo_contratista)
 // liquidaciones: registros de liquidaciones_granos
+// Mapa clave interna → label de tarifas_trabajos.tipo (igual que trabajos.js)
+const _MTR_TIPO_A_LABEL = {
+  movimiento_suelos:   'Labranza',
+  rastrillado:         'Rastrillo',
+  corte:               'Corte',
+  enrollado:           'Enrollado',
+  recoleccion_rollos:  'Enrollado',
+  picado:              'Picado',
+  siembra:             'Siembra',
+  pulverizacion:       'Pulverización',
+  fertilizacion:       'Fertilización',
+  cosecha:             'Cosecha',
+  doble_accion:        'Doble acción',
+};
+
 // precios: registros de margen_precios (tipo='estimado', campania, cultivo, precio_ars_tn o precio_usd_tn)
 // tarifas: registros de tarifas_trabajos
 // opts: { tcUsd }
@@ -478,11 +493,12 @@ function mgCalcularLineasCiclo(ciclo, trabajos, liquidaciones, precios, tarifas,
     if (!porTipoLabor[tipo]) porTipoLabor[tipo] = { pasadas: 0, haTotal: 0, tarifaHa: null, trabajos: [] };
     porTipoLabor[tipo].pasadas++;
     porTipoLabor[tipo].haTotal += (t.hectareas || ha);
-    // Tarifa: del trabajo, o de tarifas_trabajos
+    // Tarifa: del trabajo, o de tarifas_trabajos buscando por label normalizado
     if (t.tarifa_ha) {
       porTipoLabor[tipo].tarifaHa = t.tarifa_ha;
     } else if (!porTipoLabor[tipo].tarifaHa) {
-      const tar = (tarifas || []).find(r => (r.tipo || '').toLowerCase() === tipo.toLowerCase());
+      const label = _mgNorm(_MTR_TIPO_A_LABEL[tipo] || tipo);
+      const tar = (tarifas || []).find(r => _mgNorm(r.tipo || '') === label);
       if (tar) porTipoLabor[tipo].tarifaHa = tar.tarifa_ha;
     }
     porTipoLabor[tipo].trabajos.push(t);
@@ -497,7 +513,7 @@ function mgCalcularLineasCiclo(ciclo, trabajos, liquidaciones, precios, tarifas,
       costo_real: null, // mgCostoRealLabor: siempre null en Fase B
       ...mgMontosLinea(montoArs, null, tcUsd),
       es_estimado: false, ajustada: false, excluida: false,
-      nota: montoArs == null ? 'Sin tarifa de referencia' : null,
+      nota: montoArs == null ? `Cargá la tarifa '${_MTR_TIPO_A_LABEL[tipo] || tipo}' en Gestionar lotes y tarifas` : null,
     });
   });
 

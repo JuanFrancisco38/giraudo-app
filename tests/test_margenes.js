@@ -735,6 +735,22 @@ console.log('\n── C-5: Totales ficha == totales margen ──');
 
 // ── Fase C1: alquiler y ocupación ─────────────────────────────────────────────
 
+// B1c: tarifa de labores busca por label normalizado (movimiento_suelos → Labranza)
+console.log('\n── B1c: Tarifa labores por label ──');
+{
+  const ciclo = { id: 1, lote_id: 1, cultivo: 'Girasol', campania: '26/27', hectareas: 23, fecha_inicio: '2026-07-01', fecha_fin: '2027-04-01' };
+  const trabajos = [1,2,3].map(id => ({
+    id, lote_id: 1, cultivo: 'Girasol', campania: '26/27', tipo_labor: 'movimiento_suelos',
+    fecha: '2026-08-01', hectareas: 23, rendimiento: 0, tarifa_ha: null,
+    trabajo_insumos: [], trabajo_maquinaria: [{ id: id*10 }], trabajo_contratista: [],
+  }));
+  const tarifas = [{ tipo: 'Labranza', tarifa_ha: 25000 }];
+  const r = mgCalcularLineasCiclo(ciclo, trabajos, [], [], tarifas, {});
+  const linea = r.lineas.find(l => l.id_ref === 'labor_movimiento_suelos');
+  assert('B1c: 3 labranza 23ha × 25000 = 1.725.000', linea?.monto_ars_calc, 1725000);
+  assert('B1c: sin nota "Sin tarifa"', linea?.nota, null);
+}
+
 // B1b: rubro fallback por tipo de labor cuando no está en tabla_precios
 console.log('\n── B1b: Rubro fallback por tipo de labor ──');
 {
