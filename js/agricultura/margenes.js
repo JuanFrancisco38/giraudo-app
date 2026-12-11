@@ -37,7 +37,7 @@ async function cargarMargenes() {
 
   _mgRenderCargando();
 
-  const selectTrabajos = '?select=id,fecha,tipo_labor,cultivo,campania,hectareas,tarifa_ha,cantidad_rollos,rendimiento,lote_id,trabajo_insumos(insumo,cantidad,costo_total),trabajo_maquinaria(tarifa_gasoil,cobro_total_pesos,maquinaria(nombre),empleados(nombre)),trabajo_contratista(costo,partes(nombre))';
+  const selectTrabajos = '?select=id,fecha,tipo_labor,cultivo,campania,hectareas,tarifa_ha,cantidad_rollos,rendimiento,lote_id,origen_id,trabajo_insumos(insumo,cantidad,costo_total),trabajo_maquinaria(tarifa_gasoil,cobro_total_pesos,maquinaria(nombre),empleados(nombre)),trabajo_contratista(costo,partes(nombre))';
 
   const [todosLotes, ciclos, todosTrabajos] = await Promise.all([
     sb('GET', 'lotes', '', '?order=campo,lote'),           // todos, sin filtrar
@@ -56,6 +56,119 @@ async function cargarMargenes() {
 
   _mgRenderResumen();
   _mgRenderInformeRelevamiento();
+
+  // Diagnóstico extra (async, no bloquea el render principal)
+  _mgCargarDiagnosticoLegacy().then(_mgActualizarDiagnosticoLegacy).catch(() => {});
+}
+
+// ── Diagnóstico legacy ────────────────────────────────────────────────────────
+
+// Palabras clave para detectar campos propios en trabajos_agricolas.campo
+const _MG_CAMPOS_PROPIOS_RE = /azcona|don\s*alfredo|doña?\s*vica|sant[\s-]?yago/i;
+
+async function _mgCargarDiagnosticoLegacy() {
+  // trabajos_agricolas: solo campos propios, columnas mínimas para diagnóstico
+  const legAll = await sb('GET', 'trabajos_agricolas', '',
+    '?select=id,campo,lote,contratista,cliente,campania,tipo,cultivo' +
+    '&order=campania.asc') || [];
+
+  // Filtrar propios: campo coincide con alias OR contratista='Propio' (sin cliente = cobro propio)
+  const propios = legAll.filter(r =>
+    _MG_CAMPOS_PROPIOS_RE.test(r.campo || '') ||
+    ((r.contratista || '').toLowerCase() === 'propio' && !r.cliente)
+  );
+
+  // IDs de trabajos_agricolas ya migrados (tienen origen_id en tabla trabajos)
+  // Usamos los trabajos ya cargados en _mgTodosTrabajos que tienen origen_id
+  const migradosSet = new Set(
+    _mgTodosTrabajos.map(t => t.origen_id).filter(Boolean)
+  );
+
+  // Trabajos sin lote_id — añadir campos legacy para mostrarlos
+  const sinLoteId = _mgTodosTrabajos.filter(t => !t.lote_id);
+  // Enriquecer con datos legacy si tienen origen_id
+  const legMap = Object.fromEntries(legAll.map(r => [r.id, r]));
+  const sinLoteIdEnriquecidos = sinLoteId.map(t => ({
+    ...t,
+    _leg: t.origen_id ? (legMap[t.origen_id] || null) : null,
+  }));
+
+  return { propios, migradosSet, sinLoteIdEnriquecidos };
+}
+
+function _mgActualizarDiagnosticoLegacy({ propios, migradosSet, sinLoteIdEnriquecidos }) {
+  // ── A) Por campaña: trabajos_agricolas propios vs migrados ──────────────────
+  const porCampLeg = {};
+  propios.forEach(r => {
+    const c = mgNormalizarCampania(r.campania || '—');
+    if (!porCampLeg[c]) porCampLeg[c] = { total: 0, migrados: 0 };
+    porCampLeg[c].total++;
+    if (migradosSet.has(r.id)) porCampLeg[c].migrados++;
+  });
+
+  // ── B) Por campaña: trabajos con lote_id válido ───────────────────────────
+  const porCampNuevo = {};
+  _mgTrabajos.forEach(t => {
+    const c = mgNormalizarCampania(t.campania || '—');
+    porCampNuevo[c] = (porCampNuevo[c] || 0) + 1;
+  });
+
+  // ── C) Enriquecer tabla de sin lote_id con texto legacy ───────────────────
+  // (actualizar el contenedor de diagnóstico en el informe)
+
+  const campañas = [...new Set([...Object.keys(porCampLeg), ...Object.keys(porCampNuevo)])].sort().reverse();
+
+  const tabCampHtml = campañas.map(c => {
+    const leg = porCampLeg[c] || { total: 0, migrados: 0 };
+    const nuevo = porCampNuevo[c] || 0;
+    const sinMigrar = leg.total - leg.migrados;
+    return `<tr>
+      <td>${_esc(c)}</td>
+      <td style="text-align:right">${leg.total}</td>
+      <td style="text-align:right">${leg.migrados}</td>
+      <td style="text-align:right${sinMigrar > 0 ? ';color:var(--rojo);font-weight:600' : ''}">${sinMigrar}</td>
+      <td style="text-align:right">${nuevo}</td>
+    </tr>`;
+  }).join('') || '<tr><td colspan="5" style="text-align:center;color:var(--texto-suave)">Sin datos</td></tr>';
+
+  // ── D) Texto legacy de trabajos sin lote_id ───────────────────────────────
+  const sinLoteHtml = sinLoteIdEnriquecidos.map(t => {
+    const leg = t._leg;
+    const campoLeg = leg ? `campo: "${_esc(leg.campo || '—')}" · lote: "${_esc(leg.lote || '—')}" · contratista: "${_esc(leg.contratista || '—')}" · cliente: "${_esc(leg.cliente || '—')}"` : '(sin origen_id)';
+    return `<li style="font-size:11px;margin-bottom:2px">${_esc(mgNormalizarCampania(t.campania||'?'))} · ${_esc(t.tipo_labor||'?')} · ${_esc(t.cultivo||'?')} — <span style="color:var(--texto-suave)">${campoLeg}</span></li>`;
+  }).join('') || '<li style="color:var(--texto-suave)">Ninguno</li>';
+
+  const contenedor = document.getElementById('mg-diag-legacy');
+  if (!contenedor) return;
+  contenedor.innerHTML = `
+    <details style="margin-bottom:12px" open>
+      <summary style="cursor:pointer;font-size:13px;font-weight:600">
+        📊 Historial legacy (trabajos_agricolas propios: ${propios.length} registros)
+      </summary>
+      <div style="font-size:12px;margin:6px 0 4px">
+        <strong>Propios</strong> = campo coincide con Azcona/Doña Vica/Sant-Yago, o contratista=Propio sin cliente.<br>
+        <strong>Migrados</strong> = tienen un registro en <code>trabajos</code> con ese <code>origen_id</code>.<br>
+        <strong>Sin migrar</strong> = aún solo en legacy; no aparecen en "Detectar ciclos".
+      </div>
+      <div class="table-wrap"><table>
+        <thead><tr>
+          <th>Campaña</th>
+          <th style="text-align:right">Legacy total</th>
+          <th style="text-align:right">Migrados</th>
+          <th style="text-align:right">Sin migrar</th>
+          <th style="text-align:right">En <code>trabajos</code> c/lote</th>
+        </tr></thead>
+        <tbody>${tabCampHtml}</tbody>
+      </table></div>
+    </details>
+
+    <details style="margin-bottom:12px">
+      <summary style="cursor:pointer;font-size:13px;font-weight:600">
+        Trabajos en <code>trabajos</code> sin lote_id (${sinLoteIdEnriquecidos.length})
+      </summary>
+      <ul style="margin:6px 0 0 16px">${sinLoteHtml}</ul>
+    </details>
+  `;
 }
 
 // ── Gestionar lotes y tarifas (toggle) ───────────────────────────────────────
@@ -310,6 +423,10 @@ function _mgRenderInformeRelevamiento() {
 
         ${aviso}
         ${avisoLiqs}
+
+        <div id="mg-diag-legacy" style="margin-top:4px">
+          <div style="padding:8px;color:var(--texto-suave);font-size:12px">Cargando diagnóstico legacy…</div>
+        </div>
       </div>
     </div>
   `;
