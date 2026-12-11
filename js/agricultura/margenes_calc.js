@@ -593,21 +593,33 @@ function mgCalcularLineasCiclo(ciclo, trabajos, liquidaciones, precios, tarifas,
       mgCostoAlquilerCiclo(opts.alquileresPorCampania, ocup, ha);
 
     if (detalleAlq && detalleAlq.length) {
+      const notaOcup = ocup.sinCicloAnterior ? '⚠ sin ciclo anterior: revisar' : null;
       detalleAlq.forEach(d => {
-        const datosCamp = opts.alquileresPorCampania[mgNormalizarCampania(d.campania)];
-        const estimadoCamp = !!(datosCamp && datosCamp.estimado);
-        const nota = ocup.sinCicloAnterior ? '⚠ sin ciclo anterior: revisar' : null;
-        lineas.push({
-          id_ref: `alquiler_${d.campania}`, origen: 'calculado', tipo: 'costo', rubro: 'alquiler',
-          concepto: `Alquiler ${d.campania} (${d.dias} días)`,
-          cantidad: d.dias, unidad: 'días',
-          precio_unitario: d.tasaHaDia, // $/ha/día
-          ...mgMontosLinea(d.costo, null, tcUsd),
-          es_estimado: estimadoCamp, ajustada: false, excluida: false, nota,
-        });
+        if (d.faltante) {
+          // Tramo sin datos de alquiler → línea de error por campaña
+          const campoNorm = mgNombreCanonCampo(ciclo.campo || '');
+          lineas.push({
+            id_ref: `alquiler_faltante_${d.campania}`, origen: 'calculado', tipo: 'costo', rubro: 'alquiler',
+            concepto: `Alquiler ${d.campania} (${d.dias} días) — sin datos`,
+            cantidad: d.dias, unidad: 'días', precio_unitario: null,
+            ...mgMontosLinea(null, null, tcUsd),
+            es_estimado: false, ajustada: false, excluida: false,
+            nota: `Alquiler de ${campoNorm} no cargado para ${d.campania}. Ver panel "Alquiler por campo".`,
+            faltante: true,
+          });
+        } else {
+          lineas.push({
+            id_ref: `alquiler_${d.campania}`, origen: 'calculado', tipo: 'costo', rubro: 'alquiler',
+            concepto: `Alquiler ${d.campania} (${d.dias} días)`,
+            cantidad: d.dias, unidad: 'días',
+            precio_unitario: d.tasaHaDia, // $/ha/día
+            ...mgMontosLinea(d.costo, null, tcUsd),
+            es_estimado: !!d.estimado, ajustada: false, excluida: false, nota: notaOcup,
+          });
+        }
       });
     } else if (totalAlquilerCiclo == null) {
-      // No hay dato de alquiler para este campo
+      // No se detectaron campañas (período inválido)
       const campoNorm = mgNombreCanonCampo(ciclo.campo || '');
       lineas.push({
         id_ref: 'alquiler_faltante', origen: 'calculado', tipo: 'costo', rubro: 'alquiler',
@@ -616,6 +628,7 @@ function mgCalcularLineasCiclo(ciclo, trabajos, liquidaciones, precios, tarifas,
         ...mgMontosLinea(null, null, tcUsd),
         es_estimado: false, ajustada: false, excluida: false,
         nota: `Alquiler de ${campoNorm} no cargado para la campaña. Ver panel "Alquiler por campo".`,
+        faltante: true,
       });
     }
   }
@@ -789,22 +802,52 @@ function mgDiasTemporada(campania) {
   return mgDuracionDias(ini, fin) + 1;
 }
 
+// Detecta en cuáles campañas agrícolas cae un período [desde, hasta].
+// Probamos las dos campañas que pueden tocar el período: la de "desde" y la de "hasta".
+// Devuelve array de campañas normalizadas (ej. ['25/26','26/27']).
+function mgCampaniasDePeriodo(desdeStr, hastaStr) {
+  if (!desdeStr || !hastaStr) return [];
+  const camps = new Set();
+  // Campaña de inicio: año en que cae "desde"
+  const desdeMes = parseInt((desdeStr || '').slice(5, 7), 10);
+  const desdeAnio = parseInt((desdeStr || '').slice(0, 4), 10);
+  const hastaAnio = parseInt((hastaStr || '').slice(0, 4), 10);
+  // La campaña empieza el 1/7: si desde < 1/7, pertenece a campania del año anterior
+  const campDesde = desdeMes >= 7 ? `${String(desdeAnio).slice(-2)}/${String(desdeAnio+1).slice(-2)}`
+                                   : `${String(desdeAnio-1).slice(-2)}/${String(desdeAnio).slice(-2)}`;
+  const hastaMes = parseInt((hastaStr || '').slice(5, 7), 10);
+  const campHasta = hastaMes >= 7 ? `${String(hastaAnio).slice(-2)}/${String(hastaAnio+1).slice(-2)}`
+                                   : `${String(hastaAnio-1).slice(-2)}/${String(hastaAnio).slice(-2)}`;
+  camps.add(campDesde);
+  camps.add(campHasta);
+  return [...camps];
+}
+
 // Calcula el costo de alquiler de un ciclo dado el alquiler total por campaña.
-// alquileresCampania: { '25/26': { totalArs, hectareasBase }, '26/27': ... }
+// alquileresCampania: { '25/26': { totalArs, hectareasBase, estimado, origen }, '26/27': ... }
+//   Si una campaña tocada por el período no está en alquileresCampania o tiene totalArs=null
+//   → se devuelve un tramo con costo=null y faltante=true para esa campaña.
 // ocupacion: { desde, hasta }
 // hectareasCiclo: hectáreas del ciclo
 function mgCostoAlquilerCiclo(alquileresCampania, ocupacion, hectareasCiclo) {
   if (!alquileresCampania || !ocupacion) return { total: 0, detalle: [] };
+  // Detectar todas las campañas que toca el período
+  const campaniasTocadas = mgCampaniasDePeriodo(ocupacion.desde, ocupacion.hasta);
   let total = 0;
   const detalle = [];
-  Object.entries(alquileresCampania).forEach(([camp, datos]) => {
-    if (!datos || !datos.totalArs || !datos.hectareasBase) return;
-    const tasaHaDia = datos.totalArs / datos.hectareasBase / mgDiasTemporada(camp);
+  campaniasTocadas.forEach(camp => {
     const dias = mgDiasEnCampania(ocupacion.desde, ocupacion.hasta, camp);
     if (dias <= 0) return;
+    const datos = alquileresCampania[camp];
+    if (!datos || datos.totalArs == null || !datos.hectareasBase) {
+      detalle.push({ campania: camp, dias, tasaHaDia: null, costo: null, faltante: true });
+      return;
+    }
+    const tasaHaDia = datos.totalArs / datos.hectareasBase / mgDiasTemporada(camp);
     const costo = hectareasCiclo * tasaHaDia * dias;
     total += costo;
-    detalle.push({ campania: camp, dias, tasaHaDia, costo });
+    detalle.push({ campania: camp, dias, tasaHaDia, costo, faltante: false,
+                   estimado: !!datos.estimado });
   });
   return { total, detalle };
 }
@@ -927,5 +970,6 @@ if (typeof module !== 'undefined') {
     mgArsAUsd, mgMontosLinea,
     mgDiasEnCampania, mgDiasTemporada, mgCostoAlquilerCiclo,
     mgNombreCanonCampo, mgAlquilerCampoCampania, mgResolverTarifaLabor,
+    mgCampaniasDePeriodo,
   };
 }

@@ -13,6 +13,7 @@ const {
   mgArsAUsd, mgMontosLinea,
   mgDiasEnCampania, mgDiasTemporada, mgCostoAlquilerCiclo,
   mgNombreCanonCampo, mgAlquilerCampoCampania, mgResolverTarifaLabor,
+  mgCampaniasDePeriodo,
 } = require('../js/agricultura/margenes_calc.js');
 
 let passed = 0, failed = 0;
@@ -885,6 +886,63 @@ console.log('\n── C1-6.3: Ciclo cross-campaña ──');
   const d2627 = mgDiasEnCampania(desde, hasta, '26/27');
   assert('C1-6.3: días en 25/26 = 15 (15/06 → 30/06)', d2526, 15);
   assert('C1-6.3: días en 26/27 = 45 (01/07 → 15/08)', d2627, 45);
+
+  // mgCampaniasDePeriodo detecta ambas campañas
+  const camps = mgCampaniasDePeriodo(desde, hasta);
+  assert('C1-6.3: detecta 2 campañas', camps.length, 2);
+  assert('C1-6.3: incluye 25/26', camps.includes('25/26'), true);
+  assert('C1-6.3: incluye 26/27', camps.includes('26/27'), true);
+}
+
+// C1-6.3b: Trigo lote 6 Azcona — alquiler cross-campaña (21/04/2026 → 29/11/2026)
+// Ocupación: 21/04 → 29/11 → 71 días en 25/26 (hasta 30/06) + 151 días en 26/27
+console.log('\n── C1-6.3b: Trigo cross-campaña — faltante y con datos ──');
+{
+  const ciclo = { id: 1, lote_id: 1, campo: 'Don Alfredo (Azcona)', cultivo: 'Trigo', campania: '26/27',
+                  hectareas: 30, fecha_inicio: '2026-05-21', fecha_fin: '2026-11-29' };
+  const ocup = { desde: '2026-04-21', hasta: '2026-11-29', sinCicloAnterior: false };
+
+  // Verificar días por campaña
+  const d2526 = mgDiasEnCampania(ocup.desde, ocup.hasta, '25/26');
+  const d2627 = mgDiasEnCampania(ocup.desde, ocup.hasta, '26/27');
+  assert('C1-6.3b: días 25/26 = 70 (21/04 → 30/06)', d2526, 70);
+  assert('C1-6.3b: días 26/27 = 151 (01/07 → 29/11)', d2627, 151);
+
+  // Caso A: solo hay datos de 26/27 → 25/26 debe salir como "faltante"
+  const alq2627 = { totalArs: 3000000, hectareasBase: 30, estimado: false, origen: 'contratos' };
+  const alqSolo2627 = { '26/27': alq2627 };
+  const { detalle: detA } = mgCostoAlquilerCiclo(alqSolo2627, ocup, 30);
+  const falt2526 = detA.find(d => d.campania === '25/26');
+  const ok2627   = detA.find(d => d.campania === '26/27');
+  assert('C1-6.3b-A: tramo 25/26 faltante', falt2526?.faltante, true);
+  assert('C1-6.3b-A: tramo 25/26 dias=70', falt2526?.dias, 70);
+  assert('C1-6.3b-A: tramo 26/27 costo ok', ok2627?.faltante, false);
+  assert('C1-6.3b-A: tramo 26/27 dias=151', ok2627?.dias, 151);
+
+  // Caso B: datos de ambas campañas → dos líneas con costo
+  const alq2526 = { totalArs: 2800000, hectareasBase: 30, estimado: false, origen: 'contratos' };
+  const alqAmbas = { '25/26': alq2526, '26/27': alq2627 };
+  const { detalle: detB } = mgCostoAlquilerCiclo(alqAmbas, ocup, 30);
+  assert('C1-6.3b-B: 2 tramos', detB.length, 2);
+  assert('C1-6.3b-B: sin faltantes', detB.every(d => !d.faltante), true);
+
+  // Caso A en mgCalcularLineasCiclo → línea faltante genera estado incompleto
+  const rA = mgCalcularLineasCiclo(ciclo, [], [], [], [], {
+    alquileresPorCampania: alqSolo2627, ocupacion: ocup, modoAlquiler: 'auto' });
+  const lFalt = rA.lineas.find(l => l.id_ref && l.id_ref.includes('faltante'));
+  assert('C1-6.3b-A: línea faltante en margen', !!lFalt, true);
+  assert('C1-6.3b-A: línea menciona 25/26', lFalt?.concepto?.includes('25/26'), true);
+  // Sin cosecha → en_curso; la línea faltante ya marca el margen como incompleto cuando hay cosecha
+  assert('C1-6.3b-A: estado en_curso (sin cosecha)', rA.estado, 'en_curso');
+
+  // Caso B → sin faltantes, estado con_datos (asumimos precio estimado disponible → no)
+  // estado='incompleto' si no hay cosecha; sin cosecha → 'en_curso'
+  const rB = mgCalcularLineasCiclo(ciclo, [], [], [], [], {
+    alquileresPorCampania: alqAmbas, ocupacion: ocup, modoAlquiler: 'auto' });
+  const lFaltB = rB.lineas.filter(l => l.faltante);
+  assert('C1-6.3b-B: sin líneas faltantes', lFaltB.length, 0);
+  const lAlq = rB.lineas.filter(l => l.rubro === 'alquiler');
+  assert('C1-6.3b-B: 2 líneas de alquiler', lAlq.length, 2);
 }
 
 // C1-6.4: Sin ciclo anterior → ocupacion_desde = fecha_inicio − 30 días
