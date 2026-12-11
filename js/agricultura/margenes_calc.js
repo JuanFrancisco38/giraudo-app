@@ -802,7 +802,10 @@ function mgDiasEnCampania(desdeStr, hastaStr, campania) {
   const c1 = new Date(fin + 'T12:00:00');
   const solapDesde = d0 > c0 ? d0 : c0;
   const solapHasta = d1 < c1 ? d1 : c1;
-  const dias = Math.round((solapHasta - solapDesde) / 86400000);
+  let dias = Math.round((solapHasta - solapDesde) / 86400000);
+  // Cuando el período cruza al siguiente 1/7, el día de corte (30/06→01/07) no queda
+  // en ningún tramo. Lo asignamos al tramo que termina en el fin de temporada (+1 día).
+  if (dias > 0 && solapHasta.getTime() === c1.getTime() && d1.getTime() > c1.getTime()) dias += 1;
   return dias > 0 ? dias : 0;
 }
 

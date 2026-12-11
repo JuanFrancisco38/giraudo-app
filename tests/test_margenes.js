@@ -98,11 +98,12 @@ console.log('\n── Test 3: Alquiler cruzando campañas ──');
   assert('cruza dos campañas', r.detalle.length, 2);
   const camps = r.detalle.map(d => d.campania).sort();
   assert('campañas 24/25 y 25/26', camps, ['24/25', '25/26']);
-  // Días en 24/25 (1/4/2025 → 30/6/2025 = 90 días) y en 25/26 (1/7/2025 → 15/9/2025 = 76 días)
+  // 24/25: 01/04→30/06 = 90 días solapados + 1 día corte = 91; 25/26: 01/07→15/09 = 76; suma = 167
   const d2425 = r.detalle.find(d => d.campania === '24/25').dias;
   const d2526 = r.detalle.find(d => d.campania === '25/26').dias;
-  assert('días en 24/25', d2425, 90);
+  assert('días en 24/25', d2425, 91);
   assert('días en 25/26', d2526, 76);
+  assert('suma conserva mgDuracionDias', d2425 + d2526, mgDuracionDias(ocp.desde, ocp.hasta));
 }
 
 // ── Test 4: Precio ponderado ──────────────────────────────────────────────────
@@ -881,11 +882,13 @@ console.log('\n── C1-6.2: Dos cultivos cubren la temporada sin solaparse ─
 console.log('\n── C1-6.3: Ciclo cross-campaña ──');
 {
   // 15/06/2026 a 15/08/2026: parte en 25/26 (hasta 30/06) y parte en 26/27
+  // mgDuracionDias = 61; el día de corte 30/06→01/07 va al tramo 25/26
   const desde = '2026-06-15', hasta = '2026-08-15';
   const d2526 = mgDiasEnCampania(desde, hasta, '25/26');
   const d2627 = mgDiasEnCampania(desde, hasta, '26/27');
-  assert('C1-6.3: días en 25/26 = 15 (15/06 → 30/06)', d2526, 15);
+  assert('C1-6.3: días en 25/26 = 16 (15/06 → 30/06 + día corte)', d2526, 16);
   assert('C1-6.3: días en 26/27 = 45 (01/07 → 15/08)', d2627, 45);
+  assert('C1-6.3: suma = mgDuracionDias (conservación)', d2526 + d2627, mgDuracionDias(desde, hasta));
 
   // mgCampaniasDePeriodo detecta ambas campañas
   const camps = mgCampaniasDePeriodo(desde, hasta);
@@ -895,7 +898,7 @@ console.log('\n── C1-6.3: Ciclo cross-campaña ──');
 }
 
 // C1-6.3b: Trigo lote 6 Azcona — alquiler cross-campaña (21/04/2026 → 29/11/2026)
-// Ocupación: 21/04 → 29/11 → 71 días en 25/26 (hasta 30/06) + 151 días en 26/27
+// Ocupación: 21/04 → 29/11 → 71 días en 25/26 (70 solapados + 1 día corte) + 151 en 26/27 = 222
 console.log('\n── C1-6.3b: Trigo cross-campaña — faltante y con datos ──');
 {
   const ciclo = { id: 1, lote_id: 1, campo: 'Don Alfredo (Azcona)', cultivo: 'Trigo', campania: '26/27',
@@ -905,8 +908,9 @@ console.log('\n── C1-6.3b: Trigo cross-campaña — faltante y con datos ─
   // Verificar días por campaña
   const d2526 = mgDiasEnCampania(ocup.desde, ocup.hasta, '25/26');
   const d2627 = mgDiasEnCampania(ocup.desde, ocup.hasta, '26/27');
-  assert('C1-6.3b: días 25/26 = 70 (21/04 → 30/06)', d2526, 70);
+  assert('C1-6.3b: días 25/26 = 71 (21/04 → 30/06 + día corte)', d2526, 71);
   assert('C1-6.3b: días 26/27 = 151 (01/07 → 29/11)', d2627, 151);
+  assert('C1-6.3b: suma conserva mgDuracionDias (222)', d2526 + d2627, mgDuracionDias(ocup.desde, ocup.hasta));
 
   // Caso A: solo hay datos de 26/27 → 25/26 debe salir como "faltante"
   const alq2627 = { totalArs: 3000000, hectareasBase: 30, estimado: false, origen: 'contratos' };
@@ -915,9 +919,10 @@ console.log('\n── C1-6.3b: Trigo cross-campaña — faltante y con datos ─
   const falt2526 = detA.find(d => d.campania === '25/26');
   const ok2627   = detA.find(d => d.campania === '26/27');
   assert('C1-6.3b-A: tramo 25/26 faltante', falt2526?.faltante, true);
-  assert('C1-6.3b-A: tramo 25/26 dias=70', falt2526?.dias, 70);
+  assert('C1-6.3b-A: tramo 25/26 dias=71', falt2526?.dias, 71);
   assert('C1-6.3b-A: tramo 26/27 costo ok', ok2627?.faltante, false);
   assert('C1-6.3b-A: tramo 26/27 dias=151', ok2627?.dias, 151);
+  assert('C1-6.3b-A: suma tramos = mgDuracionDias (222)', (falt2526?.dias || 0) + (ok2627?.dias || 0), mgDuracionDias(ocup.desde, ocup.hasta));
 
   // Caso B: datos de ambas campañas → dos líneas con costo
   const alq2526 = { totalArs: 2800000, hectareasBase: 30, estimado: false, origen: 'contratos' };
@@ -1168,6 +1173,31 @@ console.log('\n── C1-7c: mgDatosFilaAlquilerPanel ──');
   assert('C1-7c: Azcona 25/26 origen = sugerido_boletas', filaAz.origen, 'sugerido_boletas');
   assert('C1-7c: Azcona 25/26 esDVSY = false', filaAz.esDVSY, false);
   assert('C1-7c: Azcona 25/26 haBase = null (sin hectareasBase de contrato)', filaAz.haBase, null);
+}
+
+// C1-6.3c: Conservación de días — suma por campaña = mgDuracionDias para distintos períodos
+console.log('\n── C1-6.3c: Conservación días cross-campaña ──');
+{
+  // Caso 1: 21/04/2026 → 29/11/2026 (el caso real del trigo Azcona)
+  const d1 = '2026-04-21', h1 = '2026-11-29';
+  const sum1 = mgDiasEnCampania(d1, h1, '25/26') + mgDiasEnCampania(d1, h1, '26/27');
+  assert('C1-6.3c: 21/04→29/11 suma = 222', sum1, mgDuracionDias(d1, h1));
+
+  // Caso 2: justo en el límite — 01/06/2026 → 01/08/2026 (61 días)
+  const d2 = '2026-06-01', h2 = '2026-08-01';
+  const sum2 = mgDiasEnCampania(d2, h2, '25/26') + mgDiasEnCampania(d2, h2, '26/27');
+  assert('C1-6.3c: 01/06→01/08 suma = 61', sum2, mgDuracionDias(d2, h2));
+
+  // Caso 3: todo dentro de una campaña → solo esa campaña cuenta, sin doble +1
+  const d3 = '2026-08-01', h3 = '2026-10-01';
+  const sum3 = mgDiasEnCampania(d3, h3, '26/27');
+  assert('C1-6.3c: 01/08→01/10 (dentro 26/27) = 61', sum3, mgDuracionDias(d3, h3));
+  assert('C1-6.3c: tramo 25/26 = 0 (no cruza)', mgDiasEnCampania(d3, h3, '25/26'), 0);
+
+  // Caso 4: período exactamente 01/07 → 30/06 (año completo)
+  const d4 = '2026-07-01', h4 = '2027-06-30';
+  const sum4 = mgDiasEnCampania(d4, h4, '26/27');
+  assert('C1-6.3c: 01/07/26→30/06/27 dentro campaña = 364', sum4, mgDuracionDias(d4, h4));
 }
 
 // META: ninguna function mg... dentro del bloque if (typeof module...)
