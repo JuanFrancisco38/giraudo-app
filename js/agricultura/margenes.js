@@ -1926,6 +1926,7 @@ async function mgAbrirPanelAlquiler() {
   const campN = mgNormalizarCampania(ciclo.campania);
 
   cont.innerHTML = '<div style="padding:24px;text-align:center;color:var(--texto-suave)">Cargando alquiler…</div>';
+  try {
 
   const [contratos, cuotas, indices, manuales, boletasRawP] = await Promise.all([
     _mgGet('alquiler_contratos', '?select=id,nombre,sentido,campo,hectareas,activo'),
@@ -1993,6 +1994,10 @@ async function mgAbrirPanelAlquiler() {
       </div>
     </div>
   `;
+  } catch (e) {
+    console.error('[mgAbrirPanelAlquiler]', e);
+    cont.innerHTML = `<div style="padding:24px;color:var(--rojo)">Error al cargar el panel: ${e.message}</div>`;
+  }
 }
 
 async function mgUsarMontoSugerido(campo, campania, montoArs, hectareasBase) {

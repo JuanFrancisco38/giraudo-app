@@ -1050,8 +1050,6 @@ function mgNombreCanonCampo(campo) {
   return s;
 }
 
-// ── Node exports ──────────────────────────────────────────────────────────────
-if (typeof module !== 'undefined') {
 // ── Datos de fila del panel "Alquiler por campo" (pura, sin HTML) ─────────────
 //
 // Devuelve { haBase, tasaHaDia, montoSug, origen, accion }
@@ -1085,6 +1083,8 @@ function mgDatosFilaAlquilerPanel(datos, campo, campania) {
            esDVSY, haPool, cantFacturas: sug ? sug.cantFacturas : null };
 }
 
+// ── Node exports ──────────────────────────────────────────────────────────────
+if (typeof module !== 'undefined') {
   module.exports = {
     mgNormalizarCampania, mgCampaniaDeFecha, mgInicioTemporada, mgFinTemporada,
     mgNormalizarCultivo, mgEsAlfalfa, mgEsPasturaPermanente, mgEsPluranual,

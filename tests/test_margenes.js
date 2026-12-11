@@ -1170,5 +1170,18 @@ console.log('\n── C1-7c: mgDatosFilaAlquilerPanel ──');
   assert('C1-7c: Azcona 25/26 haBase = null (sin hectareasBase de contrato)', filaAz.haBase, null);
 }
 
+// META: ninguna function mg... dentro del bloque if (typeof module...)
+console.log('\n── META: funciones no atrapadas en bloque Node ──');
+{
+  const fs = require('fs');
+  const src = fs.readFileSync(require('path').join(__dirname, '../js/agricultura/margenes_calc.js'), 'utf8');
+  const guardIdx = src.indexOf("if (typeof module !== 'undefined')");
+  assert('META: bloque guard existe', guardIdx > -1, true);
+  const afterGuard = src.slice(guardIdx);
+  // Debe contener solo module.exports y el cierre }, ninguna declaración function mg
+  const fnInGuard = afterGuard.match(/^function mg/m);
+  assert('META: ninguna function mg dentro del bloque guard', fnInGuard, null);
+}
+
 console.log(`\n${passed} pasados · ${failed} fallidos`);
 if (failed) process.exit(1);
