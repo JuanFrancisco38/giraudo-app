@@ -9,8 +9,7 @@ let _mgCiclos      = [];  // ciclos guardados en DB
 let _mgCampSel     = '';  // campaña seleccionada en el resumen
 let _mgCicloFicha  = null; // ciclo abierto en la ficha
 
-// Campos propios (filtro para lotes sin propietario_id)
-const MG_CAMPOS_PROPIOS = ['Doña Vica', 'Sant-Yago', 'Don Alfredo (Azcona)'];
+// mgNombreCanonCampo está definida en margenes_calc.js (cargada antes)
 
 // Carga todos los trabajos con paginación (Supabase limita a 1000 por request)
 async function _mgCargarTodosTrabajos(selectStr) {
@@ -50,10 +49,8 @@ async function cargarMargenes() {
   _mgTodosTrabajos = todosTrabajos;
   _mgCiclos      = ciclos || [];
 
-  // Lotes propios activos = sin propietario_id + campo en MG_CAMPOS_PROPIOS
-  _mgLotes = _mgTodosLotes.filter(l =>
-    !l.propietario_id && l.activo !== false && MG_CAMPOS_PROPIOS.includes(l.campo)
-  );
+  // Lotes propios activos = sin propietario_id + activo (sin filtrar por nombre)
+  _mgLotes = _mgTodosLotes.filter(l => !l.propietario_id && l.activo !== false);
   const lotesPropiosIds = new Set(_mgLotes.map(l => l.id));
   _mgTrabajos = todosTrabajos.filter(t => lotesPropiosIds.has(t.lote_id));
 
@@ -104,10 +101,10 @@ function _mgRenderResumen() {
   const ciclosCamp = _mgCiclos.filter(c => mgNormalizarCampania(c.campania) === _mgCampSel || c.plurianual);
   const loteMap = Object.fromEntries(_mgLotes.map(l => [l.id, l]));
 
-  // Tabla de ciclos por campo
-  const campos = [...new Set(_mgLotes.map(l => l.campo))].sort();
-  const tablaHtml = campos.map(campo => {
-    const lotseCampo = _mgLotes.filter(l => l.campo === campo);
+  // Tabla de ciclos por campo (agrupar por nombre canónico)
+  const camposCanon = [...new Set(_mgLotes.map(l => mgNombreCanonCampo(l.campo)))].sort();
+  const tablaHtml = camposCanon.map(campo => {
+    const lotseCampo = _mgLotes.filter(l => mgNombreCanonCampo(l.campo) === campo);
     const ciclosCampo = ciclosCamp.filter(c => lotseCampo.some(l => l.id === c.lote_id));
     if (!ciclosCampo.length) return '';
     const filas = ciclosCampo.map(c => {
@@ -197,9 +194,11 @@ function _mgRenderInformeRelevamiento() {
 
   // ── Lotes propios activos usados ──────────────────────────────────────────
   const lotesHtml = _mgLotes.length
-    ? _mgLotes.map(l =>
-        `<li>${_esc(l.campo)} — Lote <strong>${_esc(l.lote)}</strong> · ${l.hectareas ? l.hectareas + ' ha' : 'sin ha'} · id: <code style="font-size:10px">${l.id}</code></li>`
-      ).join('')
+    ? _mgLotes.map(l => {
+        const canon = mgNombreCanonCampo(l.campo);
+        const alias = canon !== l.campo ? ` <span style="color:var(--texto-suave);font-size:10px">(en DB: "${_esc(l.campo)}")</span>` : '';
+        return `<li>${_esc(canon)}${alias} — Lote <strong>${_esc(l.lote)}</strong> · ${l.hectareas ? l.hectareas + ' ha' : 'sin ha'} · id: <code style="font-size:10px">${l.id}</code></li>`;
+      }).join('')
     : '<li style="color:var(--rojo)">Sin lotes propios activos encontrados</li>';
 
   // ── Trabajos no vinculados ────────────────────────────────────────────────
@@ -222,9 +221,6 @@ function _mgRenderInformeRelevamiento() {
         loteDesc = `${lote.campo || '?'} — Lote ${lote.lote || '?'}`;
       } else if (lote.activo === false) {
         motivo = 'lote inactivo';
-        loteDesc = `${lote.campo || '?'} — Lote ${lote.lote || '?'}`;
-      } else if (!MG_CAMPOS_PROPIOS.includes(lote.campo)) {
-        motivo = `campo no incluido en MG_CAMPOS_PROPIOS ("${lote.campo}")`;
         loteDesc = `${lote.campo || '?'} — Lote ${lote.lote || '?'}`;
       } else {
         motivo = 'otro';

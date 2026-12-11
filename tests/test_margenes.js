@@ -10,6 +10,7 @@ const {
   mgImplantacionPorCampania, mgRedistribuirImplantacion,
   mgCalcularMargen, mgAjustarLinea, mgRecalcularLinea,
   mgDiasEnCampania, mgDiasTemporada, mgCostoAlquilerCiclo,
+  mgNombreCanonCampo,
 } = require('../js/agricultura/margenes_calc.js');
 
 let passed = 0, failed = 0;
@@ -126,6 +127,21 @@ console.log('\n── Test 6: Implantación prorrateada ──');
 {
   assertCerca('9800 / 4 = 2450', mgImplantacionPorCampania(9800, 4), 2450, 0.01);
   assertCerca('9800 / 3 = 3266.67', mgRedistribuirImplantacion(9800, 3), 3266.67, 0.01);
+}
+
+// ── Normalización de nombre de campo ─────────────────────────────────────────
+console.log('\n── mgNombreCanonCampo ──');
+{
+  assert('Azcona → canónico',      mgNombreCanonCampo('Azcona'),           'Don Alfredo (Azcona)');
+  assert('azcona minúscula',        mgNombreCanonCampo('azcona'),           'Don Alfredo (Azcona)');
+  assert('Don Alfredo → canónico', mgNombreCanonCampo('Don Alfredo'),      'Don Alfredo (Azcona)');
+  assert('Don Alfredo (Azcona)',    mgNombreCanonCampo('Don Alfredo (Azcona)'), 'Don Alfredo (Azcona)');
+  assert('Sant Yago sin guión',     mgNombreCanonCampo('Sant Yago'),        'Sant-Yago');
+  assert('Sant-Yago con guión',     mgNombreCanonCampo('Sant-Yago'),        'Sant-Yago');
+  assert('Doña Vica con tilde',     mgNombreCanonCampo('Doña Vica'),        'Doña Vica');
+  assert('Dona Vica sin tilde',     mgNombreCanonCampo('Dona Vica'),        'Doña Vica');
+  assert('campo desconocido pasa', mgNombreCanonCampo('Otro campo'),       'Otro campo');
+  assert('null seguro',             mgNombreCanonCampo(null),               null);
 }
 
 // ── Test 8: Agrupación de ciclos ──────────────────────────────────────────────

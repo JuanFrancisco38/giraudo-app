@@ -385,6 +385,25 @@ function mgCostoAlquilerCiclo(alquileresCampania, ocupacion, hectareasCiclo) {
   return { total, detalle };
 }
 
+// ── Normalización de nombre de campo ─────────────────────────────────────────
+
+const _MG_ALIAS_CAMPO_CALC = [
+  { patron: /^azcona$/i,              canon: 'Don Alfredo (Azcona)' },
+  { patron: /^don\s*alfredo$/i,       canon: 'Don Alfredo (Azcona)' },
+  { patron: /^don\s*alfredo\s*\(azcona\)$/i, canon: 'Don Alfredo (Azcona)' },
+  { patron: /^do[nñ]a?\s*vica$/i,     canon: 'Doña Vica' },
+  { patron: /^sant[-\s]?yago$/i,      canon: 'Sant-Yago' },
+];
+
+function mgNombreCanonCampo(campo) {
+  if (!campo) return campo;
+  const s = campo.trim();
+  for (const { patron, canon } of _MG_ALIAS_CAMPO_CALC) {
+    if (patron.test(s)) return canon;
+  }
+  return s;
+}
+
 // ── Node exports ──────────────────────────────────────────────────────────────
 if (typeof module !== 'undefined') {
   module.exports = {
@@ -396,5 +415,6 @@ if (typeof module !== 'undefined') {
     mgImplantacionPorCampania, mgRedistribuirImplantacion,
     mgCalcularMargen, mgAjustarLinea, mgRecalcularLinea,
     mgDiasEnCampania, mgDiasTemporada, mgCostoAlquilerCiclo,
+    mgNombreCanonCampo,
   };
 }
