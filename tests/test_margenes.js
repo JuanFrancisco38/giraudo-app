@@ -1760,9 +1760,45 @@ console.log('\n── D-4c: mgEstadoMargenCiclo ──');
   // Prioridad 4: Cerrado (con fecha_fin, sin estimados, sin incompleto)
   assert('D-4c: Cerrado con todo OK', mgEstadoMargenCiclo({ incompleto:false, nIngresosEst:0 }, cicloCerrado), 'Cerrado');
 
+  // Guardado completo → Cerrado (antes de verificar fecha_fin / En curso)
+  assert('D-4c: guardado completo → Cerrado', mgEstadoMargenCiclo({ incompleto:false, nIngresosEst:0, origen:'guardado' }, { fecha_fin:null }), 'Cerrado');
+  // Guardado incompleto → Incompleto (Incompleto tiene prioridad sobre guardado)
+  assert('D-4c: guardado incompleto → Incompleto', mgEstadoMargenCiclo({ incompleto:true, nIngresosEst:0, origen:'guardado' }, { fecha_fin:null }), 'Incompleto');
+  // ciclo con fecha_fin pero no guardado y con líneas faltantes → Incompleto
+  assert('D-4c: fecha_fin + incompleto → Incompleto', mgEstadoMargenCiclo({ incompleto:true, nIngresosEst:0, origen:'calculado' }, { fecha_fin:'2025-05-01' }), 'Incompleto');
+  // ciclo con fecha_fin y ingreso estimado → Estimado
+  assert('D-4c: fecha_fin + nIngresosEst → Estimado', mgEstadoMargenCiclo({ incompleto:false, nIngresosEst:1, origen:'calculado' }, { fecha_fin:'2025-05-01' }), 'Estimado');
   // Sin vals → estado del ciclo o —
   assert('D-4c: sin vals → estado del ciclo', mgEstadoMargenCiclo(null, { estado:'En curso' }), 'En curso');
   assert('D-4c: sin vals ni ciclo → —', mgEstadoMargenCiclo(null, null), '—');
+}
+
+{
+  // Verificar consistencia badge/aviso: nIncompletos en meta == ciclos con estado Incompleto en lineasCiclos
+  const data = [
+    { ciclo:{ id:'X1', cultivo:'Trigo', campania:'24/25', hectareas:60, fecha_inicio:'2024-06-01', fecha_fin:'2025-02-01' },
+      lote:{ lote:'1' }, campo:'Campo A', ha:60,
+      vals:{ ingreso:0, costo:200000, margen:-200000, ingresoUsd:0, costoUsd:200, margenUsd:-200,
+             incompleto:true, nEstimados:0, nIngresosEst:0, nAlquilerEst:0, origen:'calculado' } },
+    { ciclo:{ id:'X2', cultivo:'Soja', campania:'24/25', hectareas:100, fecha_inicio:'2024-10-01', fecha_fin:'2025-05-01' },
+      lote:{ lote:'2' }, campo:'Campo A', ha:100,
+      vals:{ ingreso:2000000, costo:800000, margen:1200000, ingresoUsd:2000, costoUsd:800, margenUsd:1200,
+             incompleto:false, nEstimados:0, nIngresosEst:0, nAlquilerEst:0, origen:'guardado' } },
+    { ciclo:{ id:'X3', cultivo:'Girasol', campania:'24/25', hectareas:50, fecha_inicio:'2024-11-01', fecha_fin:null },
+      lote:{ lote:'3' }, campo:'Campo B', ha:50,
+      vals:{ ingreso:0, costo:150000, margen:-150000, ingresoUsd:0, costoUsd:150, margenUsd:-150,
+             incompleto:false, nEstimados:0, nIngresosEst:0, nAlquilerEst:0, origen:'calculado' } },
+  ];
+  const rpt = mgArmarReporteCampania(data, { campania:'24/25', moneda:'ARS' });
+  // X1: incompleto → Incompleto
+  assert('D-4c: X1 incompleto → Incompleto en lineasCiclos', rpt.lineasCiclos.find(l=>l.lote==='1').estado, 'Incompleto');
+  // X2: guardado completo → Cerrado (aunque fecha_fin presente)
+  assert('D-4c: X2 guardado → Cerrado en lineasCiclos', rpt.lineasCiclos.find(l=>l.lote==='2').estado, 'Cerrado');
+  // X3: en curso sin ingresos → En curso
+  assert('D-4c: X3 en curso → En curso en lineasCiclos', rpt.lineasCiclos.find(l=>l.lote==='3').estado, 'En curso');
+  // meta.nIncompletos == count(lineasCiclos where estado===Incompleto)
+  const nBadgeIncompleto = rpt.lineasCiclos.filter(l => l.estado === 'Incompleto').length;
+  assert('D-4c: nIncompletos meta == badges Incompleto', rpt.meta.nIncompletos, nBadgeIncompleto);
 }
 
 console.log('\n── D-4c: estimados separados en mgArmarReporteCampania ──');

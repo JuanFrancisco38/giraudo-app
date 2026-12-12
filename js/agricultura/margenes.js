@@ -592,16 +592,14 @@ function _mgRenderResumen() {
       const ha = d.ha;
       const vals = d.vals;
 
-      const estadoBadge = c.estado === 'cerrado'
-        ? '<span class="badge badge-verde" style="font-size:10px">Cerrado</span>'
-        : (() => {
+      const estadoBadge = (() => {
         const st = mgEstadoMargenCiclo(vals, c);
-        if (!vals) return `<span class="badge badge-gris" style="font-size:10px">${_esc(st)}</span>`;
+        if (!vals) return `<span class="badge badge-gris" style="font-size:10px">${_esc(c.estado||'—')}</span>`;
         if (st==='Incompleto') return '<span class="badge" style="font-size:10px;background:#fde;color:var(--rojo)">Incompleto</span>';
         if (st==='Estimado')   return '<span class="badge badge-celeste" style="font-size:10px">Estimado</span>';
         if (st==='En curso')   return '<span class="badge" style="font-size:10px;background:#e8f4fd;color:#1a6fa0">En curso</span>';
         return '<span class="badge" style="font-size:10px;background:#e9f5e9;color:#2d6a2d">Cerrado</span>';
-      })();
+      })()
 
       const ing = vals ? fmtV(vals.ingreso, vals.ingresoUsd) : '<span style="color:var(--texto-suave)">—</span>';
       const cos = vals ? fmtV(vals.costo, vals.costoUsd) : '<span style="color:var(--texto-suave)">—</span>';

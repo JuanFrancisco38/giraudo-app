@@ -1378,7 +1378,9 @@ function mgArmarReporteCampania(ciclosData, opts) {
 function mgEstadoMargenCiclo(vals, ciclo) {
   if (!vals) return ciclo && ciclo.estado ? ciclo.estado : '—';
   if (vals.incompleto) return 'Incompleto';
-  // En curso: sin fecha de fin, o con ingreso = 0 y sin cosecha confirmada
+  // Guardado (cerrar y guardar) completo → Cerrado antes de evaluar En curso
+  if (vals.origen === 'guardado') return 'Cerrado';
+  // En curso: sin fecha de fin
   if (!ciclo || !ciclo.fecha_fin) return 'En curso';
   // Estimado: alguna línea de ingreso es estimada (alquiler estimado NO cuenta)
   if (vals.nIngresosEst > 0) return 'Estimado';
