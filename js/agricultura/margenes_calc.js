@@ -1188,6 +1188,7 @@ function mgArmarReporteCiclo(ciclo, lineas, opts) {
   const lote   = opts && opts.lote   || '';
   const desde  = opts && opts.desde  || null;
   const hasta  = opts && opts.hasta  || null;
+  const kgCosecha = (opts && opts.kgCosecha) || 0;
   const estado = opts && opts.estado || '';
 
   // Días de ocupación
@@ -1281,6 +1282,7 @@ function mgArmarReporteCiclo(ciclo, lineas, opts) {
     lineasFaltantes: faltantes,
     todasActivas: activas,
     pcts,
+    kgCosecha,
   };
 }
 

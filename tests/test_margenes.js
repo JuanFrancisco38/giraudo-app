@@ -1436,6 +1436,30 @@ console.log('\n── D-3b: filtrado de datos por campaña/cultivo ──');
   assert('D-3b: costo con trabajo soja solo = tarifa*ha (5000*100)', costoFiltrado, 500000);
 }
 
+// ── D-2d: kgCosecha en mgArmarReporteCiclo + formato USD ─────────────────────
+console.log('\n── D-2d: kgCosecha y formato ──');
+{
+  const { mgArmarReporteCiclo } = require('../js/agricultura/margenes_calc.js');
+  const ciclo = { id: 'C1', lote_id: 'L1', cultivo: 'Trigo', campania: '24/25', hectareas: 100 };
+  const kgCosechaEsperado = 35000;
+  const lineas = [
+    { id_ref: 'i1', tipo: 'ingreso', monto_ars: 1000000, monto_usd: 2000, excluida: false, tercero: false, rubro: null },
+    { id_ref: 'c1', tipo: 'costo',   monto_ars:  400000, monto_usd:  800, excluida: false, tercero: false, rubro: 'labores' },
+  ];
+  const rpt = mgArmarReporteCiclo(ciclo, lineas, { ha: 100, kgCosecha: kgCosechaEsperado });
+  assert('D-2d: rpt devuelve kgCosecha', rpt.kgCosecha, kgCosechaEsperado);
+  assert('D-2d: rpt.kgCosecha === 0 cuando no se pasa', mgArmarReporteCiclo(ciclo, lineas, { ha: 100 }).kgCosecha, 0);
+}
+{
+  // Formato entero con punto de miles: 18243 → '18.243'  (locale es-AR)
+  // Simulamos fmtInt del PDF — equivale a Math.round(v).toLocaleString('es-AR')
+  const v = 18243.45;
+  const formatted = Math.round(v).toLocaleString('es-AR');
+  assert('D-2d: fmtInt 18243.45 → entero con punto de miles', formatted, '18.243');
+  assert('D-2d: fmtInt 0 → "0"', Math.round(0).toLocaleString('es-AR'), '0');
+  assert('D-2d: fmtInt 1000000 tiene punto de miles', Math.round(1000000).toLocaleString('es-AR').includes('.'), true);
+}
+
 // META: ninguna function mg... dentro del bloque if (typeof module...)
 console.log('\n── META: funciones no atrapadas en bloque Node ──');
 {
