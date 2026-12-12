@@ -1569,6 +1569,8 @@ function _mgRenderMargenContenido(mc, ciclo, lote, estado, kgCosecha, sinPrecioE
       ${tcInfo}
       <span style="flex:1"></span>
       <button class="btn-sm btn-outline" onclick="mgAbrirPanelAlquiler()">🏠 Alquiler</button>
+      <button class="btn-sm btn-outline" onclick="mgReporteCiclo('pdf')">🖨️ PDF</button>
+      <button class="btn-sm btn-outline" onclick="mgReporteCiclo('excel')">📊 Excel</button>
       ${!cerrado ? `
         <button class="btn-sm" onclick="mgRecalcularMargen()">↻ Recalcular</button>
         <button class="btn-sm btn-outline" onclick="mgAgregarLineaManual()">+ Línea</button>
