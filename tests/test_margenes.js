@@ -14,6 +14,7 @@ const {
   mgDiasEnCampania, mgDiasTemporada, mgCostoAlquilerCiclo,
   mgNombreCanonCampo, mgAlquilerCampoCampania, mgResolverTarifaLabor,
   mgCampaniasDePeriodo, mgSugerirAlquilerDeBoletas, mgDatosFilaAlquilerPanel,
+  mgPorcentajesCiclo,
 } = require('../js/agricultura/margenes_calc.js');
 
 let passed = 0, failed = 0;
@@ -1198,6 +1199,69 @@ console.log('\n── C1-6.3c: Conservación días cross-campaña ──');
   const d4 = '2026-07-01', h4 = '2027-06-30';
   const sum4 = mgDiasEnCampania(d4, h4, '26/27');
   assert('C1-6.3c: 01/07/26→30/06/27 dentro campaña = 364', sum4, mgDuracionDias(d4, h4));
+}
+
+// D-1: mgPorcentajesCiclo
+console.log('\n── D-1: mgPorcentajesCiclo ──');
+{
+  const lineas = [
+    { id_ref: 'ing1',  tipo: 'ingreso', rubro: 'granos',    monto_ars: 1000000, excluida: false },
+    { id_ref: 'ing2',  tipo: 'ingreso', rubro: 'granos',    monto_ars:  200000, excluida: false },
+    { id_ref: 'cst1',  tipo: 'costo',   rubro: 'semilla',   monto_ars:  300000, excluida: false },
+    { id_ref: 'cst2',  tipo: 'costo',   rubro: 'labores',   monto_ars:  200000, excluida: false },
+    { id_ref: 'cstX',  tipo: 'costo',   rubro: 'alquiler',  monto_ars:  100000, excluida: true  }, // excluida
+  ];
+  const p = mgPorcentajesCiclo(lineas);
+
+  // Totales: ingreso = 1.200.000; costo = 500.000 (excluida no cuenta); margen = 700.000
+  assertCerca('D-1: totalIngreso', p.totalIngreso, 1200000, 1);
+  assertCerca('D-1: totalCosto',   p.totalCosto,   500000, 1);
+
+  // % de líneas de ingreso sobre totalIngreso
+  assertCerca('D-1: ing1 pct', p.porLinea['ing1'], 1000000/1200000, 0.0001);
+  assertCerca('D-1: ing2 pct', p.porLinea['ing2'],  200000/1200000, 0.0001);
+
+  // % de líneas de costo sobre totalCosto
+  assertCerca('D-1: cst1 pct', p.porLinea['cst1'], 300000/500000, 0.0001);
+  assertCerca('D-1: cst2 pct', p.porLinea['cst2'], 200000/500000, 0.0001);
+
+  // excluida no tiene entrada en porLinea
+  assert('D-1: excluida sin pct', p.porLinea['cstX'], undefined);
+
+  // costoSobreIngreso y margenSobreIngreso
+  assertCerca('D-1: costoSobreIngreso', p.costoSobreIngreso, 500000/1200000, 0.0001);
+  assertCerca('D-1: margenSobreIngreso', p.margenSobreIngreso, 700000/1200000, 0.0001);
+
+  // suma porcentajes de costo ≈ 1 (dentro de redondeo)
+  const sumPctCosto = Object.values(p.subtotales).filter(v => v != null && v < 1).reduce((s, v) => s + v, 0);
+  assertCerca('D-1: subtotales costo suman ≈ 1', sumPctCosto, 1, 0.001);
+}
+{
+  // Ingreso 0: costoSobreIngreso y margenSobreIngreso deben ser null
+  const lineasSinIng = [
+    { id_ref: 'c1', tipo: 'costo', rubro: 'semilla', monto_ars: 100000, excluida: false },
+  ];
+  const p0 = mgPorcentajesCiclo(lineasSinIng);
+  assert('D-1: ingreso=0 → costoSobreIngreso null', p0.costoSobreIngreso, null);
+  assert('D-1: ingreso=0 → margenSobreIngreso null', p0.margenSobreIngreso, null);
+}
+{
+  // Margen negativo: margenSobreIngreso negativo
+  const lineasNeg = [
+    { id_ref: 'i1', tipo: 'ingreso', rubro: 'granos', monto_ars: 500000, excluida: false },
+    { id_ref: 'c1', tipo: 'costo',   rubro: 'semilla', monto_ars: 800000, excluida: false },
+  ];
+  const pNeg = mgPorcentajesCiclo(lineasNeg);
+  assertCerca('D-1: margen negativo pct', pNeg.margenSobreIngreso, -300000/500000, 0.0001);
+}
+{
+  // Línea ajustada cuenta con monto_ars ajustado (el campo ajustada=true no cambia la lógica de suma)
+  const lineasAdj = [
+    { id_ref: 'i1', tipo: 'ingreso', rubro: 'granos',  monto_ars: 1000000, excluida: false },
+    { id_ref: 'c1', tipo: 'costo',   rubro: 'labores', monto_ars:  400000, excluida: false, ajustada: true, monto_ars_calc: 500000 },
+  ];
+  const pAdj = mgPorcentajesCiclo(lineasAdj);
+  assertCerca('D-1: ajustada usa monto_ars ajustado', pAdj.porLinea['c1'], 400000/400000, 0.0001);
 }
 
 // META: ninguna function mg... dentro del bloque if (typeof module...)

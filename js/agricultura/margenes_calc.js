@@ -1053,6 +1053,60 @@ function mgNombreCanonCampo(campo) {
   return s;
 }
 
+// ── Porcentajes del ciclo ────────────────────────────────────────────────────
+//
+// Recibe las líneas con excluida, monto_ars, tipo ('ingreso'|'costo'), rubro, id_ref.
+// Devuelve:
+//   porLinea:         { id_ref → pct } — % de cada línea no excluida
+//   subtotales:       { 'ingresos'|rubro → pct } — % de cada subtotal de costo sobre totalCosto
+//   costoSobreIngreso: número o null (si ingreso = 0)
+//   margenSobreIngreso: número o null (si ingreso = 0)
+//
+// Reglas (spec D.1.2):
+//   - Líneas excluidas se saltan (no suman, no entran como base).
+//   - Base de líneas/subtotales de COSTO: totalCosto.
+//   - Base de líneas/subtotales de INGRESO: totalIngreso.
+//   - Base de totalCosto y margen: totalIngreso.
+//   - Si totalIngreso = 0: costoSobreIngreso y margenSobreIngreso son null.
+//   - Si totalCosto = 0: porcentajes de costo son null.
+function mgPorcentajesCiclo(lineas) {
+  const activas = (lineas || []).filter(l => !l.excluida && l.monto_ars != null);
+  const totalIngreso = activas.filter(l => l.tipo === 'ingreso').reduce((s, l) => s + l.monto_ars, 0);
+  const totalCosto   = activas.filter(l => l.tipo === 'costo').reduce((s, l) => s + l.monto_ars, 0);
+  const margen       = totalIngreso - totalCosto;
+
+  function pct(num, base) {
+    if (base == null || base === 0) return null;
+    return num / base;
+  }
+
+  // Por línea
+  const porLinea = {};
+  activas.forEach(l => {
+    if (l.tipo === 'ingreso') porLinea[l.id_ref] = pct(l.monto_ars, totalIngreso);
+    else                      porLinea[l.id_ref] = pct(l.monto_ars, totalCosto);
+  });
+
+  // Subtotales de costo por rubro (sección)
+  const subtotales = {};
+  const rubrosCosto = [...new Set(activas.filter(l => l.tipo === 'costo').map(l => l.rubro || 'otros'))];
+  rubrosCosto.forEach(r => {
+    const suma = activas.filter(l => l.tipo === 'costo' && (l.rubro || 'otros') === r).reduce((s, l) => s + l.monto_ars, 0);
+    subtotales[r] = pct(suma, totalCosto);
+  });
+  // Subtotal de ingresos
+  subtotales['ingresos'] = pct(totalIngreso, totalIngreso); // = 1 siempre si totalIngreso > 0
+
+  return {
+    porLinea,
+    subtotales,
+    totalIngreso,
+    totalCosto,
+    costoSobreIngreso:  pct(totalCosto, totalIngreso),
+    margenSobreIngreso: pct(margen,     totalIngreso),
+  };
+}
+
 // ── Datos de fila del panel "Alquiler por campo" (pura, sin HTML) ─────────────
 //
 // Devuelve { haBase, tasaHaDia, montoSug, origen, accion }
@@ -1101,5 +1155,6 @@ if (typeof module !== 'undefined') {
     mgDiasEnCampania, mgDiasTemporada, mgCostoAlquilerCiclo,
     mgNombreCanonCampo, mgAlquilerCampoCampania, mgResolverTarifaLabor,
     mgCampaniasDePeriodo, mgSugerirAlquilerDeBoletas, mgDatosFilaAlquilerPanel,
+    mgPorcentajesCiclo,
   };
 }
