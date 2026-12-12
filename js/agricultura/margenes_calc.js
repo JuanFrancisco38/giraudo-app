@@ -1140,6 +1140,114 @@ function mgDatosFilaAlquilerPanel(datos, campo, campania) {
            esDVSY, haPool, cantFacturas: sug ? sug.cantFacturas : null };
 }
 
+// ── Reporte estructurado del ciclo (pura, sin HTML) ──────────────────────────
+//
+// Devuelve todos los datos necesarios para armar PDF y Excel sin acceso al DOM.
+// opts: { ha, tc, moneda, desde, hasta, estado, campo, lote, trabajos }
+function mgArmarReporteCiclo(ciclo, lineas, opts) {
+  const ha     = opts && opts.ha     || ciclo.hectareas || null;
+  const tc     = opts && opts.tc     || null;
+  const moneda = opts && opts.moneda || 'ARS';
+  const campo  = opts && opts.campo  || '';
+  const lote   = opts && opts.lote   || '';
+  const desde  = opts && opts.desde  || null;
+  const hasta  = opts && opts.hasta  || null;
+  const estado = opts && opts.estado || '';
+
+  // Días de ocupación
+  const dias = (desde && hasta)
+    ? Math.round((new Date(hasta) - new Date(desde)) / 86400000)
+    : null;
+
+  // Separar líneas
+  const todas         = lineas || [];
+  const activas       = todas.filter(l => !l.excluida && !l.tercero);
+  const faltantes     = activas.filter(l => l.faltante || (l.monto_ars == null && !l.sugerido));
+  const conMonto      = activas.filter(l => l.monto_ars != null);
+
+  // Función de agrupación idéntica a la UI
+  const RUBROS_INSUMO  = ['semilla','herbicida','fungicida','insecticida','fertilizante','agroquímicos','otros'];
+  const RUBROS_NO_INSUMO = ['labores','contratistas','alquiler','granos','comercializacion'];
+  const esRubroInsumo  = r => RUBROS_INSUMO.includes((r||'').toLowerCase()) &&
+                              !RUBROS_NO_INSUMO.includes((r||'').toLowerCase());
+  const esLabores      = r => (r||'').toLowerCase() === 'labores';
+  const esContratistas = r => (r||'').toLowerCase() === 'contratistas';
+  const esAlquiler     = r => (r||'').toLowerCase() === 'alquiler';
+  const esComercial    = r => (r||'').toLowerCase() === 'comercializacion';
+  const esOtroManual   = l => l.tipo === 'costo' && l.origen === 'manual';
+
+  const ingresos       = activas.filter(l => l.tipo === 'ingreso');
+  const insumosL       = activas.filter(l => l.tipo === 'costo' && esRubroInsumo(l.rubro) && l.origen !== 'manual');
+  const laboresL       = activas.filter(l => l.tipo === 'costo' && esLabores(l.rubro));
+  const contratistasL  = activas.filter(l => l.tipo === 'costo' && esContratistas(l.rubro));
+  const alquilerL      = activas.filter(l => l.tipo === 'costo' && esAlquiler(l.rubro));
+  const comercialL     = activas.filter(l => l.tipo === 'costo' && esComercial(l.rubro));
+  const otrosL         = activas.filter(l => esOtroManual(l));
+
+  // Totales usando monto_usd de cada línea (como la pantalla)
+  function sumarArs(arr) { return arr.filter(l => l.monto_ars != null).reduce((s, l) => s + l.monto_ars, 0); }
+  function sumarUsd(arr) { return arr.filter(l => l.monto_usd != null).reduce((s, l) => s + l.monto_usd, 0); }
+  const tieneUsd = arr => arr.some(l => l.monto_usd != null);
+
+  const totalIngresoArs = sumarArs(ingresos);
+  const totalIngresoUsd = tieneUsd(ingresos) ? sumarUsd(ingresos) : null;
+  const totalCostoArs   = sumarArs(conMonto.filter(l => l.tipo === 'costo'));
+  const totalCostoUsd   = tieneUsd(conMonto.filter(l => l.tipo === 'costo')) ? sumarUsd(conMonto.filter(l => l.tipo === 'costo')) : null;
+  const margenArs       = totalIngresoArs - totalCostoArs;
+  const margenUsd       = (totalIngresoUsd != null && totalCostoUsd != null) ? totalIngresoUsd - totalCostoUsd : null;
+
+  const pcts = mgPorcentajesCiclo(conMonto);
+
+  const nEstimados  = activas.filter(l => l.es_estimado && !l.excluida).length;
+  const incompleto  = faltantes.length > 0;
+
+  // Construir secciones
+  function seccion(id, label, tipo, arr) {
+    return {
+      id, label, tipo,
+      lineas: arr,
+      subtotalArs: sumarArs(arr),
+      subtotalUsd: tieneUsd(arr) ? sumarUsd(arr) : null,
+      pctDeCostos: pcts.totalCosto ? sumarArs(arr) / pcts.totalCosto : null,
+    };
+  }
+  const secciones = [
+    seccion('ingresos',      'Ingresos',        'ingreso', ingresos),
+    seccion('insumos',       'Insumos',         'costo',   insumosL),
+    seccion('labores',       'Labores propias', 'costo',   laboresL),
+    seccion('contratistas',  'Contratistas',    'costo',   contratistasL),
+    seccion('alquiler',      'Alquiler',        'costo',   alquilerL),
+    seccion('comercial',     'Comercialización','costo',   comercialL),
+    seccion('otros',         'Otros',           'costo',   otrosL),
+  ].filter(s => s.lineas.length > 0);
+
+  return {
+    meta: {
+      campo, lote,
+      cultivo:  ciclo.cultivo  || '',
+      campania: ciclo.campania || '',
+      ha, tc, moneda,
+      desde, hasta, dias,
+      estado,
+      fechaGeneracion: new Date().toLocaleDateString('es-AR', { day: '2-digit', month: 'long', year: 'numeric' }),
+    },
+    totales: {
+      totalIngresoArs, totalIngresoUsd,
+      totalCostoArs,   totalCostoUsd,
+      margenArs,       margenUsd,
+      costoSobreIngreso:  pcts.costoSobreIngreso,
+      margenSobreIngreso: pcts.margenSobreIngreso,
+      incompleto,
+      nEstimados,
+      nFaltantes: faltantes.length,
+    },
+    secciones,
+    lineasFaltantes: faltantes,
+    todasActivas: activas,
+    pcts,
+  };
+}
+
 // ── Node exports ──────────────────────────────────────────────────────────────
 if (typeof module !== 'undefined') {
   module.exports = {
@@ -1155,6 +1263,6 @@ if (typeof module !== 'undefined') {
     mgDiasEnCampania, mgDiasTemporada, mgCostoAlquilerCiclo,
     mgNombreCanonCampo, mgAlquilerCampoCampania, mgResolverTarifaLabor,
     mgCampaniasDePeriodo, mgSugerirAlquilerDeBoletas, mgDatosFilaAlquilerPanel,
-    mgPorcentajesCiclo,
+    mgPorcentajesCiclo, mgArmarReporteCiclo,
   };
 }

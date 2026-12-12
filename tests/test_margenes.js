@@ -14,7 +14,7 @@ const {
   mgDiasEnCampania, mgDiasTemporada, mgCostoAlquilerCiclo,
   mgNombreCanonCampo, mgAlquilerCampoCampania, mgResolverTarifaLabor,
   mgCampaniasDePeriodo, mgSugerirAlquilerDeBoletas, mgDatosFilaAlquilerPanel,
-  mgPorcentajesCiclo,
+  mgPorcentajesCiclo, mgArmarReporteCiclo,
 } = require('../js/agricultura/margenes_calc.js');
 
 let passed = 0, failed = 0;
@@ -1262,6 +1262,67 @@ console.log('\n── D-1: mgPorcentajesCiclo ──');
   ];
   const pAdj = mgPorcentajesCiclo(lineasAdj);
   assertCerca('D-1: ajustada usa monto_ars ajustado', pAdj.porLinea['c1'], 400000/400000, 0.0001);
+}
+
+// ── D-2: mgArmarReporteCiclo ──────────────────────────────────────────────────
+console.log('\n── D-2: mgArmarReporteCiclo ──');
+{
+  const ciclo = { cultivo: 'Soja', campania: '24/25', hectareas: 100 };
+  const lineas = [
+    { id_ref: 'i1', tipo: 'ingreso', rubro: 'granos',    concepto: 'Soja vendida',  monto_ars: 1000000, monto_usd:  2000, es_estimado: false, ajustada: false, excluida: false },
+    { id_ref: 'c1', tipo: 'costo',   rubro: 'labores',   concepto: 'Siembra',       monto_ars:  200000, monto_usd:   400, es_estimado: false, ajustada: false, excluida: false },
+    { id_ref: 'c2', tipo: 'costo',   rubro: 'insumos',   concepto: 'Semilla',       monto_ars:  100000, monto_usd:   200, es_estimado: false, ajustada: false, excluida: false },
+    { id_ref: 'cx', tipo: 'costo',   rubro: 'labores',   concepto: 'Excluida',      monto_ars:   50000, monto_usd:   100, es_estimado: false, ajustada: false, excluida: true  },
+  ];
+  const rpt = mgArmarReporteCiclo(ciclo, lineas, { ha: 100, tc: 500, moneda: 'ARS', campo: 'El Campo', lote: 'L1', estado: 'Cerrado' });
+
+  // Totales idénticos a pantalla: excluida fuera, faltante fuera del cálculo
+  assert('D-2: totalIngresoArs', rpt.totales.totalIngresoArs, 1000000);
+  assert('D-2: totalCostoArs usa monto_ars directos', rpt.totales.totalCostoArs, 300000);
+  assert('D-2: margenArs', rpt.totales.margenArs, 700000);
+  assert('D-2: totalIngresoUsd usa monto_usd', rpt.totales.totalIngresoUsd, 2000);
+  assert('D-2: totalCostoUsd suma monto_usd', rpt.totales.totalCostoUsd, 600);
+  assert('D-2: margenUsd', rpt.totales.margenUsd, 1400);
+  // excluida no aparece en secciones
+  const todasEnSec = rpt.secciones.flatMap(s => s.lineas);
+  assert('D-2: excluida fuera de secciones', todasEnSec.some(l => l.id_ref === 'cx'), false);
+  // incompleto = false (no hay faltantes)
+  assert('D-2: incompleto=false', rpt.totales.incompleto, false);
+}
+{
+  // Línea faltante → incompleto=true, aparece en lineasFaltantes
+  const ciclo = { cultivo: 'Maíz', campania: '24/25', hectareas: 50 };
+  const lineas = [
+    { id_ref: 'i1', tipo: 'ingreso', rubro: 'granos', concepto: 'Maíz',   monto_ars: 500000, monto_usd: 1000, es_estimado: false, ajustada: false, excluida: false },
+    { id_ref: 'af', tipo: 'costo', rubro: 'alquiler', concepto: 'Alquiler 24/25', monto_ars: null, monto_usd: null, es_estimado: false, ajustada: false, excluida: false, faltante: true },
+  ];
+  const rpt = mgArmarReporteCiclo(ciclo, lineas, { ha: 50, tc: 500 });
+  assert('D-2: faltante → incompleto', rpt.totales.incompleto, true);
+  assert('D-2: faltante en lineasFaltantes', rpt.lineasFaltantes.some(l => l.id_ref === 'af'), true);
+  assert('D-2: faltante no suma al costo', rpt.totales.totalCostoArs, 0);
+}
+{
+  // Terceros excluidos (l.tercero = true)
+  const ciclo = { cultivo: 'Soja', campania: '24/25', hectareas: 100 };
+  const lineas = [
+    { id_ref: 'i1', tipo: 'ingreso', rubro: 'granos', concepto: 'Soja', monto_ars: 800000, monto_usd: 1600, es_estimado: false, ajustada: false, excluida: false },
+    { id_ref: 't1', tipo: 'ingreso', rubro: 'granos', concepto: 'Tercero', monto_ars: 200000, monto_usd: 400, es_estimado: false, ajustada: false, excluida: false, tercero: true },
+  ];
+  const rpt = mgArmarReporteCiclo(ciclo, lineas, { ha: 100, tc: 500 });
+  assert('D-2: tercero excluido del ingreso', rpt.totales.totalIngresoArs, 800000);
+}
+{
+  // Excel: montos deben ser typeof number (no strings)
+  const ciclo = { cultivo: 'Soja', campania: '24/25', hectareas: 100 };
+  const lineas = [
+    { id_ref: 'i1', tipo: 'ingreso', rubro: 'granos', concepto: 'Soja', monto_ars: 1000000, monto_usd: 2000, es_estimado: false, ajustada: false, excluida: false },
+    { id_ref: 'c1', tipo: 'costo', rubro: 'labores', concepto: 'Labor', monto_ars: 200000, monto_usd: 400, es_estimado: false, ajustada: false, excluida: false },
+  ];
+  const rpt = mgArmarReporteCiclo(ciclo, lineas, { ha: 100, tc: 500 });
+  assert('D-2: totalIngresoArs typeof number', typeof rpt.totales.totalIngresoArs, 'number');
+  assert('D-2: totalCostoArs typeof number', typeof rpt.totales.totalCostoArs, 'number');
+  assert('D-2: margenArs typeof number', typeof rpt.totales.margenArs, 'number');
+  assert('D-2: totalIngresoUsd typeof number', typeof rpt.totales.totalIngresoUsd, 'number');
 }
 
 // META: ninguna function mg... dentro del bloque if (typeof module...)
