@@ -1,38 +1,75 @@
-// Exportación genérica a Excel usando SheetJS
-// Uso: exportarXlsx([{ nombre, filas }], 'nombre_archivo')
-// donde filas = [[col1, col2, ...], [val1, val2, ...], ...]
-
-// hojas: [{ nombre, filas, formatos? }]
-// formatos: array del mismo largo que filas[0], cada item es un string de formato Excel
-//   p.ej. '#,##0.00' para números, '0.0%' para porcentajes, '' para texto
+// Exportación genérica a Excel usando xlsx-js-style (fork de SheetJS con soporte de estilos).
+// Uso básico: exportarXlsx([{ nombre, filas }], 'nombre_archivo')
+// Uso avanzado: cada hoja puede incluir `config`:
+//   config: {
+//     anchos: [{ wch }],          // anchos de columna (por defecto auto)
+//     formats: ['#,##0', ...],    // formatos cell.z por columna (desde fila 1)
+//     estilos: { ri: { ci: { font, fill, alignment } } },  // estilos por celda (ri/ci 0-based)
+//     freeze: { xSplit, ySplit }, // congelar filas/columnas
+//     autofilter: true,           // autofiltro en fila 0
+//     landscape: true,            // orientación horizontal
+//   }
 function exportarXlsx(hojas, nombreArchivo) {
   if (typeof XLSX === 'undefined') {
     toast('La librería de exportación no está disponible', 'var(--rojo)');
     return;
   }
   const wb = XLSX.utils.book_new();
-  hojas.forEach(({ nombre, filas, formatos }) => {
-    const ws = XLSX.utils.aoa_to_sheet(filas);
-    const anchos = filas[0]?.map((_, ci) =>
+  hojas.forEach(({ nombre, filas, formatos, config }) => {
+    // Convertir Date objects antes de pasar a aoa_to_sheet
+    const filasPrep = filas.map(fila => fila.map(v => v instanceof Date ? v : v));
+    const ws = XLSX.utils.aoa_to_sheet(filasPrep, { cellDates: true });
+
+    const nRows = filas.length;
+    const nCols = filas[0]?.length || 0;
+
+    // Anchos de columna: config.anchos > auto
+    const cfg = config || {};
+    ws['!cols'] = cfg.anchos || (filas[0]?.map((_, ci) =>
       ({ wch: Math.min(50, Math.max(10, ...filas.map(f => String(f[ci] ?? '').length))) })
-    ) || [];
-    ws['!cols'] = anchos;
-    // Aplicar formatos de celda por columna (saltando la fila de encabezado)
-    if (formatos && formatos.length) {
-      const nRows = filas.length;
-      const nCols = filas[0]?.length || 0;
+    ) || []);
+
+    // Formatos por columna: config.formats > formatos (retrocompatible)
+    const fmtsCols = cfg.formats || formatos || [];
+    if (fmtsCols.length) {
       for (let ci = 0; ci < nCols; ci++) {
-        const fmt = formatos[ci];
+        const fmt = fmtsCols[ci];
         if (!fmt) continue;
         for (let ri = 1; ri < nRows; ri++) {
           const addr = XLSX.utils.encode_cell({ r: ri, c: ci });
-          if (ws[addr]) {
-            if (!ws[addr].s) ws[addr].s = {};
-            ws[addr].s.numFmt = fmt;
-          }
+          if (ws[addr]) ws[addr].z = fmt;
         }
       }
     }
+
+    // Estilos por celda (config.estilos: { ri: { ci: { font, fill, alignment, numFmt } } })
+    if (cfg.estilos) {
+      for (const [riStr, cols] of Object.entries(cfg.estilos)) {
+        const ri = parseInt(riStr, 10);
+        for (const [ciStr, estilo] of Object.entries(cols)) {
+          const ci = parseInt(ciStr, 10);
+          const addr = XLSX.utils.encode_cell({ r: ri, c: ci });
+          if (!ws[addr]) ws[addr] = { t: 'z', v: null };
+          ws[addr].s = estilo;
+        }
+      }
+    }
+
+    // Congelar filas/columnas
+    if (cfg.freeze) {
+      ws['!views'] = [{ state: 'frozen', xSplit: cfg.freeze.xSplit || 0, ySplit: cfg.freeze.ySplit || 0, topLeftCell: XLSX.utils.encode_cell({ r: cfg.freeze.ySplit || 0, c: cfg.freeze.xSplit || 0 }) }];
+    }
+
+    // Autofiltro en fila 0
+    if (cfg.autofilter && nCols > 0) {
+      ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: 0, c: nCols - 1 } }) };
+    }
+
+    // Orientación (pageSetup)
+    if (cfg.landscape) {
+      ws['!pageSetup'] = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+    }
+
     XLSX.utils.book_append_sheet(wb, ws, nombre.slice(0, 31));
   });
   XLSX.writeFile(wb, nombreArchivo + '.xlsx');

@@ -18,7 +18,8 @@ function mgReporteCiclo(formato) {
   const cicloAnt = idxC > 0 ? ciclosDelLote[idxC - 1] : null;
   const ocup    = mgCalcularOcupacion(ciclo, cicloAnt);
   const incompleto = (_mgMargenLineas||[]).some(l => !l.excluida && l.monto_ars == null);
-  const estado  = _mgMargenData?.estado === 'cerrado' ? 'Cerrado' : incompleto ? 'Incompleto' : (_mgSinPrecioActual ? 'Estimado' : 'En curso');
+  const _valsEstado = { incompleto, nIngresosEst: _mgSinPrecioActual ? 1 : 0, origen: _mgMargenData?.estado === 'cerrado' ? 'guardado' : 'calculado' };
+  const estado  = mgEstadoMargenCiclo(_valsEstado, ciclo);
 
   const rpt = mgArmarReporteCiclo(ciclo, _mgMargenLineas, {
     ha:         ciclo.hectareas || null,
@@ -41,123 +42,10 @@ function mgReporteCiclo(formato) {
 
 // ── EXCEL ──────────────────────────────────────────────────────────────────────
 function _mgReporteCicloExcel(rpt, ciclo) {
-  const { meta, totales, secciones, pcts } = rpt;
-  const fmtArs = v => (v != null ? Math.round(v) : null);
-  const fmtUsd = v => (v != null ? Math.round(v * 100) / 100 : null);
-  const fmtPct = v => (v != null ? Math.round(v * 1000) / 1000 : null); // fracción numérica
-
-  // ── Hoja 1: Resumen ──────────────────────────────────────────────────────
-  const resumenFilas = [
-    ['Campo', meta.campo],
-    ['Lote', meta.lote],
-    ['Cultivo', meta.cultivo],
-    ['Campaña', meta.campania],
-    ['Ha', meta.ha],
-    ['Período desde', meta.desde],
-    ['Período hasta', meta.hasta],
-    ['Días', meta.dias],
-    ['Estado', meta.estado],
-    ['Moneda principal', meta.moneda],
-    ['TC de referencia ($/US$)', meta.tc],
-    [],
-    ['', 'ARS', 'USD'],
-    ['Ingreso total', fmtArs(totales.totalIngresoArs), fmtUsd(totales.totalIngresoUsd)],
-    ['Costo total',   fmtArs(totales.totalCostoArs),   fmtUsd(totales.totalCostoUsd)],
-    ['Margen bruto',  fmtArs(totales.margenArs),        fmtUsd(totales.margenUsd)],
-    [],
-    ['', 'ARS/ha', 'USD/ha'],
-    ['Ingreso/ha', meta.ha ? fmtArs(totales.totalIngresoArs / meta.ha) : null,
-                  meta.ha && totales.totalIngresoUsd ? fmtUsd(totales.totalIngresoUsd / meta.ha) : null],
-    ['Costo/ha',   meta.ha ? fmtArs(totales.totalCostoArs / meta.ha)   : null,
-                  meta.ha && totales.totalCostoUsd   ? fmtUsd(totales.totalCostoUsd / meta.ha)   : null],
-    ['Margen/ha',  meta.ha ? fmtArs(totales.margenArs / meta.ha)        : null,
-                  meta.ha && totales.margenUsd        ? fmtUsd(totales.margenUsd / meta.ha)        : null],
-    [],
-    ['% Costo / Ingreso', fmtPct(totales.costoSobreIngreso)],
-    ['% Margen / Ingreso', fmtPct(totales.margenSobreIngreso)],
-    ['Incompleto (faltan datos)', totales.incompleto ? 'Sí' : 'No'],
-    ['Líneas faltantes', totales.nFaltantes],
-    ['Líneas estimadas', totales.nEstimados],
-    [],
-    ['Generado el', meta.fechaGeneracion],
-  ];
-
-  // ── Hoja 2: Ingresos y costos ────────────────────────────────────────────
-  const CAB_IC = ['Sección','Concepto','Cantidad','Unidad','Precio unit. (ARS)','ARS','USD','TC ref','ARS/ha','% del total','Calculado','Ajustado','Nota','Estimado','Faltante'];
-  const filaIC = l => {
-    const secNombre = secciones.find(s => s.lineas.includes(l))?.label || '';
-    const pctV = pcts.porLinea[l.id_ref] != null ? fmtPct(pcts.porLinea[l.id_ref]) : null;
-    return [
-      secNombre,
-      l.concepto || '',
-      l.cantidad != null ? l.cantidad : null,
-      l.unidad || '',
-      l.precio_unitario != null ? l.precio_unitario : null,
-      fmtArs(l.monto_ars),
-      fmtUsd(l.monto_usd),
-      meta.tc,
-      meta.ha && l.monto_ars != null ? fmtArs(l.monto_ars / meta.ha) : null,
-      pctV,
-      l.origen === 'calculado' ? 'Sí' : 'No',
-      l.ajustada ? 'Sí' : 'No',
-      l.nota || '',
-      l.es_estimado ? 'Sí' : 'No',
-      l.faltante ? 'Sí' : 'No',
-    ];
-  };
-  const todasLineas = secciones.flatMap(s => s.lineas);
-  const filasIC = [CAB_IC, ...todasLineas.map(filaIC)];
-  // Faltantes que no aparecen en secciones (monto_ars==null)
-  rpt.lineasFaltantes.forEach(l => {
-    if (!todasLineas.includes(l)) filasIC.push(filaIC(l));
-  });
-
-  // ── Hoja 3: Labores ──────────────────────────────────────────────────────
-  const CAB_LAB = ['Concepto','Pasadas','Ha','Tarifa ARS/ha','Monto ARS','Monto USD','ARS/ha','Nota'];
-  const laboresL = secciones.find(s => s.id === 'labores')?.lineas || [];
-  const filasLab = [CAB_LAB, ...laboresL.map(l => [
-    l.concepto || '',
-    l.cantidad != null ? l.cantidad : null,
-    null, // ha ya está en concepto
-    l.precio_unitario != null ? l.precio_unitario : null,
-    fmtArs(l.monto_ars),
-    fmtUsd(l.monto_usd),
-    meta.ha && l.monto_ars != null ? fmtArs(l.monto_ars / meta.ha) : null,
-    l.nota || '',
-  ])];
-
-  // ── Hoja 4: Insumos ──────────────────────────────────────────────────────
-  const CAB_INS = ['Producto','Rubro','Cantidad','Unidad','Precio unit. (ARS)','Monto ARS','Monto USD','Nota'];
-  const insumosL = secciones.find(s => s.id === 'insumos')?.lineas || [];
-  const filasIns = [CAB_INS, ...insumosL.map(l => [
-    l.concepto || '',
-    l.rubro || '',
-    l.cantidad != null ? l.cantidad : null,
-    l.unidad || '',
-    l.precio_unitario != null ? l.precio_unitario : null,
-    fmtArs(l.monto_ars),
-    fmtUsd(l.monto_usd),
-    l.nota || '',
-  ])];
-
-  // Formatos de columna: Resumen sin fila de encabezado uniforme, IC con 15 cols
-  const FMT_ARS = '#,##0';
-  const FMT_USD = '#,##0.00';
-  const FMT_PCT = '0.0%';
-  // Hoja IC: Sección,Concepto,Cantidad,Unidad,PrecioUnit,ARS,USD,TC,ARS/ha,%,Calculado,Ajustado,Nota,Estimado,Faltante
-  const fmtsIC   = ['','','#,##0.##','','#,##0.##',FMT_ARS,FMT_USD,FMT_ARS,FMT_ARS,FMT_PCT,'','','','',''];
-  // Hoja Lab: Concepto,Pasadas,Ha,Tarifa,MontoARS,MontoUSD,ARS/ha,Nota
-  const fmtsLab  = ['','#,##0.##','#,##0.##',FMT_ARS,FMT_ARS,FMT_USD,FMT_ARS,''];
-  // Hoja Ins: Producto,Rubro,Cantidad,Unidad,PrecioUnit,MontoARS,MontoUSD,Nota
-  const fmtsIns  = ['','','#,##0.##','',FMT_ARS,FMT_ARS,FMT_USD,''];
-
-  const nombre = `margen_${(meta.campo || 'ciclo').replace(/\s+/g, '_')}_${meta.campania || ''}_${meta.cultivo || ''}`;
-  exportarXlsx([
-    { nombre: 'Resumen',          filas: resumenFilas },
-    { nombre: 'Ingresos y costos', filas: filasIC,  formatos: fmtsIC },
-    { nombre: 'Labores',          filas: filasLab, formatos: fmtsLab },
-    { nombre: 'Insumos',          filas: filasIns, formatos: fmtsIns },
-  ], nombre + '_' + new Date().toISOString().split('T')[0]);
+  const { meta } = rpt;
+  const hojas = _mgExcelHojasCiclo(rpt, ciclo);
+  const nombre = 'margen_' + (meta.campo||'ciclo').replace(/\s+/g,'_') + '_' + (meta.campania||'') + '_' + (meta.cultivo||'');
+  exportarXlsx(hojas, nombre + '_' + new Date().toISOString().split('T')[0]);
 }
 
 // ── Helpers de formato para PDF/HTML (exportados para tests) ─────────────────
@@ -736,71 +624,416 @@ function _mgReporteCampaniaPDF(rpt) {
 
 // ── Excel campaña ─────────────────────────────────────────────────────────────
 function _mgReporteCampaniaExcel(rpt) {
-  const { meta, lineasCiclos, campos, totalesPorCampo, totalGeneral } = rpt;
-  const isUsd = meta.moneda === 'USD';
-  const FMT_ARS = '#,##0';
-  const FMT_PCT = '0.0%';
+  const { meta } = rpt;
+  const hojas = _mgExcelHojasCampania(rpt);
+  const nombre = 'resumen_campania_' + (meta.campania||'').replace(/[^a-z0-9]/gi,'_');
+  exportarXlsx(hojas, nombre + '_' + new Date().toISOString().split('T')[0]);
+}
 
-  // Hoja Resumen
-  const gen = totalGeneral;
-  const pctM = gen.ingreso ? gen.margen / gen.ingreso : null;
+// ── Paleta de estilos Excel (bordó #8B1A2F) ──────────────────────────────────
+const _XL = {
+  BORDO:  { patternType: 'solid', fgColor: { rgb: '8B1A2F' } },
+  GRIS_H: { patternType: 'solid', fgColor: { rgb: '3B3B3B' } },
+  GRIS_S: { patternType: 'solid', fgColor: { rgb: 'E4E4E4' } },
+  GRIS_F: { patternType: 'solid', fgColor: { rgb: 'F7F7F7' } },
+  ROSA:   { patternType: 'solid', fgColor: { rgb: 'F3E6E9' } },
+  BLANC:  { patternType: 'solid', fgColor: { rgb: 'FFFFFF' } },
+
+  tBlanco:  { bold: true, color: { rgb: 'FFFFFF' } },
+  tBordo:   { bold: true, color: { rgb: '8B1A2F' } },
+  tNegro:   { bold: true, color: { rgb: '222222' } },
+  tRojo:    { color: { rgb: 'CC0000' } },
+  tItalic:  { italic: true },
+
+  cHdr: (nc) => { // header cell: gris oscuro + texto blanco negrita
+    const o = {};
+    for (let c = 0; c < nc; c++) o[c] = { font: { bold: true, color: { rgb: 'FFFFFF' } }, fill: { patternType:'solid', fgColor:{ rgb:'3B3B3B' } } };
+    return o;
+  },
+  cTitulo: (nc) => { // fila de título de hoja: bordó + blanco negrita 14pt
+    const o = {};
+    for (let c = 0; c < nc; c++) o[c] = { font: { bold: true, sz: 14, color: { rgb: 'FFFFFF' } }, fill: { patternType:'solid', fgColor:{ rgb:'8B1A2F' } } };
+    return o;
+  },
+  cSeccion: (nc) => { // barra de sección: rosado + bordó negrita
+    const o = {};
+    for (let c = 0; c < nc; c++) o[c] = { font: { bold: true, color: { rgb: '8B1A2F' } }, fill: { patternType:'solid', fgColor:{ rgb:'F3E6E9' } } };
+    return o;
+  },
+  cSubtotal: (nc) => { // subtotal gris claro negrita
+    const o = {};
+    for (let c = 0; c < nc; c++) o[c] = { font: { bold: true }, fill: { patternType:'solid', fgColor:{ rgb:'F7F7F7' } } };
+    return o;
+  },
+  cTotalCosto: (nc) => { // TOTAL COSTOS gris medio negrita
+    const o = {};
+    for (let c = 0; c < nc; c++) o[c] = { font: { bold: true }, fill: { patternType:'solid', fgColor:{ rgb:'E4E4E4' } } };
+    return o;
+  },
+  cMargen: (nc) => { // MARGEN BRUTO bordó + blanco negrita
+    const o = {};
+    for (let c = 0; c < nc; c++) o[c] = { font: { bold: true, color: { rgb: 'FFFFFF' } }, fill: { patternType:'solid', fgColor:{ rgb:'8B1A2F' } } };
+    return o;
+  },
+};
+
+function _isoToDate(s) {
+  if (!s || typeof s !== 'string') return s;
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return s;
+  return new Date(parseInt(m[1]), parseInt(m[2])-1, parseInt(m[3]));
+}
+
+// ── Función pura: hojas Excel para el reporte de ciclo ───────────────────────
+function _mgExcelHojasCiclo(rpt, _ciclo) {
+  const { meta, totales, secciones, pcts } = rpt;
+
+  const FMT_ARS  = '$ #,##0';
+  const FMT_USD  = 'US$ #,##0';
+  const FMT_NUM  = '#,##0.00';
+  const FMT_PCT  = '0.0%';
+  const FMT_FECH = 'dd/mm/yyyy';
+
+  const titulo = `Margen bruto del ciclo — ${meta.campo || ''} · Lote ${meta.lote || ''} · ${meta.cultivo || ''} · ${meta.campania || ''}`;
+
+  // ── Hoja 1: Resumen ──────────────────────────────────────────────────────
   const resFilas = [
+    [titulo],
+    [],
+    ['Campo', meta.campo],
+    ['Lote', meta.lote],
+    ['Cultivo', meta.cultivo],
     ['Campaña', meta.campania],
+    ['ha', meta.ha],
+    ['Período desde', _isoToDate(meta.desde)],
+    ['Período hasta', _isoToDate(meta.hasta)],
+    ['Días', meta.dias],
+    ['Estado', meta.estado],
     ['Moneda', meta.moneda],
-    ['TC de referencia', meta.tc],
-    ['Fecha de generación', meta.fechaGeneracion],
-    ['Ciclos', meta.nCiclos],
-    ['Ciclos estimados', meta.nEstimados],
-    ['Ciclos incompletos', meta.nIncompletos],
+    ['TC de referencia ($/US$)', meta.tc],
     [],
     ['', 'ARS', 'USD'],
-    ['Ingresos total',  gen.ingreso, gen.ingresoUsd],
-    ['Costos total',    gen.costo,   gen.costoUsd],
-    ['Margen total',    gen.margen,  gen.margenUsd],
-    ['ha total',        gen.ha],
+    ['Ingreso total',  totales.totalIngresoArs != null ? totales.totalIngresoArs : null, totales.totalIngresoUsd != null ? totales.totalIngresoUsd : null],
+    ['Costo total',    totales.totalCostoArs   != null ? totales.totalCostoArs   : null, totales.totalCostoUsd   != null ? totales.totalCostoUsd   : null],
+    ['Margen bruto',   totales.margenArs       != null ? totales.margenArs       : null, totales.margenUsd       != null ? totales.margenUsd       : null],
+    [],
+    ['', 'ARS/ha', 'USD/ha'],
+    ['Ingreso/ha', meta.ha ? totales.totalIngresoArs / meta.ha : null, meta.ha && totales.totalIngresoUsd != null ? totales.totalIngresoUsd / meta.ha : null],
+    ['Costo/ha',   meta.ha ? totales.totalCostoArs   / meta.ha : null, meta.ha && totales.totalCostoUsd   != null ? totales.totalCostoUsd   / meta.ha : null],
+    ['Margen/ha',  meta.ha ? totales.margenArs        / meta.ha : null, meta.ha && totales.margenUsd       != null ? totales.margenUsd       / meta.ha : null],
+    [],
+    ['% Costo / Ingreso', totales.costoSobreIngreso],
+    ['% Margen / Ingreso', totales.margenSobreIngreso],
+    ['Incompleto', totales.incompleto ? 'Sí' : 'No'],
+    ['Líneas faltantes', totales.nFaltantes],
+    ['Líneas estimadas', totales.nEstimados],
+    [],
+    ['Generado el', _isoToDate(meta.fechaGeneracion) || meta.fechaGeneracion],
+  ];
+  // Estilos hoja resumen
+  const resEsI = {};
+  resEsI[0] = _XL.cTitulo(2)[0] ? Object.fromEntries(Array.from({length:2},(_,c)=>[c,_XL.cTitulo(2)[c]])) : {};
+  // Columnas montos: col 1 ARS, col 2 USD
+  const resEst = { 0: resEsI[0] };
+  resFilas.forEach((_, ri) => {
+    const v1 = resFilas[ri][1], v2 = resFilas[ri][2];
+    if (typeof v1 === 'number' && ri > 13) {
+      if (!resEst[ri]) resEst[ri] = {};
+      resEst[ri][1] = { numFmt: FMT_ARS };
+      if (v2 != null) resEst[ri][2] = { numFmt: FMT_USD };
+    }
+    if (ri === 24 || ri === 25) { // %
+      if (!resEst[ri]) resEst[ri] = {};
+      resEst[ri][1] = { numFmt: FMT_PCT };
+    }
+  });
+
+  const resHoja = {
+    nombre: 'Resumen',
+    filas: resFilas,
+    config: {
+      anchos: [{ wch: 30 }, { wch: 18 }, { wch: 14 }],
+      formats: ['', FMT_ARS, FMT_USD],
+      estilos: { 0: _XL.cTitulo(3) },
+      freeze: { ySplit: 2 },
+    },
+  };
+
+  // ── Hoja 2: Ingresos y costos ────────────────────────────────────────────
+  const CAB_IC = ['Sección','Concepto','Cantidad','Unidad','Precio unit.','ARS','USD','TC','ARS/ha','% total','Calculado','Ajustado','Nota','Estimado','Faltante'];
+  const NC_IC = CAB_IC.length;
+  const icFilas = [[titulo], [], CAB_IC];
+  const icEst = {
+    0: _XL.cTitulo(NC_IC),
+    2: _XL.cHdr(NC_IC),
+  };
+  let icRi = 3;
+  let curSec = null;
+  const todasLineas = secciones.flatMap(s => s.lineas);
+  for (const sec of secciones) {
+    if (sec.id !== curSec) {
+      icFilas.push([sec.label.toUpperCase(), '', '', '', '', '', '', '', '', '', '', '', '', '', '']);
+      icEst[icRi] = _XL.cSeccion(NC_IC);
+      icRi++;
+      curSec = sec.id;
+    }
+    for (const l of sec.lineas) {
+      const pctV = pcts.porLinea[l.id_ref] != null ? pcts.porLinea[l.id_ref] : null;
+      icFilas.push([
+        '',
+        l.concepto || '',
+        l.cantidad != null ? l.cantidad : null,
+        l.unidad || '',
+        l.precio_unitario != null ? l.precio_unitario : null,
+        l.monto_ars != null ? l.monto_ars : null,
+        l.monto_usd != null ? l.monto_usd : null,
+        meta.tc,
+        meta.ha && l.monto_ars != null ? l.monto_ars / meta.ha : null,
+        pctV,
+        l.origen === 'calculado' ? 'Sí' : 'No',
+        l.ajustada ? 'Sí' : 'No',
+        l.nota || '',
+        l.es_estimado ? 'Sí' : 'No',
+        l.monto_ars == null ? 'Sí' : 'No',
+      ]);
+      if (l.es_estimado) {
+        for (let c = 0; c < NC_IC; c++) {
+          if (!icEst[icRi]) icEst[icRi] = {};
+          icEst[icRi][c] = { font: { italic: true } };
+        }
+      }
+      if (l.monto_ars == null) {
+        for (let c = 0; c < NC_IC; c++) {
+          if (!icEst[icRi]) icEst[icRi] = {};
+          icEst[icRi][c] = { font: { color: { rgb: 'CC0000' } } };
+        }
+      }
+      icRi++;
+    }
+    // Subtotal de sección (si tiene más de 1 línea)
+    if (sec.lineas.length > 1) {
+      icFilas.push([`Subtotal ${sec.label}`, '', '', '', '', sec.subtotalArs, sec.subtotalUsd, '', meta.ha ? sec.subtotalArs / meta.ha : null, '', '', '', '', '', '']);
+      icEst[icRi] = _XL.cSubtotal(NC_IC);
+      icRi++;
+    }
+  }
+  // Fila TOTAL COSTOS
+  const costoSec = secciones.filter(s => s.tipo === 'costo');
+  const sumCostoArs = costoSec.reduce((s, x) => s + (x.subtotalArs || 0), 0);
+  const sumCostoUsd = costoSec.some(x => x.subtotalUsd == null) ? null : costoSec.reduce((s, x) => s + (x.subtotalUsd || 0), 0);
+  icFilas.push(['TOTAL COSTOS', '', '', '', '', sumCostoArs, sumCostoUsd, '', meta.ha ? sumCostoArs / meta.ha : null, totales.costoSobreIngreso, '', '', '', '', '']);
+  icEst[icRi] = _XL.cTotalCosto(NC_IC);
+  icRi++;
+  // Fila MARGEN BRUTO
+  icFilas.push(['MARGEN BRUTO', '', '', '', '', totales.margenArs, totales.margenUsd, '', meta.ha ? totales.margenArs / meta.ha : null, totales.margenSobreIngreso, '', '', '', '', '']);
+  icEst[icRi] = _XL.cMargen(NC_IC);
+
+  const icHoja = {
+    nombre: 'Ingresos y costos',
+    filas: icFilas,
+    config: {
+      anchos: [{ wch: 18 }, { wch: 36 }, { wch: 10 }, { wch: 10 }, { wch: 14 }, { wch: 14 }, { wch: 12 }, { wch: 10 }, { wch: 12 }, { wch: 9 }, { wch: 9 }, { wch: 9 }, { wch: 20 }, { wch: 9 }, { wch: 9 }],
+      formats: ['', '', FMT_NUM, '', FMT_NUM, FMT_ARS, FMT_USD, FMT_ARS, FMT_ARS, FMT_PCT, '', '', '', '', ''],
+      estilos: icEst,
+      freeze: { ySplit: 3 },
+      autofilter: true,
+      landscape: true,
+    },
+  };
+
+  // ── Hoja 3: Labores ──────────────────────────────────────────────────────
+  const CAB_LAB = ['Concepto', 'Pasadas', 'ha', 'Tarifa ARS/ha', 'Monto ARS', 'Monto USD', 'ARS/ha', 'Nota'];
+  const NC_LAB = CAB_LAB.length;
+  const laboresL = secciones.find(s => s.id === 'labores')?.lineas || [];
+  const labFilas = [[titulo], [], CAB_LAB, ...laboresL.map(l => [
+    l.concepto || '', l.cantidad != null ? l.cantidad : null, null,
+    l.precio_unitario != null ? l.precio_unitario : null,
+    l.monto_ars, l.monto_usd, meta.ha && l.monto_ars != null ? l.monto_ars / meta.ha : null, l.nota || '',
+  ])];
+  const labEst = { 0: _XL.cTitulo(NC_LAB), 2: _XL.cHdr(NC_LAB) };
+  const labHoja = {
+    nombre: 'Labores',
+    filas: labFilas,
+    config: {
+      anchos: [{ wch: 36 }, { wch: 9 }, { wch: 9 }, { wch: 14 }, { wch: 14 }, { wch: 12 }, { wch: 12 }, { wch: 24 }],
+      formats: ['', FMT_NUM, FMT_NUM, FMT_ARS, FMT_ARS, FMT_USD, FMT_ARS, ''],
+      estilos: labEst,
+      freeze: { ySplit: 3 },
+    },
+  };
+
+  // ── Hoja 4: Insumos ──────────────────────────────────────────────────────
+  const CAB_INS = ['Producto', 'Rubro', 'Cantidad', 'Unidad', 'Precio unit.', 'Monto ARS', 'Monto USD', 'Nota'];
+  const NC_INS = CAB_INS.length;
+  const insumosL = secciones.find(s => s.id === 'insumos')?.lineas || [];
+  const insFilas = [[titulo], [], CAB_INS, ...insumosL.map(l => [
+    l.concepto || '', l.rubro || '', l.cantidad != null ? l.cantidad : null, l.unidad || '',
+    l.precio_unitario != null ? l.precio_unitario : null,
+    l.monto_ars, l.monto_usd, l.nota || '',
+  ])];
+  const insEst = { 0: _XL.cTitulo(NC_INS), 2: _XL.cHdr(NC_INS) };
+  const insHoja = {
+    nombre: 'Insumos',
+    filas: insFilas,
+    config: {
+      anchos: [{ wch: 36 }, { wch: 16 }, { wch: 10 }, { wch: 10 }, { wch: 14 }, { wch: 14 }, { wch: 12 }, { wch: 24 }],
+      formats: ['', '', FMT_NUM, '', FMT_ARS, FMT_ARS, FMT_USD, ''],
+      estilos: insEst,
+      freeze: { ySplit: 3 },
+    },
+  };
+
+  return [resHoja, icHoja, labHoja, insHoja];
+}
+
+// ── Función pura: hojas Excel para el resumen de campaña ─────────────────────
+function _mgExcelHojasCampania(rpt) {
+  const { meta, lineasCiclos, campos, totalesPorCampo, totalGeneral } = rpt;
+
+  const FMT_ARS  = '$ #,##0';
+  const FMT_USD  = 'US$ #,##0';
+  const FMT_PCT  = '0.0%';
+  const FMT_FECH = 'dd/mm/yyyy';
+  const FMT_HA   = '#,##0.0';
+
+  const tituloBase = `Resumen de campaña ${meta.campania || ''}`;
+
+  // ── Hoja Resumen ─────────────────────────────────────────────────────────
+  const gen = totalGeneral;
+  const pctM = gen.ingreso ? gen.margen / gen.ingreso : null;
+  const NC_RES = 3;
+  const resFilas = [
+    [tituloBase],
+    [],
+    ['Campaña', meta.campania],
+    ['Moneda', meta.moneda],
+    ['TC de referencia ($/US$)', meta.tc],
+    ['Fecha de generación', meta.fechaGeneracion],
+    ['Ciclos calculados', meta.nCiclos],
+    ['Ciclos sin calcular', meta.nSinCalc],
+    ['Ciclos incompletos', meta.nIncompletos],
+    ['Ciclos con ingreso estimado', meta.nIngresosEstimados || 0],
+    ['Ciclos con alquiler estimado', meta.nAlquilerEstimado || 0],
+    [],
+    ['', 'ARS', 'USD'],
+    ['Ingresos total', gen.ingreso, gen.ingresoUsd],
+    ['Costos total', gen.costo, gen.costoUsd],
+    ['Margen total', gen.margen, gen.margenUsd],
+    ['ha total', gen.ha],
     ['Margen/ha (ARS)', gen.ha && gen.margen != null ? gen.margen / gen.ha : null],
     ['Margen/ha (USD)', gen.ha && gen.margenUsd != null ? gen.margenUsd / gen.ha : null],
     ['Margen % del ingreso', pctM],
   ];
+  const resEst = {
+    0: _XL.cTitulo(NC_RES),
+    12: _XL.cHdr(NC_RES),
+  };
+  [13, 14, 15, 17, 18].forEach(ri => {
+    resEst[ri] = {};
+    resEst[ri][1] = { numFmt: FMT_ARS };
+    if (resFilas[ri][2] != null) resEst[ri][2] = { numFmt: FMT_USD };
+  });
+  resEst[19] = { 1: { numFmt: FMT_PCT } };
+  // MARGEN BRUTO row in bordó
+  resEst[15] = _XL.cMargen(NC_RES);
 
-  const hojas = [{ nombre: 'Resumen', filas: resFilas }];
+  const resHoja = {
+    nombre: 'Resumen',
+    filas: resFilas,
+    config: {
+      anchos: [{ wch: 32 }, { wch: 18 }, { wch: 14 }],
+      formats: ['', FMT_ARS, FMT_USD],
+      estilos: resEst,
+      freeze: { ySplit: 2 },
+    },
+  };
 
-  // Una hoja por campo
-  campos.forEach(campo => {
-    const filas = lineasCiclos.filter(l => l.campo === campo);
-    const totC  = totalesPorCampo.find(t => t.campo === campo);
-    const pctTC = totC && totC.ingreso ? totC.margen / totC.ingreso : null;
-    const CAB = ['Lote','Cultivo','ha','Ingresos ARS','Costos ARS','Margen ARS','Margen USD','Margen %','Margen/ha ARS','Estado','Desde','Hasta'];
-    const fmts = ['','','#,##0',FMT_ARS,FMT_ARS,FMT_ARS,FMT_ARS,FMT_PCT,FMT_ARS,'','',''];
-    const rows = filas.map(l => {
+  // ── Una hoja por campo ────────────────────────────────────────────────────
+  const CAB_C = ['Lote', 'Cultivo', 'ha', 'Ingresos ARS', 'Costos ARS', 'Margen ARS', 'Margen USD', 'Margen %', 'Margen/ha ARS', 'Estado', 'Desde', 'Hasta'];
+  const NC_C = CAB_C.length;
+
+  const campoHojas = campos.map(campo => {
+    const filasCiclo = lineasCiclos.filter(l => l.campo === campo);
+    const totC = totalesPorCampo.find(t => t.campo === campo);
+    const tituloC = `${tituloBase} — ${campo}`;
+    const filas = [[tituloC], [], CAB_C];
+    const est = { 0: _XL.cTitulo(NC_C), 2: _XL.cHdr(NC_C) };
+    let ri = 3;
+    for (const l of filasCiclo) {
       const pctL = l.ingreso ? l.margen / l.ingreso : null;
-      return [l.lote, l.cultivo, l.ha, l.ingreso, l.costo, l.margen, l.margenUsd, pctL,
-              l.ha && l.margen != null ? l.margen / l.ha : null, l.estado, l.desde, l.hasta];
-    });
-    if (totC) {
-      rows.push(['TOTAL', '', totC.ha, totC.ingreso, totC.costo, totC.margen, totC.margenUsd, pctTC,
-                 totC.ha && totC.margen != null ? totC.margen / totC.ha : null, '', '', '']);
+      filas.push([
+        l.lote, l.cultivo, l.ha, l.ingreso, l.costo, l.margen, l.margenUsd,
+        pctL, l.ha && l.margen != null ? l.margen / l.ha : null,
+        l.estado, _isoToDate(l.desde), _isoToDate(l.hasta),
+      ]);
+      if (l.incompleto) {
+        for (let c = 0; c < NC_C; c++) { if (!est[ri]) est[ri] = {}; est[ri][c] = { font: { color: { rgb: 'CC0000' } } }; }
+      }
+      ri++;
     }
-    hojas.push({ nombre: campo.slice(0, 31), filas: [CAB, ...rows], formatos: fmts });
+    if (totC) {
+      const pctTC = totC.ingreso ? totC.margen / totC.ingreso : null;
+      filas.push(['TOTAL ' + campo.toUpperCase(), '', totC.ha, totC.ingreso, totC.costo, totC.margen, totC.margenUsd,
+                  pctTC, totC.ha && totC.margen != null ? totC.margen / totC.ha : null, '', '', '']);
+      est[ri] = _XL.cMargen(NC_C);
+    }
+    return {
+      nombre: campo.slice(0, 31),
+      filas,
+      config: {
+        anchos: [{ wch: 10 }, { wch: 14 }, { wch: 9 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 12 }, { wch: 9 }, { wch: 14 }, { wch: 12 }, { wch: 12 }, { wch: 12 }],
+        formats: ['', '', FMT_HA, FMT_ARS, FMT_ARS, FMT_ARS, FMT_USD, FMT_PCT, FMT_ARS, '', FMT_FECH, FMT_FECH],
+        estilos: est,
+        freeze: { ySplit: 3 },
+        autofilter: true,
+      },
+    };
   });
 
-  // Hoja Detalle — necesitamos líneas de cada ciclo; usamos las de _mgResumenCalc + guardadas
-  // Solo las columnas que tenemos sin relanzar cálculo
-  const detCAB = ['Campo','Lote','Cultivo','Campaña','Estado','ha','Ingresos ARS','Costos ARS','Margen ARS','Ingresos USD','Costos USD','Margen USD','Margen %','Margen/ha ARS','Incompleto','Estimados'];
-  const detFmts = ['','','','','','#,##0',FMT_ARS,FMT_ARS,FMT_ARS,FMT_ARS,FMT_ARS,FMT_ARS,FMT_PCT,FMT_ARS,'',''];
-  const detRows = lineasCiclos.map(l => {
+  // ── Hoja Detalle ──────────────────────────────────────────────────────────
+  const CAB_D = ['Campo', 'Lote', 'Cultivo', 'Campaña', 'Estado', 'ha', 'Ingresos ARS', 'Costos ARS', 'Margen ARS', 'Ingresos USD', 'Costos USD', 'Margen USD', 'Margen %', 'Margen/ha ARS', 'Incompleto', 'Estimados'];
+  const NC_D = CAB_D.length;
+  const detFilas = [[tituloBase + ' — Detalle'], [], CAB_D];
+  const detEst = { 0: _XL.cTitulo(NC_D), 2: _XL.cHdr(NC_D) };
+  let dri = 3;
+  for (const l of lineasCiclos) {
     const pctL = l.ingreso ? l.margen / l.ingreso : null;
-    return [l.campo, l.lote, l.cultivo, l.campania, l.estado, l.ha,
-            l.ingreso, l.costo, l.margen, l.ingresoUsd, l.costoUsd, l.margenUsd,
-            pctL, l.ha && l.margen != null ? l.margen/l.ha : null,
-            l.incompleto ? 'Sí' : 'No', l.nEstimados];
-  });
-  hojas.push({ nombre: 'Detalle', filas: [detCAB, ...detRows], formatos: detFmts });
+    detFilas.push([
+      l.campo, l.lote, l.cultivo, l.campania, l.estado, l.ha,
+      l.ingreso, l.costo, l.margen, l.ingresoUsd, l.costoUsd, l.margenUsd,
+      pctL, l.ha && l.margen != null ? l.margen / l.ha : null,
+      l.incompleto ? 'Sí' : 'No', l.nEstimados,
+    ]);
+    if (l.incompleto) {
+      for (let c = 0; c < NC_D; c++) { if (!detEst[dri]) detEst[dri] = {}; detEst[dri][c] = { font: { color: { rgb: 'CC0000' } } }; }
+    }
+    dri++;
+  }
+  // TOTAL GENERAL row
+  const pctTG = totalGeneral.ingreso ? totalGeneral.margen / totalGeneral.ingreso : null;
+  detFilas.push(['TOTAL GENERAL', '', '', '', '', totalGeneral.ha,
+    totalGeneral.ingreso, totalGeneral.costo, totalGeneral.margen,
+    totalGeneral.ingresoUsd, totalGeneral.costoUsd, totalGeneral.margenUsd,
+    pctTG, totalGeneral.ha && totalGeneral.margen != null ? totalGeneral.margen / totalGeneral.ha : null, '', '']);
+  detEst[dri] = _XL.cMargen(NC_D);
 
-  const nombre = 'resumen_campania_' + (meta.campania||'').replace(/[^a-z0-9]/gi,'_') + '_' + new Date().toISOString().split('T')[0];
-  exportarXlsx(hojas, nombre);
+  const detHoja = {
+    nombre: 'Detalle',
+    filas: detFilas,
+    config: {
+      anchos: [{ wch: 20 }, { wch: 10 }, { wch: 14 }, { wch: 10 }, { wch: 12 }, { wch: 9 }, { wch: 14 }, { wch: 14 }, { wch: 14 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 9 }, { wch: 14 }, { wch: 10 }, { wch: 9 }],
+      formats: ['', '', '', '', '', FMT_HA, FMT_ARS, FMT_ARS, FMT_ARS, FMT_USD, FMT_USD, FMT_USD, FMT_PCT, FMT_ARS, '', ''],
+      estilos: detEst,
+      freeze: { ySplit: 3 },
+      autofilter: true,
+      landscape: true,
+    },
+  };
+
+  return [resHoja, ...campoHojas, detHoja];
 }
 
+
 if (typeof module !== 'undefined') {
-  module.exports = { mgHtmlTablaReporte, mgHtmlTablaCampania, _mgFmtFechaPdf, _mgFmtIntPdf };
+  module.exports = { mgHtmlTablaReporte, mgHtmlTablaCampania, _mgFmtFechaPdf, _mgFmtIntPdf, _mgExcelHojasCiclo, _mgExcelHojasCampania };
 }
