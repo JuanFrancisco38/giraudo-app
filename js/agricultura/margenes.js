@@ -799,10 +799,14 @@ async function mgCalcularCampania() {
         const conMonto  = activas.filter(l => l.monto_ars != null);
         const ingreso   = conMonto.filter(l => l.tipo === 'ingreso').reduce((s, l) => s + l.monto_ars, 0);
         const costo     = conMonto.filter(l => l.tipo === 'costo').reduce((s, l) => s + l.monto_ars, 0);
-        const lIngUsd = conMonto.filter(l => l.tipo === 'ingreso' && l.monto_usd != null);
-        const lCosUsd = conMonto.filter(l => l.tipo === 'costo'   && l.monto_usd != null);
-        const ingresoUsd = lIngUsd.length ? lIngUsd.reduce((s, l) => s + l.monto_usd, 0) : null;
-        const costoUsd   = lCosUsd.length ? lCosUsd.reduce((s, l) => s + l.monto_usd, 0) : null;
+        const lsIngreso = conMonto.filter(l => l.tipo === 'ingreso');
+        const lsCosto   = conMonto.filter(l => l.tipo === 'costo');
+        const ingresoUsd = lsIngreso.some(l => l.monto_ars != null && l.monto_usd == null)
+          ? null
+          : lsIngreso.reduce((s, l) => s + (l.monto_usd || 0), 0);
+        const costoUsd = lsCosto.some(l => l.monto_ars != null && l.monto_usd == null)
+          ? null
+          : lsCosto.reduce((s, l) => s + (l.monto_usd || 0), 0);
         _mgResumenCalc[ciclo.id] = {
           ingreso, costo, margen: ingreso - costo,
           ingresoUsd, costoUsd,

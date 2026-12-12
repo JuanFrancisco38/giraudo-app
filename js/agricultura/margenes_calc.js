@@ -1224,12 +1224,18 @@ function mgArmarReporteCiclo(ciclo, lineas, opts) {
   // Totales usando monto_usd de cada línea (como la pantalla)
   function sumarArs(arr) { return arr.filter(l => l.monto_ars != null).reduce((s, l) => s + l.monto_ars, 0); }
   function sumarUsd(arr) { return arr.filter(l => l.monto_usd != null).reduce((s, l) => s + l.monto_usd, 0); }
-  const tieneUsd = arr => arr.some(l => l.monto_usd != null);
+  // null solo si alguna línea tiene monto_ars pero no monto_usd (falta TC)
+  // 0 si no hay líneas de ese tipo
+  function usdDeTipo(arr) {
+    if (!arr.length) return 0;
+    return arr.some(l => l.monto_ars != null && l.monto_usd == null) ? null : arr.reduce((s, l) => s + (l.monto_usd || 0), 0);
+  }
 
+  const costos = conMonto.filter(l => l.tipo === 'costo');
   const totalIngresoArs = sumarArs(ingresos);
-  const totalIngresoUsd = tieneUsd(ingresos) ? sumarUsd(ingresos) : null;
-  const totalCostoArs   = sumarArs(conMonto.filter(l => l.tipo === 'costo'));
-  const totalCostoUsd   = tieneUsd(conMonto.filter(l => l.tipo === 'costo')) ? sumarUsd(conMonto.filter(l => l.tipo === 'costo')) : null;
+  const totalIngresoUsd = usdDeTipo(ingresos);
+  const totalCostoArs   = sumarArs(costos);
+  const totalCostoUsd   = usdDeTipo(costos);
   const margenArs       = totalIngresoArs - totalCostoArs;
   const margenUsd       = (totalIngresoUsd != null && totalCostoUsd != null) ? totalIngresoUsd - totalCostoUsd : null;
 
@@ -1244,7 +1250,7 @@ function mgArmarReporteCiclo(ciclo, lineas, opts) {
       id, label, tipo,
       lineas: arr,
       subtotalArs: sumarArs(arr),
-      subtotalUsd: tieneUsd(arr) ? sumarUsd(arr) : null,
+      subtotalUsd: usdDeTipo(arr),
       pctDeCostos: pcts.totalCosto ? sumarArs(arr) / pcts.totalCosto : null,
     };
   }

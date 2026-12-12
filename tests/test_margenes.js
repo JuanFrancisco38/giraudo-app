@@ -1598,8 +1598,66 @@ console.log('\n── D-4: resumen de campaña ──');
   assert('D-4: solo ciclos con vals en lineasCiclos', rpt.lineasCiclos.length, 1);
 }
 
-// ── D-4b: USD zero vs null + nEnCursoSinIngresos ────────────────────────────
-console.log('\n── D-4b: USD cero vs null ──');
+// ── D-4b: USD cero vs null + nEnCursoSinIngresos ────────────────────────────
+console.log('\n── D-4b: USD cero vs null (mgArmarReporteCiclo) ──');
+{
+  // Helper para armar lineas minimas
+  function mkLinea(tipo, monto_ars, monto_usd, rubro) {
+    return { tipo, monto_ars, monto_usd, rubro: rubro||tipo, concepto:'test', excluida:false, es_estimado:false, ha_ciclo:1, ha_lote:1 };
+  }
+  const cicloBase = { id:'T1', cultivo:'Soja', campania:'24/25', hectareas:100, fecha_inicio:'2024-10-01', fecha_fin:null, lote_id:'L1' };
+
+  // (a) Ciclo SIN líneas de ingreso (solo costos) → ingresoUsd debe ser 0, no null
+  const lineasSinIngreso = [ mkLinea('costo', 300000, 300, 'insumos') ];
+  const rptA = mgArmarReporteCiclo(cicloBase, lineasSinIngreso, { ha: 100 });
+  assert('D-4b: sin líneas ingreso → totalIngresoUsd = 0', rptA.totales.totalIngresoUsd, 0);
+  assert('D-4b: sin líneas ingreso → totalCostoUsd = 300', rptA.totales.totalCostoUsd, 300);
+  assert('D-4b: sin líneas ingreso → margenUsd = 0-300 = -300', rptA.totales.margenUsd, -300);
+
+  // (b) Ciclo con línea de ingreso con monto_ars pero sin monto_usd → null (falta TC)
+  const lineasSinTC = [ mkLinea('ingreso', 1000000, null, 'ingresos'), mkLinea('costo', 300000, 300, 'insumos') ];
+  const rptB = mgArmarReporteCiclo(cicloBase, lineasSinTC, { ha: 100 });
+  assert('D-4b: línea ingreso sin monto_usd → totalIngresoUsd = null', rptB.totales.totalIngresoUsd, null);
+
+  // (c) Ciclo con todas las líneas de ingreso con monto_usd = 0 → 0 (no null)
+  const lineasUsdCero = [ mkLinea('ingreso', 1000000, 0, 'ingresos'), mkLinea('costo', 300000, 0, 'insumos') ];
+  const rptC = mgArmarReporteCiclo(cicloBase, lineasUsdCero, { ha: 100 });
+  assert('D-4b: líneas con monto_usd=0 → totalIngresoUsd = 0', rptC.totales.totalIngresoUsd, 0);
+  assert('D-4b: líneas con monto_usd=0 → margenUsd = 0', rptC.totales.margenUsd, 0);
+}
+
+console.log('\n── D-4b: USD total campo/campaña no null cuando hay ciclo sin ingresos ──');
+{
+  // ciclo sin ingresos → ingresoUsd=0, ciclo con ingresos → ingresoUsd=2000
+  // mgTotalesPorCampo → ingresoUsd del campo = 0+2000 = 2000 (no null)
+  const cicloSinIngresos = {
+    ciclo:{ id:'U1', cultivo:'Girasol', campania:'24/25', hectareas:50, fecha_inicio:'2024-11-01', fecha_fin:null },
+    lote:{ lote:'8' }, campo:'Azcona', ha:50,
+    vals:{ ingreso:0, costo:150000, margen:-150000, ingresoUsd:0, costoUsd:150, margenUsd:-150, incompleto:false, nEstimados:0, origen:'calculado' },
+  };
+  const cicloConIngresos = {
+    ciclo:{ id:'U2', cultivo:'Soja', campania:'24/25', hectareas:100, fecha_inicio:'2024-10-01', fecha_fin:'2025-05-01' },
+    lote:{ lote:'2' }, campo:'Azcona', ha:100,
+    vals:{ ingreso:2000000, costo:800000, margen:1200000, ingresoUsd:2000, costoUsd:800, margenUsd:1200, incompleto:false, nEstimados:0, origen:'calculado' },
+  };
+
+  const rpt = mgArmarReporteCampania([cicloSinIngresos, cicloConIngresos], { campania:'24/25', moneda:'ARS' });
+  assert('D-4b: ingresoUsd campo no es null con ciclo sin ingresos', rpt.totalesPorCampo[0].ingresoUsd !== null, true);
+  assert('D-4b: ingresoUsd campo = 0+2000 = 2000', rpt.totalesPorCampo[0].ingresoUsd, 2000);
+  assert('D-4b: ingresoUsd total campaña = 2000', rpt.totalGeneral.ingresoUsd, 2000);
+  assert('D-4b: margenUsd total campaña = 2000-800-150 = 1050', rpt.totalGeneral.margenUsd, 1050);
+
+  // Si un ciclo no tiene TC (ingresoUsd=null) → total campo null
+  const cicloSinTC = {
+    ciclo:{ id:'U3', cultivo:'Maíz', campania:'24/25', hectareas:80, fecha_inicio:'2024-11-01', fecha_fin:null },
+    lote:{ lote:'3' }, campo:'Azcona', ha:80,
+    vals:{ ingreso:1500000, costo:600000, margen:900000, ingresoUsd:null, costoUsd:null, margenUsd:null, incompleto:false, nEstimados:0, origen:'calculado' },
+  };
+  const rptNull = mgArmarReporteCampania([cicloSinIngresos, cicloSinTC], {});
+  assert('D-4b: ingresoUsd null cuando hay ciclo sin TC', rptNull.totalGeneral.ingresoUsd, null);
+}
+
+console.log('\n── D-4b: USD cero vs null (mgArmarReporteCampania vals pre-calculados) ──');
 {
   // Cuando hay líneas con monto_usd, aunque sumen 0, el total debe ser 0 (no null)
   // mgArmarReporteCampania recibe vals ya calculados: ingresoUsd=0 cuando hay líneas USD con valor 0
