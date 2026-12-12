@@ -17,6 +17,7 @@ const {
   mgPorcentajesCiclo, mgArmarReporteCiclo,
   mgTotalesPorCampo, mgTotalGeneral,
 } = require('../js/agricultura/margenes_calc.js');
+const { mgHtmlTablaReporte, _mgFmtFechaPdf } = require('../js/agricultura/reporte_margenes.js');
 
 let passed = 0, failed = 0;
 
@@ -1458,6 +1459,67 @@ console.log('\n── D-2d: kgCosecha y formato ──');
   assert('D-2d: fmtInt 18243.45 → entero con punto de miles', formatted, '18.243');
   assert('D-2d: fmtInt 0 → "0"', Math.round(0).toLocaleString('es-AR'), '0');
   assert('D-2d: fmtInt 1000000 tiene punto de miles', Math.round(1000000).toLocaleString('es-AR').includes('.'), true);
+}
+
+// ── D-2e: estructura real de secciones, fechas, mgHtmlTablaReporte ──────────
+console.log('\n── D-2e: tabla HTML y formato fechas ──');
+{
+  // Fecha: regex corregido
+  assert('D-2e: fmtFecha ISO → dd/mm/aaaa', _mgFmtFechaPdf('2026-02-27'), '27/02/2026');
+  assert('D-2e: fmtFecha null → ""',         _mgFmtFechaPdf(''), '');
+  assert('D-2e: fmtFecha sin match devuelve igual', _mgFmtFechaPdf('27/02/2026'), '27/02/2026');
+}
+{
+  // Armar rpt con la forma REAL de mgArmarReporteCiclo (trigo lote 6 sintético)
+  const { mgArmarReporteCiclo } = require('../js/agricultura/margenes_calc.js');
+  const ciclo = { id: 'C1', lote_id: 'L1', cultivo: 'Trigo', campania: '25/26', hectareas: 100,
+                  fecha_inicio: '2025-06-01', fecha_fin: '2026-02-27' };
+  const lineas = [
+    // ingreso
+    { id_ref: 'granos-1', tipo: 'ingreso', rubro: 'granos',    concepto: 'Trigo vendido',    monto_ars: 2000000, monto_usd: 2000, excluida: false, tercero: false },
+    // insumos
+    { id_ref: 'ins-1',  tipo: 'costo', rubro: 'semilla',    concepto: 'Semilla trigo',    monto_ars: 150000, monto_usd: 150, excluida: false, tercero: false },
+    { id_ref: 'ins-2',  tipo: 'costo', rubro: 'herbicida',  concepto: 'Herbicida X',      monto_ars: 100000, monto_usd: 100, excluida: false, tercero: false },
+    { id_ref: 'ins-3',  tipo: 'costo', rubro: 'fertilizante', concepto: 'Urea',            monto_ars: 200000, monto_usd: 200, excluida: false, tercero: false },
+    // labores
+    { id_ref: 'lab-1',  tipo: 'costo', rubro: 'labores',    concepto: 'siembra (1 pasada)', monto_ars: 300000, monto_usd: 300, excluida: false, tercero: false },
+    { id_ref: 'lab-2',  tipo: 'costo', rubro: 'labores',    concepto: 'cosecha (1 pasada)', monto_ars: 200000, monto_usd: 200, excluida: false, tercero: false },
+    // alquiler
+    { id_ref: 'alq-1',  tipo: 'costo', rubro: 'alquiler',   concepto: 'Alquiler La Paloma', monto_ars: 450000, monto_usd: 450, excluida: false, tercero: false },
+  ];
+  const rpt = mgArmarReporteCiclo(ciclo, lineas, { ha: 100, kgCosecha: 35000 });
+
+  // La tabla HTML generada
+  const tbody = mgHtmlTablaReporte(rpt);
+
+  // 1. Exactamente UNA barra "COSTOS" (no una por cada rubro)
+  const matchesCostos = (tbody.match(/>COSTOS</g) || []).length;
+  assert('D-2e: exactamente 1 barra COSTOS', matchesCostos, 1);
+
+  // 2. No hay barra gris "INSUMOS" (solo franja rosada)
+  //    La barra gris tiene background:#3b3b3b; la franja rosada tiene background:#f3e6e9
+  const barrasGris = (tbody.match(/background:#3b3b3b[^>]*>[^<]*(INSUMOS|LABORES|CONTRATISTAS|ALQUILER)/g) || []).length;
+  assert('D-2e: ninguna barra gris con nombre de sub-rubro', barrasGris, 0);
+
+  // 3. Las secciones de tipo costo tienen franja rosada (f3e6e9)
+  const franjasCosto = (tbody.match(/background:#f3e6e9/g) || []).length;
+  assert('D-2e: hay franjas rosadas para los rubros de costo', franjasCosto > 0, true);
+
+  // 4. Un solo "Subtotal insumos" (no uno por subgrupo)
+  const subtotalInsumos = (tbody.match(/Subtotal insumos/gi) || []).length;
+  assert('D-2e: exactamente 1 "Subtotal insumos"', subtotalInsumos, 1);
+
+  // 5. Total costos == suma de los subtotales por rubro
+  const totalCostoRpt = rpt.totales.totalCostoArs;
+  const sumSubtotales = rpt.secciones
+    .filter(s => s.tipo === 'costo')
+    .reduce((acc, s) => acc + (s.subtotalArs || 0), 0);
+  assert('D-2e: total costos == suma de subtotales por rubro', totalCostoRpt, sumSubtotales);
+
+  // 6. Las secciones de costo tienen tipo 'costo'
+  const secCosto = rpt.secciones.filter(s => s.tipo === 'costo');
+  assert('D-2e: hay secciones de costo', secCosto.length > 0, true);
+  assert('D-2e: insumos es una sección de costo', secCosto.some(s => s.id === 'insumos'), true);
 }
 
 // META: ninguna function mg... dentro del bloque if (typeof module...)
