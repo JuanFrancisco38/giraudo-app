@@ -690,84 +690,130 @@ function mgCambiarCampania(c) {
 }
 
 // ── Calcular todos los ciclos de la campaña visible ───────────────────────────
+// ── Función compartida de cálculo de líneas de un ciclo ─────────────────────
+// dc = datosCampania: objeto con los datos ya cargados en memoria para toda la campaña
+// { tarifas, tablaPrecios, todasLiquidaciones, todosPrecios, alqContratos, alqCuotas,
+//   alqManuales, alqIndices, boletas }
+function _mgCalcularLineasDeCiclo(ciclo, dc) {
+  const lote       = _mgLotes.find(l => l.id === ciclo.lote_id) || {};
+  const campoCanon = mgNombreCanonCampo(lote.campo || '');
+  const campN      = mgNormalizarCampania(ciclo.campania);
+  const cultNorm   = mgNormalizarCultivo(ciclo.cultivo);
+
+  // Trabajos: desde _mgTrabajos en memoria (ya cargados)
+  const trabajosCiclo = _mgTrabajos.filter(t => {
+    if (t.lote_id !== ciclo.lote_id) return false;
+    if (mgNormalizarCultivo(t.cultivo) !== cultNorm) return false;
+    if (ciclo.plurianual) return true;
+    return mgNormalizarCampania(t.campania) === campN;
+  });
+
+  // Liquidaciones y precios: filtrar por campaña en JS (igual que la ficha)
+  const liquidaciones = (dc.todasLiquidaciones || []).filter(l => mgNormalizarCampania(l.campania) === campN);
+  const precios       = (dc.todosPrecios || []).filter(p => mgNormalizarCampania(p.campania) === campN);
+
+  // kg totales del cultivo/campaña (para distribución de comercialización)
+  const kgTotalCultivo = _mgTrabajos
+    .filter(t => mgNormalizarCultivo(t.cultivo) === cultNorm &&
+                 mgNormalizarCampania(t.campania) === campN &&
+                 t.tipo_labor === 'cosecha' && t.rendimiento > 0)
+    .reduce((s, t) => s + (t.rendimiento || 0), 0);
+  const kgTotalVendidosCultivo = liquidaciones
+    .filter(l => mgNormalizarCultivo(l.grano || '') === cultNorm)
+    .reduce((s, l) => s + (l.kg || 0), 0);
+
+  // Ciclo anterior del mismo lote/cultivo (igual que la ficha)
+  const ciclosDelLote = _mgCiclos
+    .filter(c => c.lote_id === ciclo.lote_id && mgNormalizarCultivo(c.cultivo) === cultNorm)
+    .sort((a, b) => (a.fecha_inicio || '').localeCompare(b.fecha_inicio || ''));
+  const idxCiclo    = ciclosDelLote.findIndex(c => c.id === ciclo.id);
+  const cicloAnterior = idxCiclo > 0 ? ciclosDelLote[idxCiclo - 1] : null;
+  const ocupacion   = mgCalcularOcupacion(ciclo, cicloAnterior);
+
+  // Alquiler por campaña (igual que la ficha)
+  const alquileresPorCampania = {};
+  if (ocupacion) {
+    for (const c of mgCampaniasDePeriodo(ocupacion.desde, ocupacion.hasta)) {
+      alquileresPorCampania[c] = mgAlquilerCampoCampania(
+        campoCanon, c, dc.alqContratos, dc.alqCuotas, dc.alqManuales, dc.alqIndices,
+        { tcDolar: _mgTcUsd, boletas: dc.boletas }
+      );
+    }
+  }
+
+  const { lineas, estado, kgCosecha, sinPrecioEstimado } = mgCalcularLineasCiclo(
+    ciclo, trabajosCiclo, liquidaciones, precios, dc.tarifas || [],
+    { tcUsd: _mgTcUsd, kgTotalCultivo: kgTotalCultivo || undefined,
+      tablaPrecios: dc.tablaPrecios || [],
+      alquileresPorCampania: Object.keys(alquileresPorCampania).length ? alquileresPorCampania : undefined,
+      ocupacion, modoAlquiler: ciclo.modo_alquiler || 'auto',
+      kgTotalVendidosCultivo: kgTotalVendidosCultivo || undefined }
+  );
+
+  return { lineas, estado, kgCosecha, sinPrecioEstimado, ocupacion };
+}
+
+// ── Calcular todos los ciclos de la campaña visible ───────────────────────────
 async function mgCalcularCampania() {
   const ciclosCamp = _mgCiclos.filter(c => mgNormalizarCampania(c.campania) === _mgCampSel || c.plurianual);
   const sinCalc = ciclosCamp.filter(c => !_mgValoresCiclo(c.id));
   if (!sinCalc.length) { toast('Todos los ciclos ya están calculados', 'var(--verde)'); return; }
 
   // Barra de progreso
-  const cont = document.getElementById('mg-main');
-  if (cont) {
-    const bar = document.createElement('div');
-    bar.id = 'mg-calc-progreso';
-    bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:9999;background:#e5e7eb;height:4px';
-    bar.innerHTML = '<div id="mg-calc-barra" style="height:100%;background:var(--bordo);transition:width 0.2s;width:0%"></div>';
-    document.body.appendChild(bar);
-  }
+  const bar = document.createElement('div');
+  bar.id = 'mg-calc-progreso';
+  bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:9999;background:#e5e7eb;height:4px';
+  bar.innerHTML = '<div id="mg-calc-barra" style="height:100%;background:var(--bordo);transition:width 0.3s;width:0%"></div>';
+  document.body.appendChild(bar);
 
-  const loteMap = Object.fromEntries(_mgLotes.map(l => [l.id, l]));
-  let done = 0;
+  try {
+    // Cargar datos compartidos UNA SOLA VEZ para toda la campaña
+    const [todasLiquidaciones, todosPrecios, tarifas, tablaPrecios,
+           alqContratos, alqCuotas, alqIndices, alqManuales, boletasRaw] = await Promise.all([
+      _mgGet('liquidaciones_granos', '?order=fecha.asc'),
+      _mgGet('margen_precios', '?order=campania.desc,producto.asc'),
+      _mgGet('tarifas_trabajos', ''),
+      _mgGet('tabla_precios', '?order=rubro,producto'),
+      _mgGet('alquiler_contratos', '?select=id,nombre,sentido,campo,hectareas,activo&activo=eq.true'),
+      _mgGet('alquiler_cuotas', '?select=id,contrato_id,campania,kg,indice,total,dolar&order=mes.asc'),
+      _mgGet('alquiler_indices', '?select=mes,promedio&order=mes.desc&limit=12'),
+      _mgGet('margen_alquiler_campo', ''),
+      _mgGet('boletas', '?select=id,fecha,concepto,monto,proveedor,categoria,observaciones'),
+    ]);
+    const boletas = (boletasRaw || []).filter(b => {
+      try { return JSON.parse(b.observaciones || '{}').tipo_factura === 'recibida'; } catch(e) { return false; }
+    });
+    const dc = { todasLiquidaciones, todosPrecios, tarifas, tablaPrecios,
+                 alqContratos, alqCuotas, alqIndices, alqManuales, boletas };
 
-  for (const ciclo of sinCalc) {
-    const lote = loteMap[ciclo.lote_id] || {};
-    const campo = mgNombreCanonCampo(lote.campo || '');
-    try {
-      // Cargar datos necesarios para calcular este ciclo
-      const [trabajosCiclo, liquidaciones, precios, tarifas, tablaPrecios,
-             alqContratos, alqCuotas, alqManuales, alqIndices, boletas] = await Promise.all([
-        _mgGet('trabajos', `?select=id,fecha,tipo_labor,cultivo,campania,hectareas,tarifa_ha,cantidad_rollos,rendimiento,lote_id,origen_id,trabajo_insumos(insumo,cantidad,costo_total),trabajo_maquinaria(tarifa_gasoil,cobro_total_pesos,maquinaria(nombre),empleados(nombre)),trabajo_contratista(costo,partes(nombre))&lote_id=eq.${ciclo.lote_id}`),
-        _mgGet('liquidaciones_granos', `?select=id,fecha,grano,campania,cantidad_kg,precio_por_tonelada,precio_por_kg&lote_id=eq.${ciclo.lote_id}`),
-        _mgGet('margen_precios', `?select=id,cultivo,campania,precio_kg,tc_usado&ciclo_id=eq.${ciclo.id}`),
-        _mgGet('tarifas_trabajo', '?select=tipo,tarifa_ha'),
-        _mgGet('tabla_precios', '?select=insumo,precio_unitario,unidad,cultivo'),
-        _mgGet('alquiler_contratos', `?campo=eq.${encodeURIComponent(campo)}`),
-        _mgGet('alquiler_cuotas', `?campo=eq.${encodeURIComponent(campo)}`),
-        _mgGet('margen_alquiler_campo', `?campo=eq.${encodeURIComponent(campo)}`),
-        _mgGet('alquiler_indices', '?select=campania,indice'),
-        _mgGet('boletas', '?select=id,fecha,concepto,monto,proveedor,categoria,observaciones'),
-      ]);
-
-      const boletasRec = (boletas || []).filter(b => { try { return JSON.parse(b.observaciones||'{}').tipo_factura==='recibida'; } catch(e){return false;} });
-      const ocup = mgCalcularOcupacion(ciclo, null);
-      const alquileresPorCampania = {};
-      if (ocup) {
-        const camps = mgCampaniasDePeriodo(ocup.desde, ocup.hasta);
-        for (const campN of camps) {
-          alquileresPorCampania[campN] = mgAlquilerCampoCampania(campo, campN,
-            alqContratos, alqCuotas, alqManuales, alqIndices,
-            { tcDolar: _mgTcUsd, boletas: boletasRec });
-        }
+    let done = 0;
+    for (const ciclo of sinCalc) {
+      try {
+        const { lineas, sinPrecioEstimado } = _mgCalcularLineasDeCiclo(ciclo, dc);
+        const activas   = lineas.filter(l => !l.excluida && !l.tercero);
+        const conMonto  = activas.filter(l => l.monto_ars != null);
+        const ingreso   = conMonto.filter(l => l.tipo === 'ingreso').reduce((s, l) => s + l.monto_ars, 0);
+        const costo     = conMonto.filter(l => l.tipo === 'costo').reduce((s, l) => s + l.monto_ars, 0);
+        const ingresoUsd = conMonto.filter(l => l.tipo === 'ingreso' && l.monto_usd != null).reduce((s, l) => s + l.monto_usd, 0) || null;
+        const costoUsd   = conMonto.filter(l => l.tipo === 'costo'   && l.monto_usd != null).reduce((s, l) => s + l.monto_usd, 0) || null;
+        _mgResumenCalc[ciclo.id] = {
+          ingreso, costo, margen: ingreso - costo,
+          ingresoUsd: ingresoUsd || null, costoUsd: costoUsd || null,
+          margenUsd: (ingresoUsd && costoUsd) ? ingresoUsd - costoUsd : null,
+          incompleto: activas.some(l => l.monto_ars == null),
+          nEstimados: activas.filter(l => l.es_estimado).length,
+          origen: 'calculado',
+        };
+      } catch(e) {
+        console.error('Error calculando ciclo', ciclo.id, e);
       }
-      const kgTotalCultivo = (liquidaciones||[]).filter(l => mgNormalizarCultivo(l.grano) === mgNormalizarCultivo(ciclo.cultivo)).reduce((s, l) => s + (l.cantidad_kg||0), 0);
-      const { lineas } = mgCalcularLineasCiclo(ciclo, trabajosCiclo, liquidaciones, precios, tarifas||[], {
-        tcUsd: _mgTcUsd, kgTotalCultivo: kgTotalCultivo||undefined,
-        tablaPrecios: tablaPrecios||[], alquileresPorCampania: Object.keys(alquileresPorCampania).length ? alquileresPorCampania : undefined,
-        ocupacion: ocup, modoAlquiler: ciclo.modo_alquiler||'auto',
-      });
-
-      const activas = lineas.filter(l => !l.excluida && !l.tercero);
-      const conMonto = activas.filter(l => l.monto_ars != null);
-      const ingreso = conMonto.filter(l => l.tipo==='ingreso').reduce((s,l)=>s+l.monto_ars,0);
-      const costo   = conMonto.filter(l => l.tipo==='costo').reduce((s,l)=>s+l.monto_ars,0);
-      const ingresoUsd = conMonto.filter(l=>l.tipo==='ingreso'&&l.monto_usd!=null).reduce((s,l)=>s+l.monto_usd,0)||null;
-      const costoUsd   = conMonto.filter(l=>l.tipo==='costo'  &&l.monto_usd!=null).reduce((s,l)=>s+l.monto_usd,0)||null;
-
-      _mgResumenCalc[ciclo.id] = {
-        ingreso, costo, margen: ingreso - costo,
-        ingresoUsd: ingresoUsd||null, costoUsd: costoUsd||null,
-        margenUsd: (ingresoUsd&&costoUsd) ? ingresoUsd-costoUsd : null,
-        incompleto: activas.some(l => l.monto_ars == null),
-        nEstimados: activas.filter(l => l.es_estimado).length,
-        origen: 'calculado',
-      };
-    } catch(e) {
-      console.error('Error calculando ciclo', ciclo.id, e);
+      done++;
+      const barra = document.getElementById('mg-calc-barra');
+      if (barra) barra.style.width = Math.round(done / sinCalc.length * 100) + '%';
     }
-
-    done++;
-    const pct = Math.round(done / sinCalc.length * 100);
-    const barra = document.getElementById('mg-calc-barra');
-    if (barra) barra.style.width = pct + '%';
+  } catch(e) {
+    console.error('Error cargando datos para campaña', e);
+    toast('Error al cargar datos: ' + (e.message || e), 'var(--rojo)');
   }
 
   const progEl = document.getElementById('mg-calc-progreso');

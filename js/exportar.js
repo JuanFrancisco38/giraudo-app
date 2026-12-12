@@ -2,18 +2,37 @@
 // Uso: exportarXlsx([{ nombre, filas }], 'nombre_archivo')
 // donde filas = [[col1, col2, ...], [val1, val2, ...], ...]
 
+// hojas: [{ nombre, filas, formatos? }]
+// formatos: array del mismo largo que filas[0], cada item es un string de formato Excel
+//   p.ej. '#,##0.00' para números, '0.0%' para porcentajes, '' para texto
 function exportarXlsx(hojas, nombreArchivo) {
   if (typeof XLSX === 'undefined') {
     toast('La librería de exportación no está disponible', 'var(--rojo)');
     return;
   }
   const wb = XLSX.utils.book_new();
-  hojas.forEach(({ nombre, filas }) => {
+  hojas.forEach(({ nombre, filas, formatos }) => {
     const ws = XLSX.utils.aoa_to_sheet(filas);
     const anchos = filas[0]?.map((_, ci) =>
       ({ wch: Math.min(50, Math.max(10, ...filas.map(f => String(f[ci] ?? '').length))) })
     ) || [];
     ws['!cols'] = anchos;
+    // Aplicar formatos de celda por columna (saltando la fila de encabezado)
+    if (formatos && formatos.length) {
+      const nRows = filas.length;
+      const nCols = filas[0]?.length || 0;
+      for (let ci = 0; ci < nCols; ci++) {
+        const fmt = formatos[ci];
+        if (!fmt) continue;
+        for (let ri = 1; ri < nRows; ri++) {
+          const addr = XLSX.utils.encode_cell({ r: ri, c: ci });
+          if (ws[addr]) {
+            if (!ws[addr].s) ws[addr].s = {};
+            ws[addr].s.numFmt = fmt;
+          }
+        }
+      }
+    }
     XLSX.utils.book_append_sheet(wb, ws, nombre.slice(0, 31));
   });
   XLSX.writeFile(wb, nombreArchivo + '.xlsx');

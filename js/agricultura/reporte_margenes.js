@@ -12,8 +12,13 @@ function mgReporteCiclo(formato) {
   const campo   = mgNombreCanonCampo(lote.campo || '');
   const tc      = _mgTcUsd || null;
   const moneda  = _mgMoneda || 'ARS';
-  const ocup    = mgCalcularOcupacion(ciclo, null);
-  const estado  = ciclo.fecha_fin ? 'Cerrado' : (_mgSinPrecioActual ? 'Estimado' : 'En curso');
+  const cultNorm = mgNormalizarCultivo(ciclo.cultivo);
+  const ciclosDelLote = (_mgCiclos||[]).filter(c => c.lote_id === ciclo.lote_id && mgNormalizarCultivo(c.cultivo) === cultNorm).sort((a,b) => (a.fecha_inicio||'').localeCompare(b.fecha_inicio||''));
+  const idxC = ciclosDelLote.findIndex(c => c.id === ciclo.id);
+  const cicloAnt = idxC > 0 ? ciclosDelLote[idxC - 1] : null;
+  const ocup    = mgCalcularOcupacion(ciclo, cicloAnt);
+  const incompleto = (_mgMargenLineas||[]).some(l => !l.excluida && l.monto_ars == null);
+  const estado  = _mgMargenData?.estado === 'cerrado' ? 'Cerrado' : incompleto ? 'Incompleto' : (_mgSinPrecioActual ? 'Estimado' : 'En curso');
 
   const rpt = mgArmarReporteCiclo(ciclo, _mgMargenLineas, {
     ha:    ciclo.hectareas || null,
@@ -134,12 +139,23 @@ function _mgReporteCicloExcel(rpt, ciclo) {
     l.nota || '',
   ])];
 
+  // Formatos de columna: Resumen sin fila de encabezado uniforme, IC con 15 cols
+  const FMT_ARS = '#,##0';
+  const FMT_USD = '#,##0.00';
+  const FMT_PCT = '0.0%';
+  // Hoja IC: Sección,Concepto,Cantidad,Unidad,PrecioUnit,ARS,USD,TC,ARS/ha,%,Calculado,Ajustado,Nota,Estimado,Faltante
+  const fmtsIC   = ['','','#,##0.##','','#,##0.##',FMT_ARS,FMT_USD,FMT_ARS,FMT_ARS,FMT_PCT,'','','','',''];
+  // Hoja Lab: Concepto,Pasadas,Ha,Tarifa,MontoARS,MontoUSD,ARS/ha,Nota
+  const fmtsLab  = ['','#,##0.##','#,##0.##',FMT_ARS,FMT_ARS,FMT_USD,FMT_ARS,''];
+  // Hoja Ins: Producto,Rubro,Cantidad,Unidad,PrecioUnit,MontoARS,MontoUSD,Nota
+  const fmtsIns  = ['','','#,##0.##','',FMT_ARS,FMT_ARS,FMT_USD,''];
+
   const nombre = `margen_${(meta.campo || 'ciclo').replace(/\s+/g, '_')}_${meta.campania || ''}_${meta.cultivo || ''}`;
   exportarXlsx([
     { nombre: 'Resumen',          filas: resumenFilas },
-    { nombre: 'Ingresos y costos', filas: filasIC },
-    { nombre: 'Labores',          filas: filasLab },
-    { nombre: 'Insumos',          filas: filasIns },
+    { nombre: 'Ingresos y costos', filas: filasIC,  formatos: fmtsIC },
+    { nombre: 'Labores',          filas: filasLab, formatos: fmtsLab },
+    { nombre: 'Insumos',          filas: filasIns, formatos: fmtsIns },
   ], nombre + '_' + new Date().toISOString().split('T')[0]);
 }
 

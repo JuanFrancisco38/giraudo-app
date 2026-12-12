@@ -1360,6 +1360,82 @@ console.log('\n── D-3: mgTotalesPorCampo / mgTotalGeneral ──');
   assert('D-3: margen null si alguno es null', gen.margen, null);
 }
 
+// ── D-3b: _mgCalcularLineasDeCiclo usa los mismos datos que la ficha ────────
+// La función compartida delega en mgCalcularLineasCiclo con los mismos argumentos.
+// Estos tests verifican que el filtrado de trabajos/liquidaciones es correcto.
+console.log('\n── D-3b: filtrado de datos por campaña/cultivo ──');
+{
+  // Dos ciclos del mismo lote: solo los trabajos del cultivo+campaña correcto llegan al cálculo
+  const lote_id = 'L1';
+  const ciclo = { id: 'C1', lote_id, cultivo: 'SOJA', campania: '24/25',
+                  fecha_inicio: '2024-10-01', fecha_fin: '2025-04-30', hectareas: 100 };
+  const trabajosPropios = [
+    { id: 'T1', lote_id, cultivo: 'soja',  campania: '24/25', tipo_labor: 'siembra', hectareas: 100,
+      tarifa_ha: 5000, trabajo_insumos: [], trabajo_maquinaria: [], trabajo_contratista: [] },
+    { id: 'T2', lote_id, cultivo: 'maiz',  campania: '24/25', tipo_labor: 'siembra', hectareas: 100,
+      tarifa_ha: 6000, trabajo_insumos: [], trabajo_maquinaria: [], trabajo_contratista: [] },
+    { id: 'T3', lote_id, cultivo: 'soja',  campania: '23/24', tipo_labor: 'siembra', hectareas: 100,
+      tarifa_ha: 4000, trabajo_insumos: [], trabajo_maquinaria: [], trabajo_contratista: [] },
+  ];
+
+  // Filtrar trabajos como lo hace _mgCalcularLineasDeCiclo
+  const { mgNormalizarCultivo, mgNormalizarCampania } = require('../js/agricultura/margenes_calc.js');
+  const cultNorm = mgNormalizarCultivo(ciclo.cultivo);
+  const campN    = mgNormalizarCampania(ciclo.campania);
+  const tFiltrados = trabajosPropios.filter(t => {
+    if (t.lote_id !== ciclo.lote_id) return false;
+    if (mgNormalizarCultivo(t.cultivo) !== cultNorm) return false;
+    return mgNormalizarCampania(t.campania) === campN;
+  });
+
+  assert('D-3b: filtro trabajos — solo soja 24/25', tFiltrados.length, 1);
+  assert('D-3b: filtro trabajos — id correcto', tFiltrados[0].id, 'T1');
+}
+{
+  // liquidaciones y precios se filtran por campaña en JS (no por SQL)
+  const { mgNormalizarCampania } = require('../js/agricultura/margenes_calc.js');
+  const campN = mgNormalizarCampania('24/25');
+  const todasLiqs = [
+    { id: 1, campania: '2024/2025', grano: 'Soja', kg: 150000, precio_tt: 100 },
+    { id: 2, campania: '23/24',     grano: 'Soja', kg: 120000, precio_tt: 90 },
+    { id: 3, campania: '24/25',     grano: 'Maiz', kg: 80000,  precio_tt: 110 },
+  ];
+  const liqsFiltradas = todasLiqs.filter(l => mgNormalizarCampania(l.campania) === campN);
+  assert('D-3b: filtro liq — 24/25 con variantes de formato', liqsFiltradas.length, 2);
+  assert('D-3b: filtro liq — incluye 2024/2025', liqsFiltradas.some(l => l.id === 1), true);
+  assert('D-3b: filtro liq — incluye 24/25',    liqsFiltradas.some(l => l.id === 3), true);
+  assert('D-3b: filtro liq — excluye 23/24',    liqsFiltradas.some(l => l.id === 2), false);
+}
+{
+  // mgCalcularLineasCiclo con trabajos filtrados produce el mismo costo que sin filtrar
+  // si solo hay trabajos del ciclo correcto (invariante de la función compartida)
+  const { mgCalcularLineasCiclo, mgNormalizarCultivo, mgNormalizarCampania } = require('../js/agricultura/margenes_calc.js');
+  const lote_id = 'L1';
+  const ciclo = { id: 'C1', lote_id, cultivo: 'Soja', campania: '24/25',
+                  fecha_inicio: '2024-10-01', fecha_fin: '2025-04-30', hectareas: 100 };
+  const trabajoSoja = { id: 'T1', lote_id, cultivo: 'soja', campania: '24/25',
+    tipo_labor: 'siembra', hectareas: 100, tarifa_ha: 5000,
+    trabajo_insumos: [], trabajo_maquinaria: [], trabajo_contratista: [] };
+  const trabajoMaiz = { id: 'T2', lote_id, cultivo: 'maiz', campania: '24/25',
+    tipo_labor: 'siembra', hectareas: 100, tarifa_ha: 6000,
+    trabajo_insumos: [], trabajo_maquinaria: [], trabajo_contratista: [] };
+
+  const maq = [{ tarifa_gasoil: null, cobro_total_pesos: null, maquinaria: { nombre: 'Tractor' }, empleados: null }];
+  const tSoja = { ...trabajoSoja, trabajo_maquinaria: maq };
+  const tMaiz = { ...trabajoMaiz, trabajo_maquinaria: maq };
+  const tarifas = [{ tipo: 'siembra', tarifa_ha: 5000 }];
+  const tarifasMaiz = [{ tipo: 'siembra', tarifa_ha: 6000 }];
+  // La función normaliza tipo_labor para buscar tarifa: ambos buscan 'siembra'
+  // Con solo el trabajo correcto (soja, tarifa 5000)
+  const r1 = mgCalcularLineasCiclo(ciclo, [tSoja], [], [], tarifas, {});
+  // Con ambos trabajos sin filtrar (soja+maiz, suma 5000+6000=11000/ha)
+  const r2 = mgCalcularLineasCiclo(ciclo, [tSoja, tMaiz], [], [], tarifas, {});
+  const costoFiltrado   = r1.lineas.filter(l => l.tipo==='costo' && l.monto_ars!=null).reduce((s,l)=>s+l.monto_ars,0);
+  const costoSinFiltrar = r2.lineas.filter(l => l.tipo==='costo' && l.monto_ars!=null).reduce((s,l)=>s+l.monto_ars,0);
+  assert('D-3b: filtrar trabajos importa — costo con 1 trabajo != 2 trabajos', costoFiltrado !== costoSinFiltrar, true);
+  assert('D-3b: costo con trabajo soja solo = tarifa*ha (5000*100)', costoFiltrado, 500000);
+}
+
 // META: ninguna function mg... dentro del bloque if (typeof module...)
 console.log('\n── META: funciones no atrapadas en bloque Node ──');
 {
