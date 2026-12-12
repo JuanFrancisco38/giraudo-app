@@ -1140,6 +1140,42 @@ function mgDatosFilaAlquilerPanel(datos, campo, campania) {
            esDVSY, haPool, cantFacturas: sug ? sug.cantFacturas : null };
 }
 
+// ── Totales de campaña a partir de ciclos con sus valores calculados ──────────
+//
+// ciclosData: [{ cicloId, ingreso, costo, margen, ingresoUsd, costoUsd, margenUsd, ha,
+//               incompleto, nEstimados, estado, campo, lote, cultivo, campania }]
+// opts: { moneda: 'ARS'|'USD' }
+function mgTotalesPorCampo(ciclosData) {
+  const campos = [...new Set(ciclosData.map(d => d.campo))].sort();
+  return campos.map(campo => {
+    const filas = ciclosData.filter(d => d.campo === campo);
+    const ha    = filas.reduce((s, d) => s + (d.ha || 0), 0);
+    function suma(key) { return filas.every(d => d[key] != null) ? filas.reduce((s, d) => s + (d[key] || 0), 0) : null; }
+    const ingreso   = suma('ingreso');
+    const costo     = suma('costo');
+    const margen    = ingreso != null && costo != null ? ingreso - costo : null;
+    const ingresoUsd = suma('ingresoUsd');
+    const costoUsd  = suma('costoUsd');
+    const margenUsd = ingresoUsd != null && costoUsd != null ? ingresoUsd - costoUsd : null;
+    return { campo, ha, ingreso, costo, margen, ingresoUsd, costoUsd, margenUsd,
+             nCiclos: filas.length, nIncompletos: filas.filter(d => d.incompleto).length };
+  });
+}
+
+function mgTotalGeneral(ciclosData) {
+  const ha      = ciclosData.reduce((s, d) => s + (d.ha || 0), 0);
+  function suma(key) { return ciclosData.every(d => d[key] != null) ? ciclosData.reduce((s, d) => s + (d[key] || 0), 0) : null; }
+  const ingreso  = suma('ingreso');
+  const costo    = suma('costo');
+  const margen   = ingreso != null && costo != null ? ingreso - costo : null;
+  const ingresoUsd = suma('ingresoUsd');
+  const costoUsd   = suma('costoUsd');
+  const margenUsd  = ingresoUsd != null && costoUsd != null ? ingresoUsd - costoUsd : null;
+  const nIncompletos = ciclosData.filter(d => d.incompleto).length;
+  const nEstimados   = ciclosData.filter(d => d.nEstimados > 0).length;
+  return { ha, ingreso, costo, margen, ingresoUsd, costoUsd, margenUsd, nIncompletos, nEstimados };
+}
+
 // ── Reporte estructurado del ciclo (pura, sin HTML) ──────────────────────────
 //
 // Devuelve todos los datos necesarios para armar PDF y Excel sin acceso al DOM.
@@ -1264,5 +1300,6 @@ if (typeof module !== 'undefined') {
     mgNombreCanonCampo, mgAlquilerCampoCampania, mgResolverTarifaLabor,
     mgCampaniasDePeriodo, mgSugerirAlquilerDeBoletas, mgDatosFilaAlquilerPanel,
     mgPorcentajesCiclo, mgArmarReporteCiclo,
+    mgTotalesPorCampo, mgTotalGeneral,
   };
 }

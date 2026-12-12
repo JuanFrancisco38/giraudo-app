@@ -15,6 +15,7 @@ const {
   mgNombreCanonCampo, mgAlquilerCampoCampania, mgResolverTarifaLabor,
   mgCampaniasDePeriodo, mgSugerirAlquilerDeBoletas, mgDatosFilaAlquilerPanel,
   mgPorcentajesCiclo, mgArmarReporteCiclo,
+  mgTotalesPorCampo, mgTotalGeneral,
 } = require('../js/agricultura/margenes_calc.js');
 
 let passed = 0, failed = 0;
@@ -1323,6 +1324,40 @@ console.log('\n── D-2: mgArmarReporteCiclo ──');
   assert('D-2: totalCostoArs typeof number', typeof rpt.totales.totalCostoArs, 'number');
   assert('D-2: margenArs typeof number', typeof rpt.totales.margenArs, 'number');
   assert('D-2: totalIngresoUsd typeof number', typeof rpt.totales.totalIngresoUsd, 'number');
+}
+
+// ── D-3: mgTotalesPorCampo y mgTotalGeneral ───────────────────────────────────
+console.log('\n── D-3: mgTotalesPorCampo / mgTotalGeneral ──');
+{
+  const datos = [
+    { campo: 'El Campo', ha: 100, ingreso: 1000000, costo: 300000, margen: 700000, ingresoUsd: 2000, costoUsd: 600, margenUsd: 1400, incompleto: false, nEstimados: 0 },
+    { campo: 'El Campo', ha:  50, ingreso:  500000, costo: 150000, margen: 350000, ingresoUsd: 1000, costoUsd: 300, margenUsd:  700, incompleto: false, nEstimados: 1 },
+    { campo: 'Otro',     ha:  80, ingreso:  800000, costo: 400000, margen: 400000, ingresoUsd: 1600, costoUsd: 800, margenUsd:  800, incompleto: true,  nEstimados: 0 },
+  ];
+  const porCampo = mgTotalesPorCampo(datos);
+  const eCampo = porCampo.find(t => t.campo === 'El Campo');
+  assert('D-3: subtotal ha por campo', eCampo.ha, 150);
+  assert('D-3: subtotal ingreso por campo', eCampo.ingreso, 1500000);
+  assert('D-3: subtotal margen por campo', eCampo.margen, 1050000);
+  assert('D-3: subtotal ingresoUsd por campo', eCampo.ingresoUsd, 3000);
+  assert('D-3: nIncompletos por campo', eCampo.nIncompletos, 0);
+
+  const gen = mgTotalGeneral(datos);
+  assert('D-3: total ha general', gen.ha, 230);
+  assert('D-3: total ingreso general', gen.ingreso, 2300000);
+  assert('D-3: total margen general', gen.margen, 1450000);
+  assert('D-3: nIncompletos general', gen.nIncompletos, 1);
+  assert('D-3: nEstimados general', gen.nEstimados, 1);
+}
+{
+  // Si algún ciclo tiene ingreso=null → campo con null propaga null al total
+  const datos = [
+    { campo: 'X', ha: 100, ingreso: 500000, costo: 200000, margen: 300000, ingresoUsd: null, costoUsd: null, margenUsd: null, incompleto: false, nEstimados: 0 },
+    { campo: 'X', ha:  50, ingreso:    null, costo:   null, margen:   null, ingresoUsd: null, costoUsd: null, margenUsd: null, incompleto: true,  nEstimados: 0 },
+  ];
+  const gen = mgTotalGeneral(datos);
+  assert('D-3: ingreso null si alguno es null', gen.ingreso, null);
+  assert('D-3: margen null si alguno es null', gen.margen, null);
 }
 
 // META: ninguna function mg... dentro del bloque if (typeof module...)

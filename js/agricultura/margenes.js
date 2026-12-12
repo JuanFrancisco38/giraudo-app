@@ -24,6 +24,9 @@ let _mgTrabajos    = [];  // trabajos de lotes propios
 let _mgCiclos      = [];  // ciclos guardados en DB
 let _mgCampSel     = '';  // campaña seleccionada en el resumen
 let _mgCicloFicha  = null; // ciclo abierto en la ficha
+let _mgMargenesGuardados = []; // filas de margenes_lote cargadas al iniciar
+let _mgResumenCalc = {}; // cache: { [cicloId]: { ingreso, costo, margen, ... } }
+let _mgResumenMoneda = 'ARS'; // moneda elegida en el resumen de campaña
 
 // mgNombreCanonCampo está definida en margenes_calc.js (cargada antes)
 
@@ -55,15 +58,18 @@ async function cargarMargenes() {
 
   const selectTrabajos = '?select=id,fecha,tipo_labor,cultivo,campania,hectareas,tarifa_ha,cantidad_rollos,rendimiento,lote_id,origen_id,trabajo_insumos(insumo,cantidad,costo_total),trabajo_maquinaria(tarifa_gasoil,cobro_total_pesos,maquinaria(nombre),empleados(nombre)),trabajo_contratista(costo,partes(nombre))';
 
-  const [todosLotes, ciclos, todosTrabajos] = await Promise.all([
+  const [todosLotes, ciclos, margenesGuardados, todosTrabajos] = await Promise.all([
     _mgGet('lotes', '?order=campo,lote'),
     _mgGet('lote_ciclos', '?order=campania.desc,created_at.asc'),
+    _mgGet('margenes_lote', '?select=id,ciclo_id,ingreso_ars,costo_ars,margen_ars,margen_ha_ars,ingreso_usd,costo_usd,margen_usd,margen_ha_usd,tc_usd,estado,incompleto'),
     _mgCargarTodosTrabajos(selectTrabajos),
   ]);
 
   _mgTodosLotes  = todosLotes;
   _mgTodosTrabajos = todosTrabajos;
   _mgCiclos      = ciclos;
+  _mgMargenesGuardados = margenesGuardados || [];
+  _mgResumenCalc = {};
 
   // Lotes propios activos = sin propietario_id + activo (sin filtrar por nombre)
   _mgLotes = _mgTodosLotes.filter(l => !l.propietario_id && l.activo !== false);
@@ -471,11 +477,24 @@ function _mgRenderCargando() {
 
 // ── Resumen de campaña ────────────────────────────────────────────────────────
 
+// Obtiene valores de un ciclo: desde cache calculado > guardado en DB > null
+function _mgValoresCiclo(cicloId) {
+  if (_mgResumenCalc[cicloId]) return _mgResumenCalc[cicloId];
+  const g = _mgMargenesGuardados.find(m => m.ciclo_id === cicloId);
+  if (!g) return null;
+  return { ingreso: g.ingreso_ars, costo: g.costo_ars, margen: g.margen_ars,
+           ingresoUsd: g.ingreso_usd, costoUsd: g.costo_usd, margenUsd: g.margen_usd,
+           incompleto: !!g.incompleto, nEstimados: 0, origen: 'guardado' };
+}
+
 function _mgRenderResumen() {
   const cont = document.getElementById('mg-main');
   if (!cont) return;
 
-  // Campañas disponibles: de los ciclos + las que tienen trabajos
+  const moneda = _mgResumenMoneda || 'ARS';
+  const tc = _mgTcUsd || null;
+
+  // Campañas disponibles
   const campsSet = new Set(_mgCiclos.map(c => mgNormalizarCampania(c.campania)));
   _mgTrabajos.forEach(t => { if (t.campania) campsSet.add(mgNormalizarCampania(t.campania)); });
   const camps = [...campsSet].sort().reverse();
@@ -485,55 +504,159 @@ function _mgRenderResumen() {
     `<option value="${_esc(c)}"${c === _mgCampSel ? ' selected' : ''}>${_esc(c)}</option>`
   ).join('');
 
-  // Ciclos de la campaña seleccionada
+  // Ciclos de la campaña seleccionada (sin terceros)
   const ciclosCamp = _mgCiclos.filter(c => mgNormalizarCampania(c.campania) === _mgCampSel || c.plurianual);
   const loteMap = Object.fromEntries(_mgLotes.map(l => [l.id, l]));
 
-  // Tabla de ciclos por campo (agrupar por nombre canónico)
+  // Helpers de formato
+  const C_ING = 'color:var(--verde)';
+  const C_COS = 'color:var(--rojo)';
+  const C_MGN = v => v == null ? '' : v >= 0 ? 'color:var(--verde)' : 'color:var(--rojo)';
+  function fmtV(ars, usd) {
+    const v = moneda === 'USD' ? usd : ars;
+    if (v == null) return '<span style="color:var(--texto-suave)">—</span>';
+    return (moneda === 'USD' ? 'US$' : '$') + fmtNum(Math.abs(Math.round(v))) + (v < 0 ? ' <span style="color:var(--rojo)">negativo</span>' : '');
+  }
+  function fmtPctStr(v) {
+    if (v == null) return '';
+    const a = Math.abs(v);
+    const s = (a < 0.001 ? '<0,1' : (a*100).toFixed(1).replace('.',',')) + '%';
+    return '<span style="font-size:10px;color:var(--texto-suave);margin-left:3px">' + (v < 0 ? '-'+s : s) + '</span>';
+  }
+
+  // Construir datos de cada ciclo visible
+  const ciclosData = ciclosCamp.map(c => {
+    const lote = loteMap[c.lote_id] || {};
+    const campo = mgNombreCanonCampo(lote.campo || '');
+    const vals = _mgValoresCiclo(c.id);
+    return { ciclo: c, lote, campo, ha: c.hectareas || lote.hectareas || 0, vals };
+  });
+
+  // Totales calculados
+  const conVals = ciclosData.filter(d => d.vals);
+  const todasData = conVals.map(d => ({
+    campo: d.campo, ha: d.ha,
+    ingreso: d.vals.ingreso, costo: d.vals.costo, margen: d.vals.margen,
+    ingresoUsd: d.vals.ingresoUsd, costoUsd: d.vals.costoUsd, margenUsd: d.vals.margenUsd,
+    incompleto: !!d.vals.incompleto, nEstimados: d.vals.nEstimados || 0,
+  }));
+  const totalesC = mgTotalesPorCampo(todasData);
+  const totGen   = mgTotalGeneral(todasData);
+
+  // Tarjetas de resumen
+  function mkTarjeta(label, ars, usd, pct) {
+    const v = fmtV(ars, usd);
+    const haStr = totGen.ha ? ' (' + fmtNum(Math.round((moneda==='USD'?(usd||ars):ars)/totGen.ha)) + '/ha)' : '';
+    return `<div class="card" style="padding:10px 14px;text-align:center">
+      <div style="font-size:11px;color:var(--texto-suave);margin-bottom:3px">${label}</div>
+      <div style="font-size:14px;font-weight:700">${v}</div>
+      <div style="font-size:11px;color:var(--texto-suave)">${haStr}${pct != null ? fmtPctStr(pct) : ''}</div>
+    </div>`;
+  }
+  const tarjetasHtml = conVals.length ? `
+    <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-bottom:14px">
+      ${mkTarjeta('Ingresos', totGen.ingreso, totGen.ingresoUsd, null)}
+      ${mkTarjeta('Costos',   totGen.costo,   totGen.costoUsd,   totGen.costo&&totGen.ingreso?totGen.costo/totGen.ingreso:null)}
+      ${mkTarjeta('Margen total', totGen.margen, totGen.margenUsd, totGen.margen&&totGen.ingreso?totGen.margen/totGen.ingreso:null)}
+      ${mkTarjeta('Margen / ha', totGen.ha&&totGen.margen?totGen.margen/totGen.ha:null, totGen.ha&&totGen.margenUsd?totGen.margenUsd/totGen.ha:null, null)}
+    </div>` : '';
+
+  // Aviso estimados/incompletos
+  const avisos = [];
+  if (totGen.nEstimados > 0) avisos.push(`${totGen.nEstimados} ciclo${totGen.nEstimados>1?'s':''} con ingresos estimados`);
+  if (totGen.nIncompletos > 0) avisos.push(`${totGen.nIncompletos} ciclo${totGen.nIncompletos>1?'s':''} incompleto${totGen.nIncompletos>1?'s':''} (el margen total incluye datos parciales)`);
+  const avisoHtml = avisos.length ? `<div style="padding:8px 12px;background:#fff3cd;border:1px solid #ffc107;border-radius:6px;font-size:12px;margin-bottom:12px">⚠ ${avisos.join(' · ')}</div>` : '';
+
+  // Tabla por campo
   const camposCanon = [...new Set(_mgLotes.map(l => mgNombreCanonCampo(l.campo)))].sort();
   const tablaHtml = camposCanon.map(campo => {
     const lotseCampo = _mgLotes.filter(l => mgNombreCanonCampo(l.campo) === campo);
-    const ciclosCampo = ciclosCamp.filter(c => lotseCampo.some(l => l.id === c.lote_id));
-    if (!ciclosCampo.length) return '';
-    const filas = ciclosCampo.map(c => {
-      const lote = loteMap[c.lote_id] || {};
-      const ha     = c.hectareas || lote.hectareas || 0;
-      const haLote = lote.hectareas || 0;
+    const filasCampo = ciclosData.filter(d => d.campo === campo);
+    if (!filasCampo.length) return '';
+    const totC = totalesC.find(t => t.campo === campo);
+
+    const filas = filasCampo.map(d => {
+      const c = d.ciclo;
+      const haLote = d.lote.hectareas || 0;
+      const ha = d.ha;
+      const vals = d.vals;
+
       const estadoBadge = c.estado === 'cerrado'
         ? '<span class="badge badge-verde" style="font-size:10px">Cerrado</span>'
-        : c.estado === 'abierto'
-          ? '<span class="badge badge-celeste" style="font-size:10px">Abierto</span>'
-          : `<span class="badge badge-gris" style="font-size:10px">${_esc(c.estado||'')}</span>`;
+        : vals ? (vals.incompleto ? '<span class="badge" style="font-size:10px;background:#fde;color:var(--rojo)">Incompleto</span>'
+                                  : (vals.nEstimados ? '<span class="badge badge-celeste" style="font-size:10px">Estimado</span>'
+                                                     : '<span class="badge badge-celeste" style="font-size:10px">Calculado</span>'))
+        : `<span class="badge badge-gris" style="font-size:10px">${_esc(c.estado||'—')}</span>`;
+
+      const ing = vals ? fmtV(vals.ingreso, vals.ingresoUsd) : '<span style="color:var(--texto-suave)">—</span>';
+      const cos = vals ? fmtV(vals.costo, vals.costoUsd) : '<span style="color:var(--texto-suave)">—</span>';
+      const mar = vals ? `<span style="${C_MGN(vals.margen)}">${fmtV(vals.margen, vals.margenUsd)}${fmtPctStr(vals.margen&&vals.ingreso?vals.margen/vals.ingreso:null)}</span>` : '<span style="color:var(--texto-suave)">—</span>';
+
       return `<tr style="cursor:pointer" onclick="mgAbrirFichaCiclo('${c.id}')">
-        <td>${_esc(lote.lote || '—')}</td>
+        <td>${_esc(d.lote.lote || '—')}</td>
         <td>${_esc(c.cultivo)}</td>
         <td>${ha ? (haLote && ha < haLote - 0.01 ? `${fmtNum(ha)} de ${fmtNum(haLote)}` : fmtNum(ha)) : '—'}</td>
-        <td style="text-align:right;color:var(--texto-suave)">—</td>
-        <td style="text-align:right;color:var(--texto-suave)">—</td>
-        <td style="text-align:right;color:var(--texto-suave)">—</td>
+        <td style="text-align:right">${ing}</td>
+        <td style="text-align:right">${cos}</td>
+        <td style="text-align:right">${mar}</td>
         <td>${estadoBadge}${c.plurianual ? ' <span class="badge badge-gris" style="font-size:9px">Plurianual</span>' : ''}</td>
         <td><button class="btn-sm" onclick="event.stopPropagation();mgAbrirFichaCiclo('${c.id}')">Ver ficha</button></td>
       </tr>`;
     }).join('');
+
+    // Fila subtotal campo
+    const ftC = totC && totC.ha > 0 ? `<tr style="background:var(--fondo-alt,#f5f5f5);font-weight:600">
+      <td colspan="2" style="font-size:11px;padding:4px 8px">Subtotal ${_esc(campo)}</td>
+      <td style="font-size:11px;padding:4px 8px">${fmtNum(totC.ha)}</td>
+      <td style="text-align:right;font-size:11px;padding:4px 8px">${fmtV(totC.ingreso, totC.ingresoUsd)}</td>
+      <td style="text-align:right;font-size:11px;padding:4px 8px">${fmtV(totC.costo, totC.costoUsd)}</td>
+      <td style="text-align:right;font-size:11px;padding:4px 8px"><span style="${C_MGN(totC.margen)}">${fmtV(totC.margen, totC.margenUsd)}${fmtPctStr(totC.margen&&totC.ingreso?totC.margen/totC.ingreso:null)}</span></td>
+      <td colspan="2"></td>
+    </tr>` : '';
+
     return `
       <div style="margin-bottom:14px">
         <div style="font-size:12px;font-weight:600;text-transform:uppercase;letter-spacing:0.5px;color:var(--texto-suave);margin-bottom:6px">${_esc(campo)}</div>
         <div class="table-wrap"><table>
           <thead><tr><th>Lote</th><th>Cultivo</th><th>ha</th><th style="text-align:right">Ingresos</th><th style="text-align:right">Costos</th><th style="text-align:right">Margen</th><th>Estado</th><th></th></tr></thead>
-          <tbody>${filas}</tbody>
+          <tbody>${filas}${ftC}</tbody>
         </table></div>
       </div>`;
   }).join('');
 
+  // Fila total general
+  const totalGenHtml = totGen.ha > 0 ? `
+    <div class="card" style="margin-top:10px;padding:10px 14px">
+      <div style="display:grid;grid-template-columns:auto 1fr 1fr 1fr 1fr;gap:12px;align-items:center;font-size:13px">
+        <strong>Total campaña ${_esc(_mgCampSel)}</strong>
+        <span style="color:var(--texto-suave);font-size:12px">${fmtNum(totGen.ha)} ha</span>
+        <span>${fmtV(totGen.ingreso, totGen.ingresoUsd)}</span>
+        <span>${fmtV(totGen.costo, totGen.costoUsd)}</span>
+        <span style="${C_MGN(totGen.margen)};font-weight:700">${fmtV(totGen.margen, totGen.margenUsd)}
+          ${fmtPctStr(totGen.margen&&totGen.ingreso?totGen.margen/totGen.ingreso:null)}
+          ${totGen.nIncompletos > 0 ? '(incluye ' + totGen.nIncompletos + ' ciclo' + (totGen.nIncompletos>1?'s':'') + ' incompleto' + (totGen.nIncompletos>1?'s':'') + ')' : ''}
+        </span>
+      </div>
+    </div>` : '';
+
   const hayTrabSinCiclo = _mgTrabajosSinCiclo().length > 0;
+  const hayPorCalcular = ciclosCamp.length > 0 && ciclosCamp.some(c => !_mgValoresCiclo(c.id));
 
   cont.innerHTML = `
-    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:16px">
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px">
       <label style="font-size:13px;font-weight:600">Campaña:</label>
       <select id="mg-camp-sel" onchange="mgCambiarCampania(this.value)" style="padding:6px 10px;border:1px solid var(--gris-borde);border-radius:6px;font-size:13px">
         ${campOptions || '<option>Sin campañas</option>'}
       </select>
+      <label style="font-size:12px;margin-left:8px">Moneda:</label>
+      <select onchange="_mgResumenMoneda=this.value;_mgRenderResumen()" style="padding:4px 8px;border:1px solid var(--gris-borde);border-radius:6px;font-size:12px">
+        <option value="ARS"${moneda==='ARS'?' selected':''}>Pesos</option>
+        <option value="USD"${moneda==='USD'?' selected':''}>Dólares</option>
+      </select>
       <span style="flex:1"></span>
+      ${hayPorCalcular ? '<button class="btn btn-secondary" style="font-size:13px" onclick="mgCalcularCampania()">📊 Calcular campaña</button>' : ''}
+      <button class="btn btn-outline" style="font-size:13px" disabled title="Disponible en D-4">🖨️ PDF</button>
+      <button class="btn btn-outline" style="font-size:13px" disabled title="Disponible en D-4">📊 Excel</button>
       <button class="btn btn-primary" style="font-size:13px" onclick="mgDetectarCiclos()">🔍 Detectar ciclos</button>
     </div>
 
@@ -543,12 +666,16 @@ function _mgRenderResumen() {
       <a href="#" onclick="mgMostrarSinCiclo();return false" style="color:var(--link);margin-left:6px">Ver detalle</a>
     </div>` : ''}
 
+    ${avisoHtml}
+    ${tarjetasHtml}
+
     <div class="card">
       <div class="card-header">
         <h3>💹 Ciclos — Campaña ${_esc(_mgCampSel)}</h3>
       </div>
       <div class="card-body">
         ${tablaHtml || '<div style="padding:24px;text-align:center;color:var(--texto-suave);font-size:13px">Sin ciclos para esta campaña. Usá <strong>Detectar ciclos</strong> para generarlos.</div>'}
+        ${totalGenHtml}
       </div>
     </div>
 
@@ -559,6 +686,92 @@ function _mgRenderResumen() {
 
 function mgCambiarCampania(c) {
   _mgCampSel = c;
+  _mgRenderResumen();
+}
+
+// ── Calcular todos los ciclos de la campaña visible ───────────────────────────
+async function mgCalcularCampania() {
+  const ciclosCamp = _mgCiclos.filter(c => mgNormalizarCampania(c.campania) === _mgCampSel || c.plurianual);
+  const sinCalc = ciclosCamp.filter(c => !_mgValoresCiclo(c.id));
+  if (!sinCalc.length) { toast('Todos los ciclos ya están calculados', 'var(--verde)'); return; }
+
+  // Barra de progreso
+  const cont = document.getElementById('mg-main');
+  if (cont) {
+    const bar = document.createElement('div');
+    bar.id = 'mg-calc-progreso';
+    bar.style.cssText = 'position:fixed;top:0;left:0;right:0;z-index:9999;background:#e5e7eb;height:4px';
+    bar.innerHTML = '<div id="mg-calc-barra" style="height:100%;background:var(--bordo);transition:width 0.2s;width:0%"></div>';
+    document.body.appendChild(bar);
+  }
+
+  const loteMap = Object.fromEntries(_mgLotes.map(l => [l.id, l]));
+  let done = 0;
+
+  for (const ciclo of sinCalc) {
+    const lote = loteMap[ciclo.lote_id] || {};
+    const campo = mgNombreCanonCampo(lote.campo || '');
+    try {
+      // Cargar datos necesarios para calcular este ciclo
+      const [trabajosCiclo, liquidaciones, precios, tarifas, tablaPrecios,
+             alqContratos, alqCuotas, alqManuales, alqIndices, boletas] = await Promise.all([
+        _mgGet('trabajos', `?select=id,fecha,tipo_labor,cultivo,campania,hectareas,tarifa_ha,cantidad_rollos,rendimiento,lote_id,origen_id,trabajo_insumos(insumo,cantidad,costo_total),trabajo_maquinaria(tarifa_gasoil,cobro_total_pesos,maquinaria(nombre),empleados(nombre)),trabajo_contratista(costo,partes(nombre))&lote_id=eq.${ciclo.lote_id}`),
+        _mgGet('liquidaciones_granos', `?select=id,fecha,grano,campania,cantidad_kg,precio_por_tonelada,precio_por_kg&lote_id=eq.${ciclo.lote_id}`),
+        _mgGet('margen_precios', `?select=id,cultivo,campania,precio_kg,tc_usado&ciclo_id=eq.${ciclo.id}`),
+        _mgGet('tarifas_trabajo', '?select=tipo,tarifa_ha'),
+        _mgGet('tabla_precios', '?select=insumo,precio_unitario,unidad,cultivo'),
+        _mgGet('alquiler_contratos', `?campo=eq.${encodeURIComponent(campo)}`),
+        _mgGet('alquiler_cuotas', `?campo=eq.${encodeURIComponent(campo)}`),
+        _mgGet('margen_alquiler_campo', `?campo=eq.${encodeURIComponent(campo)}`),
+        _mgGet('alquiler_indices', '?select=campania,indice'),
+        _mgGet('boletas', '?select=id,fecha,concepto,monto,proveedor,categoria,observaciones'),
+      ]);
+
+      const boletasRec = (boletas || []).filter(b => { try { return JSON.parse(b.observaciones||'{}').tipo_factura==='recibida'; } catch(e){return false;} });
+      const ocup = mgCalcularOcupacion(ciclo, null);
+      const alquileresPorCampania = {};
+      if (ocup) {
+        const camps = mgCampaniasDePeriodo(ocup.desde, ocup.hasta);
+        for (const campN of camps) {
+          alquileresPorCampania[campN] = mgAlquilerCampoCampania(campo, campN,
+            alqContratos, alqCuotas, alqManuales, alqIndices,
+            { tcDolar: _mgTcUsd, boletas: boletasRec });
+        }
+      }
+      const kgTotalCultivo = (liquidaciones||[]).filter(l => mgNormalizarCultivo(l.grano) === mgNormalizarCultivo(ciclo.cultivo)).reduce((s, l) => s + (l.cantidad_kg||0), 0);
+      const { lineas } = mgCalcularLineasCiclo(ciclo, trabajosCiclo, liquidaciones, precios, tarifas||[], {
+        tcUsd: _mgTcUsd, kgTotalCultivo: kgTotalCultivo||undefined,
+        tablaPrecios: tablaPrecios||[], alquileresPorCampania: Object.keys(alquileresPorCampania).length ? alquileresPorCampania : undefined,
+        ocupacion: ocup, modoAlquiler: ciclo.modo_alquiler||'auto',
+      });
+
+      const activas = lineas.filter(l => !l.excluida && !l.tercero);
+      const conMonto = activas.filter(l => l.monto_ars != null);
+      const ingreso = conMonto.filter(l => l.tipo==='ingreso').reduce((s,l)=>s+l.monto_ars,0);
+      const costo   = conMonto.filter(l => l.tipo==='costo').reduce((s,l)=>s+l.monto_ars,0);
+      const ingresoUsd = conMonto.filter(l=>l.tipo==='ingreso'&&l.monto_usd!=null).reduce((s,l)=>s+l.monto_usd,0)||null;
+      const costoUsd   = conMonto.filter(l=>l.tipo==='costo'  &&l.monto_usd!=null).reduce((s,l)=>s+l.monto_usd,0)||null;
+
+      _mgResumenCalc[ciclo.id] = {
+        ingreso, costo, margen: ingreso - costo,
+        ingresoUsd: ingresoUsd||null, costoUsd: costoUsd||null,
+        margenUsd: (ingresoUsd&&costoUsd) ? ingresoUsd-costoUsd : null,
+        incompleto: activas.some(l => l.monto_ars == null),
+        nEstimados: activas.filter(l => l.es_estimado).length,
+        origen: 'calculado',
+      };
+    } catch(e) {
+      console.error('Error calculando ciclo', ciclo.id, e);
+    }
+
+    done++;
+    const pct = Math.round(done / sinCalc.length * 100);
+    const barra = document.getElementById('mg-calc-barra');
+    if (barra) barra.style.width = pct + '%';
+  }
+
+  const progEl = document.getElementById('mg-calc-progreso');
+  if (progEl) progEl.remove();
   _mgRenderResumen();
 }
 
@@ -1805,9 +2018,11 @@ async function mgGuardarMargen() {
     margen_ars:  margen,
     margen_ha_ars: margenHa,
     ingreso_usd: tcUsd ? ingreso / tcUsd : null,
+    costo_usd:   tcUsd ? costo   / tcUsd : null,
     margen_usd:  tcUsd ? margen  / tcUsd : null,
     margen_ha_usd: tcUsd ? margenHa / tcUsd : null,
     tc_usd:     tcUsd,
+    incompleto: _mgMargenLineas.some(l => !l.excluida && l.monto_ars == null),
     estado:     'borrador',
   };
 
