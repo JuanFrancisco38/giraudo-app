@@ -1287,6 +1287,81 @@ function mgArmarReporteCiclo(ciclo, lineas, opts) {
 }
 
 // ── Node exports ──────────────────────────────────────────────────────────────
+// ── Reporte estructurado de campaña (pura, sin HTML) ─────────────────────────
+// ciclosData: array de objetos con la forma de _mgRenderResumen:
+//   { ciclo, lote, campo, ha, vals }
+//   vals: { ingreso, costo, margen, ingresoUsd, costoUsd, margenUsd, incompleto, nEstimados, origen }
+// opts: { campania, moneda, tc, campoFiltro }
+function mgArmarReporteCampania(ciclosData, opts) {
+  const campania   = (opts && opts.campania)   || '';
+  const moneda     = (opts && opts.moneda)     || 'ARS';
+  const tc         = (opts && opts.tc)         || null;
+  const campoFiltro= (opts && opts.campoFiltro)|| null;
+
+  // Solo ciclos con valores calculados/guardados
+  const conVals = ciclosData.filter(d => d.vals);
+  const sinVals = ciclosData.filter(d => !d.vals);
+
+  // Datos planos por ciclo (sin terceros — ya excluidos en vals)
+  const lineasCiclos = conVals.map(d => ({
+    campo:      d.campo,
+    lote:       d.lote && d.lote.lote ? d.lote.lote : '',
+    cultivo:    d.ciclo.cultivo || '',
+    campania:   d.ciclo.campania || '',
+    ha:         d.ha || 0,
+    ingreso:    d.vals.ingreso,
+    costo:      d.vals.costo,
+    margen:     d.vals.margen,
+    ingresoUsd: d.vals.ingresoUsd,
+    costoUsd:   d.vals.costoUsd,
+    margenUsd:  d.vals.margenUsd,
+    incompleto: !!d.vals.incompleto,
+    nEstimados: d.vals.nEstimados || 0,
+    origen:     d.vals.origen || '',
+    // período de ocupación (si está disponible)
+    desde:      d.ciclo.fecha_inicio || null,
+    hasta:      d.ciclo.fecha_fin    || null,
+    estado:     d.vals.origen === 'guardado' ? 'Cerrado'
+                : d.vals.incompleto ? 'Incompleto'
+                : d.vals.nEstimados > 0 ? 'Estimado' : 'En curso',
+  }));
+
+  // Totales por campo y general usando las funciones existentes
+  const totalesPorCampo = mgTotalesPorCampo(lineasCiclos.map(l => ({
+    campo: l.campo, ha: l.ha,
+    ingreso: l.ingreso, costo: l.costo, margen: l.margen,
+    ingresoUsd: l.ingresoUsd, costoUsd: l.costoUsd, margenUsd: l.margenUsd,
+    incompleto: l.incompleto, nEstimados: l.nEstimados,
+  })));
+  const totalGeneral = mgTotalGeneral(lineasCiclos.map(l => ({
+    campo: l.campo, ha: l.ha,
+    ingreso: l.ingreso, costo: l.costo, margen: l.margen,
+    ingresoUsd: l.ingresoUsd, costoUsd: l.costoUsd, margenUsd: l.margenUsd,
+    incompleto: l.incompleto, nEstimados: l.nEstimados,
+  })));
+
+  const campos = [...new Set(lineasCiclos.map(l => l.campo))].sort();
+
+  return {
+    meta: {
+      campania,
+      moneda,
+      tc,
+      campoFiltro,
+      fechaGeneracion: new Date().toLocaleDateString('es-AR', { day: '2-digit', month: 'long', year: 'numeric' }),
+      nCiclos:      lineasCiclos.length,
+      nSinCalc:     sinVals.length,
+      nIncompletos: totalGeneral.nIncompletos,
+      nEstimados:   totalGeneral.nEstimados,
+    },
+    lineasCiclos,  // una por ciclo
+    campos,        // lista de campos únicos ordenados
+    totalesPorCampo,
+    totalGeneral,
+    sinVals,       // ciclos sin calcular (para el aviso)
+  };
+}
+
 if (typeof module !== 'undefined') {
   module.exports = {
     mgNormalizarCampania, mgCampaniaDeFecha, mgInicioTemporada, mgFinTemporada,
@@ -1303,5 +1378,6 @@ if (typeof module !== 'undefined') {
     mgCampaniasDePeriodo, mgSugerirAlquilerDeBoletas, mgDatosFilaAlquilerPanel,
     mgPorcentajesCiclo, mgArmarReporteCiclo,
     mgTotalesPorCampo, mgTotalGeneral,
+    mgArmarReporteCampania,
   };
 }

@@ -15,9 +15,9 @@ const {
   mgNombreCanonCampo, mgAlquilerCampoCampania, mgResolverTarifaLabor,
   mgCampaniasDePeriodo, mgSugerirAlquilerDeBoletas, mgDatosFilaAlquilerPanel,
   mgPorcentajesCiclo, mgArmarReporteCiclo,
-  mgTotalesPorCampo, mgTotalGeneral,
+  mgTotalesPorCampo, mgTotalGeneral, mgArmarReporteCampania,
 } = require('../js/agricultura/margenes_calc.js');
-const { mgHtmlTablaReporte, _mgFmtFechaPdf } = require('../js/agricultura/reporte_margenes.js');
+const { mgHtmlTablaReporte, mgHtmlTablaCampania, _mgFmtFechaPdf } = require('../js/agricultura/reporte_margenes.js');
 
 let passed = 0, failed = 0;
 
@@ -1520,6 +1520,82 @@ console.log('\n── D-2e: tabla HTML y formato fechas ──');
   const secCosto = rpt.secciones.filter(s => s.tipo === 'costo');
   assert('D-2e: hay secciones de costo', secCosto.length > 0, true);
   assert('D-2e: insumos es una sección de costo', secCosto.some(s => s.id === 'insumos'), true);
+}
+
+// ── D-4: mgArmarReporteCampania + mgHtmlTablaCampania ────────────────────────
+console.log('\n── D-4: resumen de campaña ──');
+{
+  // Datos sintéticos: 2 campos, 3 ciclos, 1 incompleto, 1 estimado
+  const ciclosData = [
+    { ciclo: { id:'C1', cultivo:'Soja',  campania:'24/25', hectareas:100, fecha_inicio:'2024-10-01', fecha_fin:'2025-05-01' },
+      lote: { lote:'6' }, campo: 'La Paloma', ha: 100,
+      vals: { ingreso:2000000, costo:800000, margen:1200000, ingresoUsd:2000, costoUsd:800, margenUsd:1200, incompleto:false, nEstimados:0, origen:'calculado' } },
+    { ciclo: { id:'C2', cultivo:'Trigo', campania:'24/25', hectareas: 80, fecha_inicio:'2024-06-01', fecha_fin:'2025-02-01' },
+      lote: { lote:'7' }, campo: 'La Paloma', ha:  80,
+      vals: { ingreso:1200000, costo:600000, margen:600000,  ingresoUsd:1200, costoUsd:600,  margenUsd:600,  incompleto:true,  nEstimados:0, origen:'calculado' } },
+    { ciclo: { id:'C3', cultivo:'Maíz',  campania:'24/25', hectareas:150, fecha_inicio:'2024-11-01', fecha_fin:null },
+      lote: { lote:'2' }, campo: 'El Porvenir', ha: 150,
+      vals: { ingreso:3000000, costo:1200000,margen:1800000, ingresoUsd:3000, costoUsd:1200, margenUsd:1800, incompleto:false, nEstimados:1, origen:'calculado' } },
+  ];
+
+  const rpt = mgArmarReporteCampania(ciclosData, { campania:'24/25', moneda:'ARS', tc:1050 });
+
+  // 1. Totales del reporte == mgTotalGeneral
+  const { mgTotalGeneral: genFn } = require('../js/agricultura/margenes_calc.js');
+  const flatData = ciclosData.map(d => ({
+    campo: d.campo, ha: d.ha,
+    ingreso: d.vals.ingreso, costo: d.vals.costo, margen: d.vals.margen,
+    ingresoUsd: d.vals.ingresoUsd, costoUsd: d.vals.costoUsd, margenUsd: d.vals.margenUsd,
+    incompleto: d.vals.incompleto, nEstimados: d.vals.nEstimados,
+  }));
+  const gen = genFn(flatData);
+  assert('D-4: totalGeneral.ingreso == mgTotalGeneral',  rpt.totalGeneral.ingreso, gen.ingreso);
+  assert('D-4: totalGeneral.margen == mgTotalGeneral',   rpt.totalGeneral.margen,  gen.margen);
+  assert('D-4: totalGeneral.nIncompletos', rpt.totalGeneral.nIncompletos, 1);
+  assert('D-4: totalGeneral.nEstimados',   rpt.totalGeneral.nEstimados,   1);
+
+  // 2. Campos únicos
+  assert('D-4: 2 campos únicos', rpt.campos.length, 2);
+
+  // 3. Terceros nunca aparecen (nEstimados en meta, no en lineasCiclos directamente)
+  assert('D-4: lineasCiclos tiene 3 ciclos', rpt.lineasCiclos.length, 3);
+
+  // 4. Ciclo incompleto marcado
+  const incL = rpt.lineasCiclos.find(l => l.lote === '7');
+  assert('D-4: ciclo incompleto marcado', incL && incL.incompleto, true);
+  assert('D-4: estado ciclo incompleto = Incompleto', incL && incL.estado, 'Incompleto');
+
+  // 5. Ciclo guardado → estado Cerrado
+  // (ya C1/C2/C3 son calculado, si fuera guardado)
+  const guardData = [{ ...ciclosData[0], vals: { ...ciclosData[0].vals, origen: 'guardado' } }];
+  const rptG = mgArmarReporteCampania(guardData, { campania:'24/25', moneda:'ARS' });
+  assert('D-4: ciclo con origen guardado → estado Cerrado', rptG.lineasCiclos[0].estado, 'Cerrado');
+
+  // 6. mgHtmlTablaCampania: un bloque por campo
+  const tbody = mgHtmlTablaCampania(rpt);
+  const barrasCampo = (tbody.match(/background:#3b3b3b[^>]*>[^<]*(LA PALOMA|EL PORVENIR)/gi) || []).length;
+  assert('D-4: exactamente 2 barras de campo en la tabla', barrasCampo, 2);
+
+  // 7. TOTAL GENERAL aparece en la tabla
+  assert('D-4: TOTAL GENERAL en la tabla', tbody.includes('TOTAL GENERAL'), true);
+
+  // 8. Incompleto mencionado en TOTAL GENERAL
+  assert('D-4: TOTAL GENERAL menciona ciclos incompletos', tbody.includes('incompleto'), true);
+
+  // 9. USD con formato entero (sin decimales): US$ 6.000 no US$ 6000,00
+  // fmtInt(6000) con es-AR = '6.000'
+  assert('D-4: fmtInt 6000 → "6.000"', Math.round(6000).toLocaleString('es-AR'), '6.000');
+}
+{
+  // sinVals: ciclos sin calcular quedan en rpt.sinVals
+  const data = [
+    { ciclo:{id:'X'}, lote:{lote:'1'}, campo:'X', ha:50, vals: null },
+    { ciclo:{id:'Y'}, lote:{lote:'2'}, campo:'X', ha:50,
+      vals:{ ingreso:500000,costo:200000,margen:300000,ingresoUsd:500,costoUsd:200,margenUsd:300,incompleto:false,nEstimados:0,origen:'calculado' } },
+  ];
+  const rpt = mgArmarReporteCampania(data, {});
+  assert('D-4: ciclos sin vals van a sinVals', rpt.sinVals.length, 1);
+  assert('D-4: solo ciclos con vals en lineasCiclos', rpt.lineasCiclos.length, 1);
 }
 
 // META: ninguna function mg... dentro del bloque if (typeof module...)

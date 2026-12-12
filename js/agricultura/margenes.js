@@ -655,8 +655,8 @@ function _mgRenderResumen() {
       </select>
       <span style="flex:1"></span>
       ${hayPorCalcular ? '<button class="btn btn-secondary" style="font-size:13px" onclick="mgCalcularCampania()">📊 Calcular campaña</button>' : ''}
-      <button class="btn btn-outline" style="font-size:13px" disabled title="Disponible en D-4">🖨️ PDF</button>
-      <button class="btn btn-outline" style="font-size:13px" disabled title="Disponible en D-4">📊 Excel</button>
+      <button class="btn btn-outline" style="font-size:13px" onclick="mgReporteCampania('pdf')">🖨️ PDF</button>
+      <button class="btn btn-outline" style="font-size:13px" onclick="mgReporteCampania('excel')">📊 Excel</button>
       <button class="btn btn-primary" style="font-size:13px" onclick="mgDetectarCiclos()">🔍 Detectar ciclos</button>
     </div>
 
