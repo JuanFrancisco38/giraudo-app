@@ -685,6 +685,7 @@ function _mgReporteCampaniaPDF(rpt) {
   let avisos = '';
   if (meta.nEstimados > 0) avisos += `<div style="background:${EST_BG};border:1px solid #e9c46a;border-radius:6px;padding:6px 12px;margin-bottom:8px;font-size:12px;color:${EST_COL}">⚠ ${meta.nEstimados} ciclo${meta.nEstimados>1?'s':''} con ingresos estimados.</div>`;
   if (meta.nIncompletos > 0) avisos += `<div style="background:#fde8e8;border:1px solid ${C_NEG};border-radius:6px;padding:6px 12px;margin-bottom:8px;font-size:12px;color:${C_NEG}">⚠ ${meta.nIncompletos} ciclo${meta.nIncompletos>1?'s':''} incompleto${meta.nIncompletos>1?'s':''}. El margen total es parcial.</div>`;
+  if (meta.nEnCursoSinIngresos > 0) avisos += `<div style="background:#fff4d6;border:1px solid #e9c46a;border-radius:6px;padding:6px 12px;margin-bottom:8px;font-size:12px;color:#7a5a00">⚠ ${meta.nEnCursoSinIngresos} ciclo${meta.nEnCursoSinIngresos>1?'s en':' en'} curso sin ingresos registrados (suman solo costos al resultado).</div>`;
 
   const tcStr = meta.tc ? `TC $${fmtInt(meta.tc)}/US$` : '';
   const html = `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8">

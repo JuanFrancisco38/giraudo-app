@@ -1598,6 +1598,87 @@ console.log('\n── D-4: resumen de campaña ──');
   assert('D-4: solo ciclos con vals en lineasCiclos', rpt.lineasCiclos.length, 1);
 }
 
+// ── D-4b: USD zero vs null + nEnCursoSinIngresos ────────────────────────────
+console.log('\n── D-4b: USD cero vs null ──');
+{
+  // Cuando hay líneas con monto_usd, aunque sumen 0, el total debe ser 0 (no null)
+  // mgArmarReporteCampania recibe vals ya calculados: ingresoUsd=0 cuando hay líneas USD con valor 0
+
+  // Ciclo con ingreso USD = 0 (hay líneas USD pero valen 0)
+  const cicloConUsdCero = {
+    ciclo:{ id:'U1', cultivo:'Trigo', campania:'24/25', hectareas:50, fecha_inicio:'2024-06-01', fecha_fin:'2025-02-01' },
+    lote:{ lote:'5' }, campo:'Campo A', ha:50,
+    vals:{ ingreso:800000, costo:300000, margen:500000, ingresoUsd:0, costoUsd:150, margenUsd:null, incompleto:false, nEstimados:0, origen:'calculado' },
+  };
+  // Ciclo con ingreso USD = 1200
+  const cicloConUsd = {
+    ciclo:{ id:'U2', cultivo:'Soja', campania:'24/25', hectareas:100, fecha_inicio:'2024-10-01', fecha_fin:'2025-05-01' },
+    lote:{ lote:'6' }, campo:'Campo A', ha:100,
+    vals:{ ingreso:2000000, costo:800000, margen:1200000, ingresoUsd:2000, costoUsd:800, margenUsd:1200, incompleto:false, nEstimados:0, origen:'calculado' },
+  };
+
+  const rpt = mgArmarReporteCampania([cicloConUsdCero, cicloConUsd], { campania:'24/25', moneda:'ARS' });
+
+  // ingresoUsd total NO debe ser null (es 0+2000=2000)
+  assert('D-4b: ingresoUsd total no es null cuando hay ciclo con 0', rpt.totalGeneral.ingresoUsd !== null, true);
+  assert('D-4b: ingresoUsd total = 0+2000 = 2000', rpt.totalGeneral.ingresoUsd, 2000);
+
+  // Si ingresoUsd es null en un ciclo y 2000 en otro → total null (falta TC en uno)
+  const cicloSinUsd = {
+    ciclo:{ id:'U3', cultivo:'Maíz', campania:'24/25', hectareas:80, fecha_inicio:'2024-11-01', fecha_fin:null },
+    lote:{ lote:'7' }, campo:'Campo B', ha:80,
+    vals:{ ingreso:1500000, costo:600000, margen:900000, ingresoUsd:null, costoUsd:null, margenUsd:null, incompleto:false, nEstimados:0, origen:'calculado' },
+  };
+  const rpt2 = mgArmarReporteCampania([cicloConUsdCero, cicloSinUsd], { campania:'24/25', moneda:'ARS' });
+  assert('D-4b: ingresoUsd null cuando hay ciclo sin TC', rpt2.totalGeneral.ingresoUsd, null);
+
+  // margenUsd = ingresoUsd - costoUsd cuando ambos son 0 o positivos
+  const cicloMbUsd = {
+    ciclo:{ id:'U4', cultivo:'Soja', campania:'24/25', hectareas:50, fecha_inicio:'2024-10-01', fecha_fin:'2025-04-01' },
+    lote:{ lote:'8' }, campo:'Campo C', ha:50,
+    vals:{ ingreso:1000000, costo:400000, margen:600000, ingresoUsd:1000, costoUsd:400, margenUsd:600, incompleto:false, nEstimados:0, origen:'calculado' },
+  };
+  const rpt3 = mgArmarReporteCampania([cicloMbUsd], { campania:'24/25', moneda:'ARS' });
+  assert('D-4b: margenUsd = ingresoUsd - costoUsd', rpt3.totalGeneral.margenUsd, 600);
+
+  // Cuando ingresoUsd=0 y costoUsd=0: margenUsd=0 (no null)
+  const cicloAmbCero = { ...cicloConUsdCero, vals:{ ...cicloConUsdCero.vals, costoUsd:0 } };
+  const rpt4 = mgArmarReporteCampania([cicloAmbCero], {});
+  assert('D-4b: margenUsd=0 cuando ingreso y costo USD son 0', rpt4.totalGeneral.margenUsd, 0);
+}
+
+console.log('\n── D-4b: nEnCursoSinIngresos ──');
+{
+  const cicloEnCursoConIngreso = {
+    ciclo:{ id:'E1', cultivo:'Alfalfa', campania:'24/25', hectareas:100, fecha_inicio:'2024-01-01', fecha_fin:null },
+    lote:{ lote:'1' }, campo:'La Paloma', ha:100,
+    vals:{ ingreso:1500000, costo:300000, margen:1200000, ingresoUsd:1500, costoUsd:300, margenUsd:1200, incompleto:false, nEstimados:0, origen:'calculado' },
+  };
+  const cicloEnCursoSinIngreso = {
+    ciclo:{ id:'E2', cultivo:'Maíz', campania:'24/25', hectareas:80, fecha_inicio:'2024-11-01', fecha_fin:null },
+    lote:{ lote:'2' }, campo:'La Paloma', ha:80,
+    vals:{ ingreso:0, costo:280000, margen:-280000, ingresoUsd:0, costoUsd:280, margenUsd:-280, incompleto:false, nEstimados:0, origen:'calculado' },
+  };
+  const cicloCerrado = {
+    ciclo:{ id:'E3', cultivo:'Trigo', campania:'24/25', hectareas:60, fecha_inicio:'2024-06-01', fecha_fin:'2025-02-01' },
+    lote:{ lote:'3' }, campo:'El Porvenir', ha:60,
+    vals:{ ingreso:0, costo:200000, margen:-200000, ingresoUsd:0, costoUsd:200, margenUsd:-200, incompleto:false, nEstimados:0, origen:'guardado' },
+  };
+
+  const rpt = mgArmarReporteCampania([cicloEnCursoConIngreso, cicloEnCursoSinIngreso, cicloCerrado], { campania:'24/25', moneda:'ARS' });
+
+  // Solo el ciclo en curso con ingreso=0 cuenta (no el cerrado aunque tenga 0)
+  assert('D-4b: nEnCursoSinIngresos = 1 (solo en curso, no cerrado)', rpt.meta.nEnCursoSinIngresos, 1);
+
+  // El total general sigue sumando todos (incluye costos del en-curso-sin-ingresos)
+  const costoEsperado = 300000 + 280000 + 200000;
+  assert('D-4b: totalGeneral.costo incluye en curso sin ingresos', rpt.totalGeneral.costo, costoEsperado);
+
+  // Sin ningún ciclo en curso sin ingresos → 0
+  const rptSin = mgArmarReporteCampania([cicloEnCursoConIngreso, cicloCerrado], {});
+  assert('D-4b: nEnCursoSinIngresos = 0 cuando no hay casos', rptSin.meta.nEnCursoSinIngresos, 0);
+}
+
 // META: ninguna function mg... dentro del bloque if (typeof module...)
 console.log('\n── META: funciones no atrapadas en bloque Node ──');
 {

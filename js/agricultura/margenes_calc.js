@@ -1341,6 +1341,8 @@ function mgArmarReporteCampania(ciclosData, opts) {
   })));
 
   const campos = [...new Set(lineasCiclos.map(l => l.campo))].sort();
+  const nEnCursoSinIngresos = lineasCiclos.filter(l => l.ingreso === 0 && l.hasta == null).length;
+
 
   return {
     meta: {
@@ -1353,6 +1355,7 @@ function mgArmarReporteCampania(ciclosData, opts) {
       nSinCalc:     sinVals.length,
       nIncompletos: totalGeneral.nIncompletos,
       nEstimados:   totalGeneral.nEstimados,
+      nEnCursoSinIngresos,
     },
     lineasCiclos,  // una por ciclo
     campos,        // lista de campos únicos ordenados

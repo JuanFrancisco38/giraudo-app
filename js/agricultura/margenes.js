@@ -561,10 +561,15 @@ function _mgRenderResumen() {
       ${mkTarjeta('Margen / ha', totGen.ha&&totGen.margen?totGen.margen/totGen.ha:null, totGen.ha&&totGen.margenUsd?totGen.margenUsd/totGen.ha:null, null)}
     </div>` : '';
 
-  // Aviso estimados/incompletos
+  // Aviso estimados/incompletos/en-curso-sin-ingresos
+  const nEnCursoSinIngresos = ciclosData.filter(d => {
+    const v = _mgValoresCiclo(d.ciclo.id);
+    return v && v.ingreso === 0 && d.ciclo.fecha_fin == null;
+  }).length;
   const avisos = [];
   if (totGen.nEstimados > 0) avisos.push(`${totGen.nEstimados} ciclo${totGen.nEstimados>1?'s':''} con ingresos estimados`);
   if (totGen.nIncompletos > 0) avisos.push(`${totGen.nIncompletos} ciclo${totGen.nIncompletos>1?'s':''} incompleto${totGen.nIncompletos>1?'s':''} (el margen total incluye datos parciales)`);
+  if (nEnCursoSinIngresos > 0) avisos.push(`${nEnCursoSinIngresos} ciclo${nEnCursoSinIngresos>1?'s en':' en'} curso sin ingresos (suman solo costos)`);
   const avisoHtml = avisos.length ? `<div style="padding:8px 12px;background:#fff3cd;border:1px solid #ffc107;border-radius:6px;font-size:12px;margin-bottom:12px">⚠ ${avisos.join(' · ')}</div>` : '';
 
   // Tabla por campo
@@ -794,12 +799,14 @@ async function mgCalcularCampania() {
         const conMonto  = activas.filter(l => l.monto_ars != null);
         const ingreso   = conMonto.filter(l => l.tipo === 'ingreso').reduce((s, l) => s + l.monto_ars, 0);
         const costo     = conMonto.filter(l => l.tipo === 'costo').reduce((s, l) => s + l.monto_ars, 0);
-        const ingresoUsd = conMonto.filter(l => l.tipo === 'ingreso' && l.monto_usd != null).reduce((s, l) => s + l.monto_usd, 0) || null;
-        const costoUsd   = conMonto.filter(l => l.tipo === 'costo'   && l.monto_usd != null).reduce((s, l) => s + l.monto_usd, 0) || null;
+        const lIngUsd = conMonto.filter(l => l.tipo === 'ingreso' && l.monto_usd != null);
+        const lCosUsd = conMonto.filter(l => l.tipo === 'costo'   && l.monto_usd != null);
+        const ingresoUsd = lIngUsd.length ? lIngUsd.reduce((s, l) => s + l.monto_usd, 0) : null;
+        const costoUsd   = lCosUsd.length ? lCosUsd.reduce((s, l) => s + l.monto_usd, 0) : null;
         _mgResumenCalc[ciclo.id] = {
           ingreso, costo, margen: ingreso - costo,
-          ingresoUsd: ingresoUsd || null, costoUsd: costoUsd || null,
-          margenUsd: (ingresoUsd && costoUsd) ? ingresoUsd - costoUsd : null,
+          ingresoUsd, costoUsd,
+          margenUsd: (ingresoUsd != null && costoUsd != null) ? ingresoUsd - costoUsd : null,
           incompleto: activas.some(l => l.monto_ars == null),
           nEstimados: activas.filter(l => l.es_estimado).length,
           origen: 'calculado',
