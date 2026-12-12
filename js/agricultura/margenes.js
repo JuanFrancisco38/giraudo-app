@@ -488,6 +488,7 @@ function _mgValoresCiclo(cicloId) {
 }
 
 function _mgRenderResumen() {
+  _mgCargarTc();
   const cont = document.getElementById('mg-main');
   if (!cont) return;
 
@@ -566,10 +567,15 @@ function _mgRenderResumen() {
     const v = _mgValoresCiclo(d.ciclo.id);
     return v && v.ingreso === 0 && d.ciclo.fecha_fin == null;
   }).length;
+  // Separar ingreso estimado de alquiler estimado
+  const nIngresosEstimados = ciclosData.filter(d => { const v = _mgValoresCiclo(d.ciclo.id); return v && (v.nIngresosEst||0) > 0; }).length;
+  const nAlquilerEstimado  = ciclosData.filter(d => { const v = _mgValoresCiclo(d.ciclo.id); return v && (v.nAlquilerEst||0) > 0; }).length;
   const avisos = [];
-  if (totGen.nEstimados > 0) avisos.push(`${totGen.nEstimados} ciclo${totGen.nEstimados>1?'s':''} con ingresos estimados`);
+  if (!_mgTcUsd) avisos.push('Cargá el tipo de cambio para ver equivalentes en dólares');
+  if (nIngresosEstimados > 0) avisos.push(`${nIngresosEstimados} ciclo${nIngresosEstimados>1?'s':''} con ingresos estimados`);
+  if (nAlquilerEstimado  > 0) avisos.push(`${nAlquilerEstimado} ciclo${nAlquilerEstimado>1?'s':''} con alquiler estimado (cuotas aún no facturadas)`);
   if (totGen.nIncompletos > 0) avisos.push(`${totGen.nIncompletos} ciclo${totGen.nIncompletos>1?'s':''} incompleto${totGen.nIncompletos>1?'s':''} (el margen total incluye datos parciales)`);
-  if (nEnCursoSinIngresos > 0) avisos.push(`${nEnCursoSinIngresos} ciclo${nEnCursoSinIngresos>1?'s en':' en'} curso sin ingresos (suman solo costos)`);
+  if (nEnCursoSinIngresos > 0) avisos.push(`${nEnCursoSinIngresos} ciclo${nEnCursoSinIngresos>1?'s en':' en'} curso sin ingresos registrados (suman solo costos)`);
   const avisoHtml = avisos.length ? `<div style="padding:8px 12px;background:#fff3cd;border:1px solid #ffc107;border-radius:6px;font-size:12px;margin-bottom:12px">⚠ ${avisos.join(' · ')}</div>` : '';
 
   // Tabla por campo
@@ -588,10 +594,14 @@ function _mgRenderResumen() {
 
       const estadoBadge = c.estado === 'cerrado'
         ? '<span class="badge badge-verde" style="font-size:10px">Cerrado</span>'
-        : vals ? (vals.incompleto ? '<span class="badge" style="font-size:10px;background:#fde;color:var(--rojo)">Incompleto</span>'
-                                  : (vals.nEstimados ? '<span class="badge badge-celeste" style="font-size:10px">Estimado</span>'
-                                                     : '<span class="badge badge-celeste" style="font-size:10px">Calculado</span>'))
-        : `<span class="badge badge-gris" style="font-size:10px">${_esc(c.estado||'—')}</span>`;
+        : (() => {
+        const st = mgEstadoMargenCiclo(vals, c);
+        if (!vals) return `<span class="badge badge-gris" style="font-size:10px">${_esc(st)}</span>`;
+        if (st==='Incompleto') return '<span class="badge" style="font-size:10px;background:#fde;color:var(--rojo)">Incompleto</span>';
+        if (st==='Estimado')   return '<span class="badge badge-celeste" style="font-size:10px">Estimado</span>';
+        if (st==='En curso')   return '<span class="badge" style="font-size:10px;background:#e8f4fd;color:#1a6fa0">En curso</span>';
+        return '<span class="badge" style="font-size:10px;background:#e9f5e9;color:#2d6a2d">Cerrado</span>';
+      })();
 
       const ing = vals ? fmtV(vals.ingreso, vals.ingresoUsd) : '<span style="color:var(--texto-suave)">—</span>';
       const cos = vals ? fmtV(vals.costo, vals.costoUsd) : '<span style="color:var(--texto-suave)">—</span>';
@@ -760,6 +770,7 @@ function _mgCalcularLineasDeCiclo(ciclo, dc) {
 
 // ── Calcular todos los ciclos de la campaña visible ───────────────────────────
 async function mgCalcularCampania() {
+  _mgCargarTc();
   const ciclosCamp = _mgCiclos.filter(c => mgNormalizarCampania(c.campania) === _mgCampSel || c.plurianual);
   const sinCalc = ciclosCamp.filter(c => !_mgValoresCiclo(c.id));
   if (!sinCalc.length) { toast('Todos los ciclos ya están calculados', 'var(--verde)'); return; }
@@ -813,6 +824,8 @@ async function mgCalcularCampania() {
           margenUsd: (ingresoUsd != null && costoUsd != null) ? ingresoUsd - costoUsd : null,
           incompleto: activas.some(l => l.monto_ars == null),
           nEstimados: activas.filter(l => l.es_estimado).length,
+          nIngresosEst: activas.filter(l => l.es_estimado && l.tipo === 'ingreso').length,
+          nAlquilerEst: activas.filter(l => l.es_estimado && l.rubro === 'alquiler').length,
           origen: 'calculado',
         };
       } catch(e) {
@@ -1158,6 +1171,8 @@ let _mgFichaTab = 'tecnica'; // 'tecnica' | 'margen'
 let _mgMargenLineas = [];   // líneas del margen abierto (con ediciones pendientes)
 let _mgMargenData   = null; // registro de margenes_lote cargado
 let _mgTcUsd        = null; // TC de referencia (localStorage)
+
+function _mgCargarTc() { _mgTcUsd = parseFloat(localStorage.getItem('tc_dolar')) || null; }
 let _mgMoneda       = 'ARS'; // selector de moneda
 let _mgKgCosechaActual = 0; // kgCosecha del ciclo abierto (para re-render al cambiar moneda)
 let _mgSinPrecioActual = false; // sinPrecioEstimado del ciclo abierto
@@ -1438,7 +1453,7 @@ async function _mgRenderTabMargen(cont, ciclo, lote, headerHtml) {
 
   try {
   // Leer TC de localStorage
-  _mgTcUsd = parseFloat(localStorage.getItem('tc_dolar')) || null;
+  _mgCargarTc();
 
   // Cargar datos: margenes_lote del ciclo + liquidaciones + precios estimados + tarifas
   // liquidaciones y precios se traen sin filtro de campaña en la URL y se filtran en JS

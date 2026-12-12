@@ -15,7 +15,7 @@ const {
   mgNombreCanonCampo, mgAlquilerCampoCampania, mgResolverTarifaLabor,
   mgCampaniasDePeriodo, mgSugerirAlquilerDeBoletas, mgDatosFilaAlquilerPanel,
   mgPorcentajesCiclo, mgArmarReporteCiclo,
-  mgTotalesPorCampo, mgTotalGeneral, mgArmarReporteCampania,
+  mgTotalesPorCampo, mgTotalGeneral, mgArmarReporteCampania, mgEstadoMargenCiclo,
 } = require('../js/agricultura/margenes_calc.js');
 const { mgHtmlTablaReporte, mgHtmlTablaCampania, _mgFmtFechaPdf } = require('../js/agricultura/reporte_margenes.js');
 
@@ -1735,6 +1735,76 @@ console.log('\n── D-4b: nEnCursoSinIngresos ──');
   // Sin ningún ciclo en curso sin ingresos → 0
   const rptSin = mgArmarReporteCampania([cicloEnCursoConIngreso, cicloCerrado], {});
   assert('D-4b: nEnCursoSinIngresos = 0 cuando no hay casos', rptSin.meta.nEnCursoSinIngresos, 0);
+}
+
+// ── D-4c: mgEstadoMargenCiclo + estimados separados ─────────────────────────
+console.log('\n── D-4c: mgEstadoMargenCiclo ──');
+{
+  const cicloAbierto  = { fecha_fin: null };
+  const cicloCerrado  = { fecha_fin: '2025-05-01' };
+
+  // Prioridad 1: Incompleto (hay líneas faltantes)
+  assert('D-4c: Incompleto beats En curso', mgEstadoMargenCiclo({ incompleto:true, nIngresosEst:0, fecha_fin:null }, cicloAbierto), 'Incompleto');
+  assert('D-4c: Incompleto beats Cerrado',  mgEstadoMargenCiclo({ incompleto:true, nIngresosEst:0 }, cicloCerrado), 'Incompleto');
+
+  // Prioridad 2: En curso (sin fecha_fin)
+  assert('D-4c: En curso cuando no hay fecha_fin', mgEstadoMargenCiclo({ incompleto:false, nIngresosEst:0 }, cicloAbierto), 'En curso');
+  assert('D-4c: En curso con estimado de ingreso pero sin fecha_fin', mgEstadoMargenCiclo({ incompleto:false, nIngresosEst:1 }, cicloAbierto), 'En curso');
+
+  // Prioridad 3: Estimado (ingreso estimado, ciclo cerrado)
+  assert('D-4c: Estimado con nIngresosEst>0 y ciclo cerrado', mgEstadoMargenCiclo({ incompleto:false, nIngresosEst:1 }, cicloCerrado), 'Estimado');
+
+  // Alquiler estimado NO convierte en Estimado
+  assert('D-4c: alquiler estimado solo → Cerrado', mgEstadoMargenCiclo({ incompleto:false, nIngresosEst:0, nAlquilerEst:1 }, cicloCerrado), 'Cerrado');
+
+  // Prioridad 4: Cerrado (con fecha_fin, sin estimados, sin incompleto)
+  assert('D-4c: Cerrado con todo OK', mgEstadoMargenCiclo({ incompleto:false, nIngresosEst:0 }, cicloCerrado), 'Cerrado');
+
+  // Sin vals → estado del ciclo o —
+  assert('D-4c: sin vals → estado del ciclo', mgEstadoMargenCiclo(null, { estado:'En curso' }), 'En curso');
+  assert('D-4c: sin vals ni ciclo → —', mgEstadoMargenCiclo(null, null), '—');
+}
+
+console.log('\n── D-4c: estimados separados en mgArmarReporteCampania ──');
+{
+  // ciclo con ingreso estimado
+  const cicloIngEst = {
+    ciclo:{ id:'E1', cultivo:'Soja', campania:'24/25', hectareas:100, fecha_inicio:'2024-10-01', fecha_fin:'2025-05-01' },
+    lote:{ lote:'1' }, campo:'Campo A', ha:100,
+    vals:{ ingreso:2000000, costo:800000, margen:1200000, ingresoUsd:2000, costoUsd:800, margenUsd:1200,
+           incompleto:false, nEstimados:1, nIngresosEst:1, nAlquilerEst:0, origen:'calculado' },
+  };
+  // ciclo con alquiler estimado (no ingreso)
+  const cicloAlqEst = {
+    ciclo:{ id:'E2', cultivo:'Trigo', campania:'24/25', hectareas:80, fecha_inicio:'2024-06-01', fecha_fin:'2025-02-01' },
+    lote:{ lote:'2' }, campo:'Campo A', ha:80,
+    vals:{ ingreso:1200000, costo:600000, margen:600000, ingresoUsd:1200, costoUsd:600, margenUsd:600,
+           incompleto:false, nEstimados:1, nIngresosEst:0, nAlquilerEst:1, origen:'calculado' },
+  };
+  // ciclo limpio
+  const cicloLimpio = {
+    ciclo:{ id:'E3', cultivo:'Maíz', campania:'24/25', hectareas:150, fecha_inicio:'2024-11-01', fecha_fin:null },
+    lote:{ lote:'3' }, campo:'Campo B', ha:150,
+    vals:{ ingreso:3000000, costo:1200000, margen:1800000, ingresoUsd:3000, costoUsd:1200, margenUsd:1800,
+           incompleto:false, nEstimados:0, nIngresosEst:0, nAlquilerEst:0, origen:'calculado' },
+  };
+
+  const rpt = mgArmarReporteCampania([cicloIngEst, cicloAlqEst, cicloLimpio], { campania:'24/25', moneda:'ARS' });
+
+  // nIngresosEstimados: solo el ciclo con ingreso estimado
+  assert('D-4c: nIngresosEstimados = 1', rpt.meta.nIngresosEstimados, 1);
+  // nAlquilerEstimado: solo el ciclo con alquiler estimado
+  assert('D-4c: nAlquilerEstimado = 1', rpt.meta.nAlquilerEstimado, 1);
+
+  // estado de cada línea usa mgEstadoMargenCiclo
+  const lineaIngEst = rpt.lineasCiclos.find(l => l.lote === '1');
+  assert('D-4c: ciclo con ingreso estimado cerrado → estado Estimado', lineaIngEst.estado, 'Estimado');
+
+  const lineaAlqEst = rpt.lineasCiclos.find(l => l.lote === '2');
+  assert('D-4c: ciclo con solo alquiler estimado cerrado → estado Cerrado', lineaAlqEst.estado, 'Cerrado');
+
+  const lineaEnCurso = rpt.lineasCiclos.find(l => l.lote === '3');
+  assert('D-4c: ciclo sin fecha_fin → estado En curso', lineaEnCurso.estado, 'En curso');
 }
 
 // META: ninguna function mg... dentro del bloque if (typeof module...)

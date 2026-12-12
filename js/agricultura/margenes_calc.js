@@ -1322,14 +1322,14 @@ function mgArmarReporteCampania(ciclosData, opts) {
     costoUsd:   d.vals.costoUsd,
     margenUsd:  d.vals.margenUsd,
     incompleto: !!d.vals.incompleto,
-    nEstimados: d.vals.nEstimados || 0,
+    nEstimados:    d.vals.nEstimados || 0,
+    nIngresosEst:  d.vals.nIngresosEst || 0,
+    nAlquilerEst:  d.vals.nAlquilerEst || 0,
     origen:     d.vals.origen || '',
     // período de ocupación (si está disponible)
     desde:      d.ciclo.fecha_inicio || null,
     hasta:      d.ciclo.fecha_fin    || null,
-    estado:     d.vals.origen === 'guardado' ? 'Cerrado'
-                : d.vals.incompleto ? 'Incompleto'
-                : d.vals.nEstimados > 0 ? 'Estimado' : 'En curso',
+    estado:     mgEstadoMargenCiclo(d.vals, d.ciclo),
   }));
 
   // Totales por campo y general usando las funciones existentes
@@ -1362,6 +1362,8 @@ function mgArmarReporteCampania(ciclosData, opts) {
       nIncompletos: totalGeneral.nIncompletos,
       nEstimados:   totalGeneral.nEstimados,
       nEnCursoSinIngresos,
+      nIngresosEstimados:   lineasCiclos.filter(l => l.nIngresosEst > 0).length,
+      nAlquilerEstimado:    lineasCiclos.filter(l => l.nAlquilerEst > 0).length,
     },
     lineasCiclos,  // una por ciclo
     campos,        // lista de campos únicos ordenados
@@ -1370,6 +1372,19 @@ function mgArmarReporteCampania(ciclosData, opts) {
     sinVals,       // ciclos sin calcular (para el aviso)
   };
 }
+
+// Estado canónico de un ciclo para pantalla, PDF y Excel.
+// Prioridad: Incompleto > En curso > Estimado (solo ingreso) > Cerrado
+function mgEstadoMargenCiclo(vals, ciclo) {
+  if (!vals) return ciclo && ciclo.estado ? ciclo.estado : '—';
+  if (vals.incompleto) return 'Incompleto';
+  // En curso: sin fecha de fin, o con ingreso = 0 y sin cosecha confirmada
+  if (!ciclo || !ciclo.fecha_fin) return 'En curso';
+  // Estimado: alguna línea de ingreso es estimada (alquiler estimado NO cuenta)
+  if (vals.nIngresosEst > 0) return 'Estimado';
+  return 'Cerrado';
+}
+
 
 if (typeof module !== 'undefined') {
   module.exports = {
@@ -1387,6 +1402,6 @@ if (typeof module !== 'undefined') {
     mgCampaniasDePeriodo, mgSugerirAlquilerDeBoletas, mgDatosFilaAlquilerPanel,
     mgPorcentajesCiclo, mgArmarReporteCiclo,
     mgTotalesPorCampo, mgTotalGeneral,
-    mgArmarReporteCampania,
+    mgArmarReporteCampania, mgEstadoMargenCiclo,
   };
 }
