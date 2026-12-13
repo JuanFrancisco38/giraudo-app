@@ -102,6 +102,12 @@ function mgHtmlTablaReporte(rpt) {
   function tdL(s, extra) { return `<td style="padding:4px 9px;font-size:11px;border-bottom:1px solid #efefef${extra||''}">${s}</td>`; }
 
   function trLinea(l) {
+    if (l._aviso_implicito) {
+      return `<tr>
+        ${tdL(`<span style="color:#888;font-style:italic">${esc(l.concepto||'')}</span>`, ';background:#fafafa')}
+        ${tdR('—', ';background:#fafafa')}${tdR('—', ';background:#fafafa')}${tdR('—', ';background:#fafafa')}${tdR('', ';background:#fafafa')}
+      </tr>`;
+    }
     const isFalt = l.faltante || (l.monto_ars == null && !l.sugerido);
     if (isFalt) {
       return `<tr>
@@ -160,6 +166,7 @@ function mgHtmlTablaReporte(rpt) {
       // Nombre para mostrar en la franja rosada
       const rubroLabels = {
         insumos: 'INSUMOS', labores: 'LABORES PROPIAS', contratistas: 'CONTRATISTAS',
+        implantacion: 'IMPLANTACIÓN',
         alquiler: 'ALQUILER', comercial: 'COMERCIALIZACIÓN', otros: 'OTROS',
       };
       const rubroLabel = rubroLabels[s.id] || s.label.toUpperCase();
@@ -776,8 +783,9 @@ function _mgExcelHojasCiclo(rpt, _ciclo) {
         meta.ha&&l.monto_ars!=null?l.monto_ars/meta.ha:null, pctV,
         l.origen==='calculado'?'Sí':'No', l.ajustada?'Sí':'No', l.nota||'',
         l.es_estimado?'Sí':'No', l.monto_ars==null?'Sí':'No']);
-      if (l.es_estimado) { icEst[icRi] = Object.fromEntries(Array.from({length:NC_IC},(_,c)=>[c,{font:{italic:true}}])); }
-      if (l.monto_ars==null) { icEst[icRi] = Object.fromEntries(Array.from({length:NC_IC},(_,c)=>[c,{font:{color:{rgb:'CC0000'}}}])); }
+      if (l._aviso_implicito) { icEst[icRi] = Object.fromEntries(Array.from({length:NC_IC},(_,c)=>[c,{font:{italic:true,color:{rgb:'888888'}}}])); }
+      else if (l.es_estimado) { icEst[icRi] = Object.fromEntries(Array.from({length:NC_IC},(_,c)=>[c,{font:{italic:true}}])); }
+      else if (l.monto_ars==null) { icEst[icRi] = Object.fromEntries(Array.from({length:NC_IC},(_,c)=>[c,{font:{color:{rgb:'CC0000'}}}])); }
       icRi++;
     }
     if (sec.lineas.length > 1) {

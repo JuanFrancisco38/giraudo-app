@@ -2474,5 +2474,71 @@ console.log('\n── META: funciones no atrapadas en bloque Node ──');
   assert('Fix2: impl 24/25, actual 27/28 → lista = [26/27, 27/28]', JSON.stringify(campsG), JSON.stringify(['26/27', '27/28']));
 }
 
+// ── C2-1d: rubro implantacion visible, aviso no suma ni marca incompleto ───────
+{
+  console.log('\n── C2-1d: implantacion en secciones, aviso sin incompleto ──');
+  const { mgArmarReporteCiclo, mgLineaImplantacion, mgCalcularMargen } = require('../js/agricultura/margenes_calc.js');
+
+  const cicloAlf = {
+    id: 'alf1', lote_id: 'l1', cultivo: 'alfalfa',
+    campania: '26/27', campania_implantacion: '26/27',
+    vida_util_campanias: 4, hectareas: 100,
+    plurianual: true, implantacion_manual_ars: 4000000,
+  };
+
+  // Línea de implantación real: cuota = 4.000.000 / 4 = 1.000.000
+  const lineaImpl = mgLineaImplantacion({
+    campania: '26/27', campania_implantacion: '26/27',
+    vida_util_campanias: 4, costoTotalImpl: 0,
+    implantacion_manual_ars: 4000000, antesde2627: false, tcUsd: 1000,
+  });
+  assert('C2-1d: lineaImpl concepto tiene Implantación', (lineaImpl.concepto||'').includes('Implantación'), true);
+  assert('C2-1d: lineaImpl monto_ars = 1.000.000', lineaImpl.monto_ars, 1000000);
+  assert('C2-1d: lineaImpl rubro = implantacion', lineaImpl.rubro, 'implantacion');
+
+  // Aviso (impl anterior a 26/27)
+  const lineaAviso = mgLineaImplantacion({
+    campania: '26/27', campania_implantacion: '25/26',
+    vida_util_campanias: 4, costoTotalImpl: 0,
+    implantacion_manual_ars: null, antesde2627: true, tcUsd: 1000,
+  });
+  assert('C2-1d: aviso _aviso_implicito = true', lineaAviso && lineaAviso._aviso_implicito, true);
+  assert('C2-1d: aviso monto_ars = 0 (no suma)', lineaAviso && lineaAviso.monto_ars, 0);
+
+  // mgCalcularMargen: aviso no marca incompleto
+  const lineasConAviso = [
+    { tipo: 'ingreso', monto_ars: 500000, excluida: false, _aviso_implicito: false },
+    { tipo: 'costo',   monto_ars: null,   excluida: false, _aviso_implicito: true },
+  ];
+  const r1 = mgCalcularMargen(lineasConAviso, 100);
+  assert('C2-1d: aviso no marca incompleto', r1.incompleto, false);
+  assert('C2-1d: aviso no suma al costo', r1.costo, 0);
+
+  // mgArmarReporteCiclo: sección implantacion presente; suma == totalCostoArs
+  const lineasRpt = [
+    { id_ref: 'i1', tipo: 'ingreso', rubro: 'granos',       monto_ars: 500000, monto_usd: 500, origen: 'calculado', excluida: false },
+    { id_ref: 'l1', tipo: 'costo',   rubro: 'labores',       monto_ars: 100000, monto_usd: 100, origen: 'calculado', excluida: false },
+    { ...lineaImpl,  excluida: false },
+  ];
+  const rpt1 = mgArmarReporteCiclo(cicloAlf, lineasRpt, { ha: 100, tc: 1000, moneda: 'ARS', campo: 'El Paraíso', lote: '3', estado: 'Estimado', kgCosecha: 0 });
+  const secImpl = rpt1.secciones.find(s => s.id === 'implantacion');
+  assert('C2-1d: sección implantacion presente en rpt', !!secImpl, true);
+  assert('C2-1d: secImpl subtotalArs = 1.000.000', secImpl && secImpl.subtotalArs, 1000000);
+  const sumSecs = rpt1.secciones.filter(s => s.tipo === 'costo').reduce((s, x) => s + (x.subtotalArs || 0), 0);
+  assert('C2-1d: suma subtotales costo == totalCostoArs', sumSecs, rpt1.totales.totalCostoArs);
+  assert('C2-1d: totalCostoArs = labores + impl = 1.100.000', rpt1.totales.totalCostoArs, 1100000);
+
+  // Con aviso solo (impl antes 26/27): sección implantacion con 1 línea aviso; no marca incompleto
+  const lineasAviso = [
+    { id_ref: 'i1', tipo: 'ingreso', rubro: 'granos', monto_ars: 500000, monto_usd: 500, origen: 'calculado', excluida: false },
+    { ...lineaAviso, excluida: false },
+  ];
+  const rpt2 = mgArmarReporteCiclo(cicloAlf, lineasAviso, { ha: 100, tc: 1000, moneda: 'ARS', campo: 'El Paraíso', lote: '3', estado: 'Estimado', kgCosecha: 0 });
+  assert('C2-1d: aviso en sección implantacion', rpt2.secciones.some(s => s.id === 'implantacion'), true);
+  assert('C2-1d: aviso no marca rpt incompleto', rpt2.totales.incompleto, false);
+  const secAviso = rpt2.secciones.find(s => s.id === 'implantacion');
+  assert('C2-1d: secAviso subtotalArs = 0 (aviso sin monto)', secAviso && secAviso.subtotalArs, 0);
+}
+
 console.log(`\n${passed} pasados · ${failed} fallidos`);
 if (failed) process.exit(1);

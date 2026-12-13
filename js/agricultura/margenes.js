@@ -854,7 +854,7 @@ async function mgCalcularCampania() {
           ingreso, costo, margen: ingreso - costo,
           ingresoUsd, costoUsd,
           margenUsd: (ingresoUsd != null && costoUsd != null) ? ingresoUsd - costoUsd : null,
-          incompleto: activas.some(l => l.monto_ars == null),
+          incompleto: activas.some(l => !l._aviso_implicito && l.monto_ars == null),
           nEstimados: activas.filter(l => l.es_estimado).length,
           nIngresosEst: activas.filter(l => l.es_estimado && l.tipo === 'ingreso').length,
           nAlquilerEst: activas.filter(l => l.es_estimado && l.rubro === 'alquiler').length,
@@ -1809,7 +1809,9 @@ function _mgRenderMargenContenido(mc, ciclo, lote, estado, kgCosecha, sinPrecioE
   const contratistas    = lineasIdx.filter(l => l.tipo === 'costo' && (l.rubro||'').toLowerCase() === 'contratistas');
   const alquiler        = lineasIdx.filter(l => l.tipo === 'costo' && (l.rubro||'').toLowerCase() === 'alquiler');
   const comercializacion = lineasIdx.filter(l => l.tipo === 'costo' && (l.rubro||'').toLowerCase() === 'comercializacion');
-  const otrosManual     = lineasIdx.filter(l => l.tipo === 'costo' && l.origen === 'manual');
+  const implantacionUI  = lineasIdx.filter(l => l.tipo === 'costo' && (l.rubro||'').toLowerCase() === 'implantacion' && !l._aviso_implicito);
+  const avisoImplUI     = lineasIdx.find(l => l._aviso_implicito) || null;
+  const otrosManual     = lineasIdx.filter(l => l.tipo === 'costo' && l.origen === 'manual' && (l.rubro||'').toLowerCase() !== 'implantacion');
 
   // Ordenar insumos por rubro según RUBROS_INSUMO
   const rubroIdx = r => { const i = RUBROS_INSUMO.indexOf((r||'').toLowerCase()); return i >= 0 ? i : 99; };
@@ -1925,6 +1927,21 @@ function _mgRenderMargenContenido(mc, ciclo, lote, estado, kgCosecha, sinPrecioE
     rows += trSubtotal('Subtotal contratistas', sumar(contratistas), 'color:var(--bordo)', false, _pcts.subtotales['contratistas']);
   }
 
+  // — Implantación
+  if (implantacionUI.length || avisoImplUI) {
+    rows += `<tr><td colspan="${NCOLS}" style="font-size:11px;font-weight:600;padding:4px 8px 2px;color:var(--texto-suave)">Implantación</td></tr>`;
+    implantacionUI.forEach(l => { rows += trLinea(l, 'color:var(--bordo)'); });
+    if (avisoImplUI) {
+      rows += `<tr>
+        <td colspan="${NCOLS - 1}" style="padding:3px 8px;font-size:11px;color:var(--texto-suave);font-style:italic">${_esc(avisoImplUI.concepto||'')}</td>
+        <td></td>
+      </tr>`;
+    }
+    if (implantacionUI.length) {
+      rows += trSubtotal('Subtotal implantación', sumar(implantacionUI), 'color:var(--bordo)', false, _pcts.totalCosto ? sumar(implantacionUI) / _pcts.totalCosto : null);
+    }
+  }
+
   // — Alquiler
   if (alquiler.length) {
     const modoAlqUI = (_mgCicloFicha?.modo_alquiler || 'auto');
@@ -1953,7 +1970,7 @@ function _mgRenderMargenContenido(mc, ciclo, lote, estado, kgCosecha, sinPrecioE
     rows += trSubtotal('Subtotal otros', sumar(otrosManual), 'color:var(--bordo)', false, _pcts.subtotales['otros']);
   }
 
-  if (insumos.length || labores.length || contratistas.length || alquiler.length || comercializacion.length || otrosManual.length) {
+  if (insumos.length || labores.length || contratistas.length || alquiler.length || comercializacion.length || otrosManual.length || implantacionUI.length || avisoImplUI) {
     rows += trSubtotal('Total costos', costo, 'color:var(--bordo)', true, _pcts.costoSobreIngreso);
   }
 
@@ -2192,7 +2209,7 @@ async function mgGuardarMargen() {
     margen_usd:  tcUsd ? margen  / tcUsd : null,
     margen_ha_usd: tcUsd ? margenHa / tcUsd : null,
     tc_usd:     tcUsd,
-    incompleto: _mgMargenLineas.some(l => !l.excluida && l.monto_ars == null),
+    incompleto: _mgMargenLineas.some(l => !l.excluida && !l._aviso_implicito && l.monto_ars == null),
     estado:     'borrador',
   };
 

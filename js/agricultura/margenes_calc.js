@@ -501,7 +501,7 @@ function mgLineaImplantacion(opts) {
 function mgCalcularMargen(lineas, hectareas) {
   let ingreso = 0, costo = 0, incompleto = false;
   (lineas || []).forEach(l => {
-    if (l.excluida) return;
+    if (l.excluida || l._aviso_implicito) return;
     if (l.monto_ars == null) { incompleto = true; return; }
     if (l.tipo === 'ingreso') ingreso += l.monto_ars;
     if (l.tipo === 'costo')  costo  += l.monto_ars;
@@ -1348,7 +1348,7 @@ function mgArmarReporteCiclo(ciclo, lineas, opts) {
   // Separar líneas
   const todas         = lineas || [];
   const activas       = todas.filter(l => !l.excluida && !l.tercero);
-  const faltantes     = activas.filter(l => l.faltante || (l.monto_ars == null && !l.sugerido));
+  const faltantes     = activas.filter(l => !l._aviso_implicito && (l.faltante || (l.monto_ars == null && !l.sugerido)));
   const conMonto      = activas.filter(l => l.monto_ars != null);
 
   // Función de agrupación idéntica a la UI
@@ -1360,7 +1360,8 @@ function mgArmarReporteCiclo(ciclo, lineas, opts) {
   const esContratistas = r => (r||'').toLowerCase() === 'contratistas';
   const esAlquiler     = r => (r||'').toLowerCase() === 'alquiler';
   const esComercial    = r => (r||'').toLowerCase() === 'comercializacion';
-  const esOtroManual   = l => l.tipo === 'costo' && l.origen === 'manual';
+  const esImplantacion = r => (r||'').toLowerCase() === 'implantacion';
+  const esOtroManual   = l => l.tipo === 'costo' && l.origen === 'manual' && !esImplantacion(l.rubro);
 
   const ingresos       = activas.filter(l => l.tipo === 'ingreso');
   const insumosL       = activas.filter(l => l.tipo === 'costo' && esRubroInsumo(l.rubro) && l.origen !== 'manual');
@@ -1368,6 +1369,7 @@ function mgArmarReporteCiclo(ciclo, lineas, opts) {
   const contratistasL  = activas.filter(l => l.tipo === 'costo' && esContratistas(l.rubro));
   const alquilerL      = activas.filter(l => l.tipo === 'costo' && esAlquiler(l.rubro));
   const comercialL     = activas.filter(l => l.tipo === 'costo' && esComercial(l.rubro));
+  const implantacionL  = activas.filter(l => l.tipo === 'costo' && esImplantacion(l.rubro));
   const otrosL         = activas.filter(l => esOtroManual(l));
 
   // Totales usando monto_usd de cada línea (como la pantalla)
@@ -1408,6 +1410,7 @@ function mgArmarReporteCiclo(ciclo, lineas, opts) {
     seccion('insumos',       'Insumos',         'costo',   insumosL),
     seccion('labores',       'Labores propias', 'costo',   laboresL),
     seccion('contratistas',  'Contratistas',    'costo',   contratistasL),
+    seccion('implantacion',  'Implantación',    'costo',   implantacionL),
     seccion('alquiler',      'Alquiler',        'costo',   alquilerL),
     seccion('comercial',     'Comercialización','costo',   comercialL),
     seccion('otros',         'Otros',           'costo',   otrosL),
