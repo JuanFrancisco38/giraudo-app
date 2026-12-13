@@ -2289,5 +2289,101 @@ console.log('\n── META: funciones no atrapadas en bloque Node ──');
   assert('META: ninguna function mg dentro del bloque guard', fnInGuard, null);
 }
 
+// ── C2-1b: integración mgLineaImplantacion + mgCalcularLineasCiclo ─────────────
+{
+  console.log('\n── C2-1b: integración plurianual ──');
+  const {
+    mgTrabajosImplantacion, mgCostoTotalImplantacion,
+    mgCostoImplantacionPorCampania, mgLineaImplantacion,
+  } = require('../js/agricultura/margenes_calc.js');
+
+  // Escenario: alfalfa implantada en 26/27, vida_util=4, 100ha,
+  // implantacion_manual_ars=4_000_000 (sin labores registradas de implantación todavía)
+
+  const cicloAlf = {
+    id: 'calf1', lote_id: 'L1', cultivo: 'alfalfa', campania: '26/27',
+    hectareas: 100, plurianual: true, vida_util_campanias: 4,
+    campania_implantacion: '26/27', implantacion_manual_ars: 4_000_000,
+    fecha_inicio: '2026-09-01', fecha_fin: null,
+  };
+
+  const tarifas = [{ tipo: 'Siembra', tarifa_ha: 10000 }, { tipo: 'Corte', tarifa_ha: 5000 }];
+
+  // Contratista helper: genera trabajo con contratista (genera línea de costo)
+  const conCont = (id, campania, tipo, costo) => ({
+    id, lote_id: 'L1', cultivo: 'alfalfa', campania,
+    tipo_labor: tipo, hectareas: 100, fecha: campania >= '27' ? '2027-11-01' : '2026-12-01',
+    trabajo_maquinaria: [],
+    trabajo_contratista: [{ costo, partes: { nombre: 'Cont SA' } }],
+    trabajo_insumos: [],
+  });
+  // Trabajos: siembra en 26/27 (implantación), corte en 26/27 (mantenimiento), corte en 27/28
+  const trabajos = [
+    conCont('t1', '26/27', 'siembra', 500000),
+    conCont('t2', '26/27', 'corte', 80000),
+    conCont('t3', '27/28', 'corte', 90000),
+  ];
+
+  // mgTrabajosImplantacion: solo t1 (siembra), excluye t2 (corte=mantenimiento)
+  const impl = mgTrabajosImplantacion(trabajos, '26/27');
+  assert('C2-1b: trabajosImpl contiene siembra', impl.map(t => t.id), ['t1']);
+  assert('C2-1b: trabajosImpl excluye corte', impl.some(t => t.id === 't2'), false);
+
+  // mgLineaImplantacion campaña 26/27: cuota = 4_000_000/4 = 1_000_000
+  const linea2627 = mgLineaImplantacion({
+    campania: '26/27', campania_implantacion: '26/27',
+    vida_util_campanias: 4, costoTotalImpl: 0,
+    implantacion_manual_ars: 4_000_000, antesde2627: false, tcUsd: 1000,
+  });
+  assert('C2-1b: línea impl 26/27 concepto', linea2627 && linea2627.concepto, 'Implantación (1/4)');
+  assertCerca('C2-1b: línea impl 26/27 monto', linea2627.monto_ars, 1_000_000, 1);
+
+  // mgLineaImplantacion campaña 27/28: misma cuota
+  const linea2728 = mgLineaImplantacion({
+    campania: '27/28', campania_implantacion: '26/27',
+    vida_util_campanias: 4, costoTotalImpl: 0,
+    implantacion_manual_ars: 4_000_000, antesde2627: false, tcUsd: 1000,
+  });
+  assertCerca('C2-1b: línea impl 27/28 monto', linea2728.monto_ars, 1_000_000, 1);
+
+  // mgLineaImplantacion campaña 30/31 (fuera de vida útil): sinLinea → null
+  const lineaFuera = mgLineaImplantacion({
+    campania: '30/31', campania_implantacion: '26/27',
+    vida_util_campanias: 4, costoTotalImpl: 0,
+    implantacion_manual_ars: 4_000_000, antesde2627: false, tcUsd: 1000,
+  });
+  assert('C2-1b: línea impl fuera de vida null', lineaFuera, null);
+
+  // mgCalcularLineasCiclo 26/27: trabajos de 26/27 sin los de implantación
+  // (en la ficha los trabajosImpl se excluyen antes de llamar a mgCalcularLineasCiclo)
+  const implIds = new Set(mgTrabajosImplantacion(trabajos, '26/27').map(t => t.id));
+  const trabajos2627SinImpl = trabajos.filter(
+    t => mgNormalizarCampania(t.campania) === '26/27' && !implIds.has(t.id)
+  );
+  const { lineas: lineas2627 } = mgCalcularLineasCiclo(
+    { ...cicloAlf, campania: '26/27' },
+    trabajos2627SinImpl, [], [], tarifas,
+    { tcUsd: 1000, modoAlquiler: 'manual' }
+  );
+  // Solo debería tener el corte (t2), no la siembra
+  const tiposLineas2627 = lineas2627.filter(l => l.tipo === 'costo').map(l => l.concepto);
+  assert('C2-1b: 26/27 no tiene Siembra en líneas normales',
+    tiposLineas2627.some(c => c.toLowerCase().includes('siembra')), false);
+  assert('C2-1b: 26/27 tiene el corte (t2)', tiposLineas2627.length >= 1, true);
+
+  // mgCalcularLineasCiclo 27/28: solo el corte de 27/28, NO trabajos de 26/27
+  const trabajos2728 = trabajos.filter(
+    t => mgNormalizarCampania(t.campania) === '27/28'
+  );
+  const { lineas: lineas2728 } = mgCalcularLineasCiclo(
+    { ...cicloAlf, campania: '27/28' },
+    trabajos2728, [], [], tarifas,
+    { tcUsd: 1000, modoAlquiler: 'manual' }
+  );
+  const costos2728 = lineas2728.filter(l => l.tipo === 'costo');
+  assert('C2-1b: 27/28 tiene exactamente 1 línea de costo (t3)', costos2728.length, 1);
+  assertCerca('C2-1b: 27/28 monto = costo del corte', costos2728[0]?.monto_ars, 90000, 1);
+}
+
 console.log(`\n${passed} pasados · ${failed} fallidos`);
 if (failed) process.exit(1);
