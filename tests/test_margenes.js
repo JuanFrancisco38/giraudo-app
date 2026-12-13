@@ -2081,6 +2081,64 @@ console.log('\n── D-5: _mgExcelHojasCampania ──');
 }
 
 
+
+// ── D-5d: anchos de columna ≥ largo del encabezado + 2 ──────────────────────
+console.log('\n── D-5d: anchos de columna ──');
+{
+  const cicloTest = { id:'C1', cultivo:'Soja', campania:'24/25', hectareas:100, fecha_inicio:'2026-01-01', fecha_fin:'2026-05-01' };
+  const lineas = [
+    { id_ref:'i1', tipo:'ingreso', rubro:'ingresos', concepto:'Soja', monto_ars:2000000, monto_usd:2000, cantidad:null, unidad:'kg', precio_unitario:null, es_estimado:false, faltante:false, ajustada:false, origen:'calculado', nota:'' },
+    { id_ref:'c1', tipo:'costo', rubro:'insumos', concepto:'Semilla', monto_ars:500000, monto_usd:500, cantidad:null, unidad:'kg', precio_unitario:null, es_estimado:false, faltante:false, ajustada:false, origen:'calculado', nota:'' },
+  ];
+  const rptC = mgArmarReporteCiclo(cicloTest, lineas, { ha:100, tc:1000, moneda:'ARS', campo:'Azcona', lote:'6', desde:'2026-01-01', hasta:'2026-05-01', estado:'Cerrado' });
+  const hojasCiclo = _mgExcelHojasCiclo(rptC, cicloTest);
+
+  // Para cada hoja con encabezado en fila 2, verificar wch[i] >= header[i].length + 2
+  for (const hoja of hojasCiclo) {
+    const cab = hoja.filas[2];
+    if (!cab || !hoja.config.anchos) continue;
+    cab.forEach((h, i) => {
+      const wch = hoja.config.anchos[i] && hoja.config.anchos[i].wch;
+      if (h && wch != null) {
+        assert('D-5d: ' + hoja.nombre + ' col ' + i + ' "' + h + '" wch>=len+2', wch >= h.length + 2, true);
+      }
+    });
+  }
+
+  const dataC = [
+    { ciclo:{id:'C1',cultivo:'Soja',campania:'24/25',hectareas:100,fecha_inicio:'2026-01-01',fecha_fin:'2026-05-01'},
+      lote:{lote:'1'}, campo:'Azcona', ha:100,
+      vals:{ingreso:2000000,costo:800000,margen:1200000,ingresoUsd:2000,costoUsd:800,margenUsd:1200,incompleto:false,nEstimados:0,nIngresosEst:0,nAlquilerEst:0,origen:'calculado'} },
+  ];
+  const rptCamp = mgArmarReporteCampania(dataC, { campania:'24/25', moneda:'ARS', tc:1000 });
+  const hojasCamp = _mgExcelHojasCampania(rptCamp);
+
+  for (const hoja of hojasCamp) {
+    const cab = hoja.filas[2];
+    if (!cab || !hoja.config || !hoja.config.anchos) continue;
+    cab.forEach((h, i) => {
+      const wch = hoja.config.anchos[i] && hoja.config.anchos[i].wch;
+      if (h && wch != null) {
+        assert('D-5d: ' + hoja.nombre + ' col ' + i + ' "' + h + '" wch>=len+2', wch >= h.length + 2, true);
+      }
+    });
+  }
+
+  // Verificar que "Margen % s/ingreso" aparece en hojas de campo y detalle
+  const detHoja = hojasCamp.find(h => h.nombre === 'Detalle');
+  assert('D-5d: Detalle tiene "Margen % s/ingreso"', detHoja && detHoja.filas[2].includes('Margen % s/ingreso'), true);
+  const campoHoja = hojasCamp.find(h => h.nombre === 'Azcona');
+  assert('D-5d: Azcona tiene "Margen % s/ingreso"', campoHoja && campoHoja.filas[2].includes('Margen % s/ingreso'), true);
+
+  // Verificar merge en fila TOTAL de campo (A:B)
+  if (campoHoja && campoHoja.config.merges) {
+    const totalMerge = campoHoja.config.merges.find(m => m.s.r > 0);
+    assert('D-5d: merge A:B en fila TOTAL de Azcona existe', !!totalMerge, true);
+    assert('D-5d: merge TOTAL en fila última', totalMerge && totalMerge.s.r, campoHoja.filas.length - 1);
+    assert('D-5d: merge TOTAL cubre col 0 a 1', totalMerge && totalMerge.e.c, 1);
+  }
+}
+
 // META: ninguna function mg... dentro del bloque if (typeof module...)
 console.log('\n── META: funciones no atrapadas en bloque Node ──');
 {

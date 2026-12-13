@@ -777,7 +777,7 @@ function _mgExcelHojasCiclo(rpt, _ciclo) {
     nombre: 'Ingresos y costos',
     filas: icFilas,
     config: {
-      anchos: [{wch:18},{wch:36},{wch:10},{wch:10},{wch:14},{wch:14},{wch:12},{wch:10},{wch:12},{wch:9},{wch:9},{wch:9},{wch:20},{wch:9},{wch:9}],
+      anchos: [{wch:18},{wch:36},{wch:11},{wch:10},{wch:15},{wch:14},{wch:12},{wch:10},{wch:12},{wch:10},{wch:12},{wch:11},{wch:20},{wch:11},{wch:11}],
       formats: ['','',FMT_NUM,'',FMT_NUM,FMT_ARS,FMT_USD,FMT_ARS,FMT_ARS,FMT_PCT,'','','','',''],
       estilos: icEst,
       autofilterRow: 2,
@@ -793,7 +793,7 @@ function _mgExcelHojasCiclo(rpt, _ciclo) {
   const labHoja = {
     nombre: 'Labores', filas: labFilas,
     config: {
-      anchos: [{wch:36},{wch:9},{wch:9},{wch:14},{wch:14},{wch:12},{wch:12},{wch:24}],
+      anchos: [{wch:36},{wch:10},{wch:9},{wch:16},{wch:14},{wch:12},{wch:12},{wch:24}],
       formats: ['',FMT_NUM,FMT_NUM,FMT_ARS,FMT_ARS,FMT_USD,FMT_ARS,''],
       estilos: { 0: _XL.cTitulo(NC_LAB), 2: _XL.cHdr(NC_LAB) },
       autofilterRow: 2,
@@ -809,7 +809,7 @@ function _mgExcelHojasCiclo(rpt, _ciclo) {
   const insHoja = {
     nombre: 'Insumos', filas: insFilas,
     config: {
-      anchos: [{wch:36},{wch:16},{wch:10},{wch:10},{wch:14},{wch:14},{wch:12},{wch:24}],
+      anchos: [{wch:36},{wch:16},{wch:11},{wch:10},{wch:15},{wch:14},{wch:12},{wch:24}],
       formats: ['','',FMT_NUM,'',FMT_ARS,FMT_ARS,FMT_USD,''],
       estilos: { 0: _XL.cTitulo(NC_INS), 2: _XL.cHdr(NC_INS) },
       autofilterRow: 2,
@@ -876,7 +876,7 @@ function _mgExcelHojasCampania(rpt) {
   };
 
   // ── Una hoja por campo ────────────────────────────────────────────────────
-  const CAB_C = ['Lote','Cultivo','ha','Ingresos ARS','Costos ARS','Margen ARS','Margen USD','Margen %','Margen/ha ARS','Estado','Desde','Hasta'];
+  const CAB_C = ['Lote','Cultivo','ha','Ingresos ARS','Costos ARS','Margen ARS','Margen USD','Margen % s/ingreso','Margen/ha ARS','Estado','Desde','Hasta'];
   const NC_C = CAB_C.length;
 
   const campoHojas = campos.map(campo => {
@@ -897,24 +897,32 @@ function _mgExcelHojasCampania(rpt) {
     if (totC) {
       const pctTC = totC.ingreso?totC.margen/totC.ingreso:null;
       filas.push(['TOTAL '+campo.toUpperCase(),'',totC.ha,totC.ingreso,totC.costo,totC.margen,totC.margenUsd,pctTC,totC.ha&&totC.margen!=null?totC.margen/totC.ha:null,'','','']);
-      est[ri] = _XL.cMargen(NC_C);
+      est[ri] = { ...est[ri], ..._XL.cMargen(NC_C) };
+      // combine margen style with numFmt for value columns
+      if (totC.ingreso != null)   est[ri][3] = { ..._XL.cMargen(NC_C)[3], numFmt: FMT_ARS };
+      if (totC.margen  != null)   est[ri][5] = { ..._XL.cMargen(NC_C)[5], numFmt: FMT_ARS };
+      if (totC.margenUsd != null) est[ri][6] = { ..._XL.cMargen(NC_C)[6], numFmt: FMT_USD };
+      const totalRowIdx = ri;
+      ri++;
     }
+    const campoMerges = [{ s:{r:0,c:0}, e:{r:0,c:NC_C-1} }];
+    if (totC) campoMerges.push({ s:{r:filas.length-1,c:0}, e:{r:filas.length-1,c:1} });
     return {
       nombre: campo.slice(0,31), filas,
       config: {
-        anchos: [{wch:10},{wch:14},{wch:9},{wch:14},{wch:14},{wch:14},{wch:12},{wch:9},{wch:14},{wch:12},{wch:12},{wch:12}],
+        anchos: [{wch:10},{wch:14},{wch:9},{wch:15},{wch:14},{wch:14},{wch:13},{wch:21},{wch:16},{wch:12},{wch:12},{wch:12}],
         formats: ['','',FMT_HA,FMT_ARS,FMT_ARS,FMT_ARS,FMT_USD,FMT_PCT,FMT_ARS,'','',''],
         estilos: { ...est, ...Object.fromEntries(
           filas.map((_,r)=>[r,{10:{numFmt:FMT_FECH},11:{numFmt:FMT_FECH}}]).filter((_,r)=>r>=3&&_[1]&&filas[r][10]!=null)
         )},
         autofilterRow: 2,
-        merges: [{ s:{r:0,c:0}, e:{r:0,c:NC_C-1} }],
+        merges: campoMerges,
       },
     };
   });
 
   // ── Hoja Detalle ──────────────────────────────────────────────────────────
-  const CAB_D = ['Campo','Lote','Cultivo','Campaña','Estado','ha','Ingresos ARS','Costos ARS','Margen ARS','Ingresos USD','Costos USD','Margen USD','Margen %','Margen/ha ARS','Incompleto','Estimados'];
+  const CAB_D = ['Campo','Lote','Cultivo','Campaña','Estado','ha','Ingresos ARS','Costos ARS','Margen ARS','Ingresos USD','Costos USD','Margen USD','Margen % s/ingreso','Margen/ha ARS','Incompleto','Estimados'];
   const NC_D = CAB_D.length;
   const detFilas = [[tituloBase+' \u2014 Detalle'],[],CAB_D];
   const detEst = { 0: _XL.cTitulo(NC_D), 2: _XL.cHdr(NC_D) };
@@ -932,7 +940,7 @@ function _mgExcelHojasCampania(rpt) {
   const detHoja = {
     nombre: 'Detalle', filas: detFilas,
     config: {
-      anchos: [{wch:20},{wch:10},{wch:14},{wch:10},{wch:12},{wch:9},{wch:14},{wch:14},{wch:14},{wch:12},{wch:12},{wch:12},{wch:9},{wch:14},{wch:10},{wch:9}],
+      anchos: [{wch:20},{wch:10},{wch:14},{wch:10},{wch:12},{wch:9},{wch:15},{wch:14},{wch:14},{wch:15},{wch:13},{wch:13},{wch:21},{wch:16},{wch:13},{wch:12}],
       formats: ['','','','','',FMT_HA,FMT_ARS,FMT_ARS,FMT_ARS,FMT_USD,FMT_USD,FMT_USD,FMT_PCT,FMT_ARS,'',''],
       estilos: detEst,
       autofilterRow: 2,
