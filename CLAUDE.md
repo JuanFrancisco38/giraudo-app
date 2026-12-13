@@ -45,6 +45,17 @@
   Cualquier nombre que aparezca sin `//` debe estar definido en algún otro `js/*.js`.
   La función de toast es `toast(msg, color)` — **nunca** `showToast`.
 
+## Tests
+
+```
+npm install          # solo la primera vez (instala xlsx-js-style como devDependency)
+npm test             # corre test_margenes.js y test_alquileres.js
+```
+
+- `tests/test_margenes.js` incluye tests de workbook real que requieren `xlsx-js-style`.
+  Sin `npm install`, esos tests se saltean con un aviso ⚠ y el resto corre igual.
+- Correr siempre antes de pushear.
+
 ## Permisos de pantallas
 - Toda sección nueva se agrega a `SECCION_MODULO` en `js/auth.js`.
   Si no está en el mapa, queda visible solo para admin.

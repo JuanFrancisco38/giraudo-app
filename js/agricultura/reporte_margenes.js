@@ -705,7 +705,14 @@ function _mgExcelHojasCiclo(rpt, _ciclo) {
   resRows.forEach((r, ri) => {
     if (r.hdr === 'title')  { resEst[ri] = _XL.cTitulo(NC_RES); return; }
     if (r.hdr === 'sub')    { resEst[ri] = _XL.cHdr(NC_RES); return; }
-    if (r.hdr === 'margen') { resEst[ri] = _XL.cMargen(NC_RES); return; }
+    if (r.hdr === 'margen') {
+      // Combinar estilo bordó con numFmt para que las celdas de valor tengan formato y color
+      const base = _XL.cMargen(NC_RES);
+      resEst[ri] = { ...base };
+      if (r.fmtB && r.v1 != null && typeof r.v1 === 'number') resEst[ri][1] = { ...base[1], numFmt: r.fmtB };
+      if (r.fmtC && r.v2 != null && typeof r.v2 === 'number') resEst[ri][2] = { ...base[2], numFmt: r.fmtC };
+      return;
+    }
     if (r.fmtB && r.v1 != null && typeof r.v1 === 'number') {
       if (!resEst[ri]) resEst[ri] = {};
       resEst[ri][1] = { numFmt: r.fmtB };
@@ -849,7 +856,13 @@ function _mgExcelHojasCampania(rpt) {
   resRows.forEach((r, ri) => {
     if (r.hdr === 'title')  { resEst[ri] = _XL.cTitulo(NC_RES); return; }
     if (r.hdr === 'sub')    { resEst[ri] = _XL.cHdr(NC_RES); return; }
-    if (r.hdr === 'margen') { resEst[ri] = _XL.cMargen(NC_RES); return; }
+    if (r.hdr === 'margen') {
+      const base = _XL.cMargen(NC_RES);
+      resEst[ri] = { ...base };
+      if (r.fmtB && r.v1 != null && typeof r.v1 === 'number') resEst[ri][1] = { ...base[1], numFmt: r.fmtB };
+      if (r.fmtC && r.v2 != null && typeof r.v2 === 'number') resEst[ri][2] = { ...base[2], numFmt: r.fmtC };
+      return;
+    }
     if (r.fmtB && r.v1 != null && typeof r.v1 === 'number') { if(!resEst[ri]) resEst[ri]={}; resEst[ri][1]={numFmt:r.fmtB}; }
     if (r.fmtC && r.v2 != null && typeof r.v2 === 'number') { if(!resEst[ri]) resEst[ri]={}; resEst[ri][2]={numFmt:r.fmtC}; }
   });

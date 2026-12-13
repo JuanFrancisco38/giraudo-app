@@ -1,0 +1,10 @@
+{
+  "name": "giraudo-app-tests",
+  "private": true,
+  "scripts": {
+    "test": "node tests/test_margenes.js && node tests/test_alquileres.js"
+  },
+  "devDependencies": {
+    "xlsx-js-style": "1.2.0"
+  }
+}

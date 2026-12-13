@@ -1845,10 +1845,10 @@ console.log('\n── D-4c: estimados separados en mgArmarReporteCampania ──
 
 // ── D-5: Excel hojas ciclo y campaña ─────────────────────────────────────────
 const { _isoToSerial } = require('../js/agricultura/reporte_margenes.js');
-const XLSX_TEST = require('xlsx-js-style');
+let XLSX_TEST = null;
+try { XLSX_TEST = require('xlsx-js-style'); } catch(e) { /* skip workbook tests si no está instalado */ }
 
-// Helpers para tests de workbook real
-function mkWb(hojas) {
+function mkWbTest(hojas) {
   const wb = XLSX_TEST.utils.book_new();
   hojas.forEach(({ nombre, filas, config }) => {
     const ws = XLSX_TEST.utils.aoa_to_sheet(filas);
@@ -1897,13 +1897,13 @@ console.log('\n── D-5: _isoToSerial ──');
 console.log('\n── D-5: _mgExcelHojasCiclo ──');
 {
   const cicloTest = { id:'C1', cultivo:'Soja', campania:'24/25', hectareas:100, fecha_inicio:'2026-01-01', fecha_fin:'2026-05-01', lote_id:'L1' };
-  function mkL(tipo, rubro, monto_ars, monto_usd) {
-    return { id_ref: rubro+'1', tipo, rubro, concepto: rubro+' test', monto_ars, monto_usd, cantidad:null, unidad:'kg', precio_unitario:null, es_estimado:false, faltante: monto_ars==null, ajustada:false, origen:'calculado', nota:'' };
+  function mkL(id_ref, tipo, rubro, monto_ars, monto_usd) {
+    return { id_ref, tipo, rubro, concepto: rubro+' test', monto_ars, monto_usd, cantidad:null, unidad:'kg', precio_unitario:null, es_estimado:false, faltante:monto_ars==null, ajustada:false, origen:'calculado', nota:'' };
   }
   const lineas = [
-    mkL('ingreso','ingresos', 2000000, 2000),
-    mkL('costo','insumos', 500000, 500),
-    mkL('costo','labores', 300000, 300),
+    mkL('i1','ingreso','ingresos',2000000,2000),
+    mkL('c1','costo','insumos',500000,500),
+    mkL('c2','costo','labores',300000,300),
   ];
   const rpt = mgArmarReporteCiclo(cicloTest, lineas, { ha:100, tc:1000, moneda:'ARS', campo:'Azcona', lote:'6', desde:'2026-01-01', hasta:'2026-05-01', estado:'Cerrado', kgCosecha:300000 });
   const hojas = _mgExcelHojasCiclo(rpt, cicloTest);
@@ -1911,85 +1911,86 @@ console.log('\n── D-5: _mgExcelHojasCiclo ──');
   assert('D-5: 4 hojas en ciclo', hojas.length, 4);
   assert('D-5: primera hoja es Resumen', hojas[0].nombre, 'Resumen');
 
-  // Generar workbook real
-  const wb = mkWb(hojas);
+  if (!XLSX_TEST) {
+    console.log('  ⚠ SKIP workbook tests ciclo (xlsx-js-style no instalado — correr npm install)');
+  } else {
+    const wb = mkWbTest(hojas);
+    const wsIC = wb.Sheets['Ingresos y costos'];
+    const wsRes = wb.Sheets['Resumen'];
 
-  // (a) montos ARS tienen z '$ #,##0' en TODAS las filas de datos (hoja IC, col 5)
-  const wsIC = wb.Sheets['Ingresos y costos'];
-  // Fila 3 es primera de datos (ri=3), col 5 = ARS
-  const arsCell = wsIC[XLSX_TEST.utils.encode_cell({r:4,c:5})]; // r:3 es fila de sección, r:4 es primer dato
-  assert('D-5: (a) monto ARS tiene z $ #,##0', arsCell && arsCell.z, '$ #,##0');
-  assert('D-5: (a) monto ARS es número', arsCell && arsCell.t, 'n');
-  // Verifica que NO es solo col A: col 0 (sección) NO tiene z $ #,##0
-  const secCell = wsIC[XLSX_TEST.utils.encode_cell({r:3,c:0})]; // sección en r:3 col 0
-  assert('D-5: (a) texto de sección no tiene z $ #,##0', !secCell || secCell.z !== '$ #,##0', true);
+    // (a) montos ARS tienen z '$ #,##0' en fila de datos, no en filas de sección
+    const arsCell = wsIC[XLSX_TEST.utils.encode_cell({r:4,c:5})];
+    assert('D-5: (a) monto ARS tiene z $ #,##0', arsCell && arsCell.z, '$ #,##0');
+    assert('D-5: (a) monto ARS es número', arsCell && arsCell.t, 'n');
+    const secCell = wsIC[XLSX_TEST.utils.encode_cell({r:3,c:0})];
+    assert('D-5: (a) texto de sección sin z', !secCell || secCell.z !== '$ #,##0', true);
 
-  // (b) autofilter ref empieza en fila del encabezado (ri=2) y abarca todas las columnas
-  const afIC = wsIC['!autofilter'];
-  assert('D-5: (b) autofilter existe en hoja IC', !!afIC, true);
-  const afDecoded = XLSX_TEST.utils.decode_range(afIC.ref);
-  assert('D-5: (b) autofilter empieza en fila 2', afDecoded.s.r, 2);
-  assert('D-5: (b) autofilter empieza en col 0', afDecoded.s.c, 0);
-  assert('D-5: (b) autofilter abarca 15 cols', afDecoded.e.c, 14);
+    // (b) autofilter ref empieza en fila del encabezado (ri=2) y abarca todas las columnas
+    const afIC = wsIC['!autofilter'];
+    assert('D-5: (b) autofilter existe', !!afIC, true);
+    const afDec = XLSX_TEST.utils.decode_range(afIC.ref);
+    assert('D-5: (b) autofilter empieza en fila 2', afDec.s.r, 2);
+    assert('D-5: (b) autofilter empieza en col 0', afDec.s.c, 0);
+    assert('D-5: (b) autofilter abarca 15 cols', afDec.e.c, 14);
 
-  // (c) fecha en Resumen = serial 46081 con z dd/mm/yyyy
-  const wsRes = wb.Sheets['Resumen'];
-  // Buscar fila con 'Período desde' en col A
-  let fechaCell = null;
-  for (let ri = 0; ri < 40; ri++) {
-    const a = wsRes[XLSX_TEST.utils.encode_cell({r:ri,c:0})];
-    if (a && a.v === 'Período desde') {
-      fechaCell = wsRes[XLSX_TEST.utils.encode_cell({r:ri,c:1})];
-      break;
+    // (c) fecha en Resumen = serial correcto con z dd/mm/yyyy
+    let fechaCell = null;
+    for (let ri = 0; ri < 40; ri++) {
+      const a = wsRes[XLSX_TEST.utils.encode_cell({r:ri,c:0})];
+      if (a && a.v === 'Período desde') { fechaCell = wsRes[XLSX_TEST.utils.encode_cell({r:ri,c:1})]; break; }
     }
-  }
-  assert('D-5: (c) celda Período desde encontrada', !!fechaCell, true);
-  assert('D-5: (c) Período desde es serial 46022', fechaCell && fechaCell.v, _isoToSerial('2026-01-01'));
-  assert('D-5: (c) Período desde z = dd/mm/yyyy', fechaCell && fechaCell.z, 'dd/mm/yyyy');
+    assert('D-5: (c) Período desde encontrado', !!fechaCell, true);
+    assert('D-5: (c) Período desde serial == _isoToSerial(2026-01-01)', fechaCell && fechaCell.v, _isoToSerial('2026-01-01'));
+    assert('D-5: (c) Período desde z = dd/mm/yyyy', fechaCell && fechaCell.z, 'dd/mm/yyyy');
 
-  // (d) ninguna celda de texto tiene z
-  let textConZ = false;
-  for (const key of Object.keys(wsIC)) {
-    if (key.startsWith('!')) continue;
-    const cell = wsIC[key];
-    if (cell && cell.t === 's' && cell.z) { textConZ = true; break; }
-  }
-  assert('D-5: (d) ningún texto tiene z en hoja IC', textConZ, false);
-
-  // (e) % Margen / Ingreso en Resumen tiene z 0.0%
-  let pctCell = null;
-  for (let ri = 0; ri < 40; ri++) {
-    const a = wsRes[XLSX_TEST.utils.encode_cell({r:ri,c:0})];
-    if (a && a.v === '% Margen / Ingreso') {
-      pctCell = wsRes[XLSX_TEST.utils.encode_cell({r:ri,c:1})];
-      break;
+    // (d) ninguna celda de texto tiene z en hoja IC
+    let textConZ = false;
+    for (const key of Object.keys(wsIC)) {
+      if (key.startsWith('!')) continue;
+      if (wsIC[key] && wsIC[key].t === 's' && wsIC[key].z) { textConZ = true; break; }
     }
-  }
-  assert('D-5: (e) celda % Margen / Ingreso encontrada', !!pctCell, true);
-  assert('D-5: (e) % Margen / Ingreso z = 0.0%', pctCell && pctCell.z, '0.0%');
+    assert('D-5: (d) ningún texto con z en hoja IC', textConZ, false);
 
-  // (f) merge existe en fila 0 de cada hoja
-  for (const hoja of hojas) {
-    const ws = wb.Sheets[hoja.nombre];
-    assert('D-5: (f) !merges existe en hoja ' + hoja.nombre, !!ws['!merges'] && ws['!merges'].length > 0, true);
-    const m = ws['!merges'][0];
-    assert('D-5: (f) merge en fila 0 de ' + hoja.nombre, m && m.s.r, 0);
-  }
-
-  // Totales: MARGEN BRUTO en hoja IC == rpt.totales.margenArs
-  let mrg = null;
-  for (let ri = 0; ri < 50; ri++) {
-    const a = wsIC[XLSX_TEST.utils.encode_cell({r:ri,c:0})];
-    if (a && a.v === 'MARGEN BRUTO') {
-      mrg = wsIC[XLSX_TEST.utils.encode_cell({r:ri,c:5})];
-      break;
+    // (e) % Margen / Ingreso en Resumen tiene z 0.0%
+    let pctCell = null;
+    for (let ri = 0; ri < 40; ri++) {
+      const a = wsRes[XLSX_TEST.utils.encode_cell({r:ri,c:0})];
+      if (a && a.v === '% Margen / Ingreso') { pctCell = wsRes[XLSX_TEST.utils.encode_cell({r:ri,c:1})]; break; }
     }
-  }
-  assert('D-5: margen bruto en workbook == rpt.totales.margenArs', mrg && mrg.v, rpt.totales.margenArs);
+    assert('D-5: (e) % Margen / Ingreso z = 0.0%', pctCell && pctCell.z, '0.0%');
 
-  // USD format: col 6 debe ser '"US$" #,##0' en fila de datos
-  const usdCell = wsIC[XLSX_TEST.utils.encode_cell({r:4,c:6})]; // r:3 es sección
-  assert('D-5: USD format correcto con comillas', usdCell && usdCell.z, '"US$" #,##0');
+    // (f) merge en fila 0 de cada hoja
+    for (const hoja of hojas) {
+      const ws = wb.Sheets[hoja.nombre];
+      assert('D-5: (f) merge fila 0 en ' + hoja.nombre, ws && ws['!merges'] && ws['!merges'][0] && ws['!merges'][0].s.r, 0);
+    }
+
+    // Totales: MARGEN BRUTO en hoja IC == rpt.totales.margenArs
+    let mrgV = null;
+    for (let ri = 0; ri < 50; ri++) {
+      const a = wsIC[XLSX_TEST.utils.encode_cell({r:ri,c:0})];
+      if (a && a.v === 'MARGEN BRUTO') { mrgV = wsIC[XLSX_TEST.utils.encode_cell({r:ri,c:5})]; break; }
+    }
+    assert('D-5: margen bruto workbook == rpt.totales.margenArs', mrgV && mrgV.v, rpt.totales.margenArs);
+
+    // USD format con comillas
+    const usdCell = wsIC[XLSX_TEST.utils.encode_cell({r:4,c:6})];
+    assert('D-5: USD format con comillas', usdCell && usdCell.z, '"US$" #,##0');
+
+    // D-5c: Margen bruto en Resumen col B tiene z '$ #,##0' (no General)
+    let mrgResB = null;
+    for (let ri = 0; ri < 40; ri++) {
+      const a = wsRes[XLSX_TEST.utils.encode_cell({r:ri,c:0})];
+      if (a && a.v === 'Margen bruto') { mrgResB = wsRes[XLSX_TEST.utils.encode_cell({r:ri,c:1})]; break; }
+    }
+    assert('D-5c: Margen bruto Resumen B z = $ #,##0', mrgResB && mrgResB.z, '$ #,##0');
+    let mrgResC = null;
+    for (let ri = 0; ri < 40; ri++) {
+      const a = wsRes[XLSX_TEST.utils.encode_cell({r:ri,c:0})];
+      if (a && a.v === 'Margen bruto') { mrgResC = wsRes[XLSX_TEST.utils.encode_cell({r:ri,c:2})]; break; }
+    }
+    assert('D-5c: Margen bruto Resumen C z = "US$" #,##0', mrgResC && mrgResC.z, '"US$" #,##0');
+  }
 }
 
 console.log('\n── D-5: _mgExcelHojasCampania ──');
@@ -2004,53 +2005,81 @@ console.log('\n── D-5: _mgExcelHojasCampania ──');
   ];
   const rpt = mgArmarReporteCampania(data, { campania:'24/25', moneda:'ARS', tc:1000 });
   const hojas = _mgExcelHojasCampania(rpt);
-  const wb = mkWb(hojas);
 
   assert('D-5: campaña 4 hojas', hojas.length, 4);
   assert('D-5: primera hoja campaña = Resumen', hojas[0].nombre, 'Resumen');
   assert('D-5: última hoja campaña = Detalle', hojas[hojas.length-1].nombre, 'Detalle');
 
-  // TOTAL GENERAL en Detalle
-  const wsDet = wb.Sheets['Detalle'];
-  let tgCell = null;
-  for (let ri = 0; ri < 20; ri++) {
-    const a = wsDet[XLSX_TEST.utils.encode_cell({r:ri,c:0})];
-    if (a && a.v === 'TOTAL GENERAL') {
-      tgCell = wsDet[XLSX_TEST.utils.encode_cell({r:ri,c:6})];
-      break;
+  if (!XLSX_TEST) {
+    console.log('  ⚠ SKIP workbook tests campaña (xlsx-js-style no instalado — correr npm install)');
+  } else {
+    const wb = mkWbTest(hojas);
+    const wsDet = wb.Sheets['Detalle'];
+    const wsRes = wb.Sheets['Resumen'];
+
+    // TOTAL GENERAL en Detalle
+    let tgCell = null;
+    for (let ri = 0; ri < 20; ri++) {
+      const a = wsDet[XLSX_TEST.utils.encode_cell({r:ri,c:0})];
+      if (a && a.v === 'TOTAL GENERAL') { tgCell = wsDet[XLSX_TEST.utils.encode_cell({r:ri,c:6})]; break; }
+    }
+    assert('D-5: TOTAL GENERAL ingreso Detalle == rpt.totalGeneral.ingreso', tgCell && tgCell.v, rpt.totalGeneral.ingreso);
+
+    // formato % en Detalle col 12
+    let pctD = null;
+    for (let ri = 3; ri < 20; ri++) {
+      const c = wsDet[XLSX_TEST.utils.encode_cell({r:ri,c:12})];
+      if (c && c.t === 'n') { pctD = c; break; }
+    }
+    assert('D-5: col % Detalle z = 0.0%', pctD && pctD.z, '0.0%');
+
+    // fecha en hoja Azcona col 10 es serial
+    const wsAz = wb.Sheets['Azcona'];
+    const desdeAz = wsAz && wsAz[XLSX_TEST.utils.encode_cell({r:3,c:10})];
+    assert('D-5: fecha Desde Azcona es número', desdeAz && typeof desdeAz.v, 'number');
+    assert('D-5: fecha Desde Azcona serial correcto', desdeAz && desdeAz.v, _isoToSerial('2026-01-01'));
+
+    // merge en fila 0 de cada hoja
+    for (const h of hojas) {
+      const ws = wb.Sheets[h.nombre];
+      assert('D-5: (f) merge fila 0 en campaña ' + h.nombre, ws && ws['!merges'] && ws['!merges'][0] && ws['!merges'][0].s.r, 0);
+    }
+
+    // ningún texto con z en Detalle
+    let textConZ = false;
+    for (const key of Object.keys(wsDet)) {
+      if (key.startsWith('!')) continue;
+      if (wsDet[key] && wsDet[key].t === 's' && wsDet[key].z) { textConZ = true; break; }
+    }
+    assert('D-5: (d) ningún texto con z en Detalle', textConZ, false);
+
+    // D-5c: 'Margen total' en Resumen campaña col B tiene z '$ #,##0'
+    // (col C solo tiene formato si todos los ciclos tienen USD; con el dataset de test uno es null)
+    let mrgResB = null;
+    for (let ri = 0; ri < 40; ri++) {
+      const a = wsRes[XLSX_TEST.utils.encode_cell({r:ri,c:0})];
+      if (a && a.v === 'Margen total') { mrgResB = wsRes[XLSX_TEST.utils.encode_cell({r:ri,c:1})]; break; }
+    }
+    assert('D-5c: Margen total Resumen campaña B z = $ #,##0', mrgResB && mrgResB.z, '$ #,##0');
+    // Build a separate single-ciclo dataset where margenUsd is not null to test col C
+    {
+      const dataUsd = [{ ciclo:{id:'X1',cultivo:'Soja',campania:'24/25',hectareas:100,fecha_inicio:'2026-01-01',fecha_fin:'2026-05-01'},
+        lote:{lote:'1'}, campo:'Azcona', ha:100,
+        vals:{ingreso:2000000,costo:800000,margen:1200000,ingresoUsd:2000,costoUsd:800,margenUsd:1200,incompleto:false,nEstimados:0,nIngresosEst:0,nAlquilerEst:0,origen:'calculado'} }];
+      const rptUsd = mgArmarReporteCampania(dataUsd, { campania:'24/25', moneda:'ARS', tc:1000 });
+      const hojasUsd = _mgExcelHojasCampania(rptUsd);
+      const wbUsd = mkWbTest(hojasUsd);
+      const wsResUsd = wbUsd.Sheets['Resumen'];
+      let mrgC = null;
+      for (let ri = 0; ri < 40; ri++) {
+        const a = wsResUsd[XLSX_TEST.utils.encode_cell({r:ri,c:0})];
+        if (a && a.v === 'Margen total') { mrgC = wsResUsd[XLSX_TEST.utils.encode_cell({r:ri,c:2})]; break; }
+      }
+      assert('D-5c: Margen total Resumen campaña C z = "US$" #,##0', mrgC && mrgC.z, '"US$" #,##0');
     }
   }
-  assert('D-5: TOTAL GENERAL ingreso en Detalle == rpt.totalGeneral.ingreso', tgCell && tgCell.v, rpt.totalGeneral.ingreso);
-
-  // formato % en Detalle col 12
-  let pctD = null;
-  for (let ri = 3; ri < 20; ri++) {
-    const c = wsDet[XLSX_TEST.utils.encode_cell({r:ri,c:12})];
-    if (c && c.t === 'n') { pctD = c; break; }
-  }
-  assert('D-5: col % Detalle z = 0.0%', pctD && pctD.z, '0.0%');
-
-  // fecha en hoja Azcona, col 10 (Desde) es serial
-  const wsAz = wb.Sheets['Azcona'];
-  const desdeAz = wsAz && wsAz[XLSX_TEST.utils.encode_cell({r:3,c:10})];
-  assert('D-5: fecha Desde en Azcona es serial', desdeAz && typeof desdeAz.v, 'number');
-  assert('D-5: fecha Desde Azcona serial == _isoToSerial(2026-01-01)', desdeAz && desdeAz.v, _isoToSerial('2026-01-01'));
-
-  // merge en fila 0 de cada hoja
-  for (const h of hojas) {
-    const ws = wb.Sheets[h.nombre];
-    assert('D-5: (f) campaña merge en hoja ' + h.nombre, ws && ws['!merges'] && ws['!merges'][0] && ws['!merges'][0].s.r, 0);
-  }
-
-  // ningún texto con z en Detalle
-  let textConZ = false;
-  for (const key of Object.keys(wsDet)) {
-    if (key.startsWith('!')) continue;
-    const cell = wsDet[key];
-    if (cell && cell.t === 's' && cell.z) { textConZ = true; break; }
-  }
-  assert('D-5: (d) campaña ningún texto con z en Detalle', textConZ, false);
 }
+
 
 // META: ninguna function mg... dentro del bloque if (typeof module...)
 console.log('\n── META: funciones no atrapadas en bloque Node ──');
