@@ -363,6 +363,137 @@ function mgRedistribuirImplantacion(costoTotal, campaniasCursadas) {
   return costoTotal / campaniasCursadas;
 }
 
+// ── Plurianual: trabajos e implantación por campaña ───────────────────────────
+
+// Tipos de labor que son mantenimiento (no implantación) aunque estén en la campaña de siembra.
+const _MG_TIPOS_MANTENIMIENTO = new Set([
+  'corte', 'rastrillado', 'enrollado', 'recoleccion_rollos', 'picado',
+]);
+
+// Filtra trabajos de implantación: los de campania_implantacion cuyo tipo_labor
+// NO sea de mantenimiento.
+function mgTrabajosImplantacion(trabajos, campania_implantacion) {
+  if (!trabajos || !campania_implantacion) return [];
+  return trabajos.filter(t =>
+    mgNormalizarCampania(t.campania) === mgNormalizarCampania(campania_implantacion) &&
+    !_MG_TIPOS_MANTENIMIENTO.has(t.tipo_labor)
+  );
+}
+
+// Calcula el costo total de los trabajos de implantación (labores + insumos + contratistas).
+// trabajosImpl: resultado de mgTrabajosImplantacion
+// tarifas: array tarifas_trabajos [{tipo, tarifa_ha}]
+// ha: hectáreas del ciclo
+// tcUsd: tipo de cambio (puede ser null)
+// Devuelve { costoTotal, lineas, incompleto }
+function mgCostoTotalImplantacion(trabajosImpl, tarifas, ha, tcUsd) {
+  if (!trabajosImpl || !trabajosImpl.length) return { costoTotal: 0, lineas: [], incompleto: false };
+  // Reusar mgCalcularLineasCiclo sobre solo esos trabajos (sin alquiler, sin liquidaciones)
+  const lineasImpl = mgCalcularLineasCiclo(
+    { cultivo: '_impl_', campania: '_impl_' },
+    trabajosImpl,
+    [],   // sin liquidaciones
+    tarifas,
+    { ha, tcUsd, modoAlquiler: 'manual' }   // sin alquiler automático
+  );
+  let costoTotal = 0;
+  let incompleto = false;
+  lineasImpl.forEach(l => {
+    if (l.tipo === 'costo') {
+      if (l.monto_ars == null) incompleto = true;
+      else costoTotal += l.monto_ars;
+    }
+  });
+  return { costoTotal, lineas: lineasImpl, incompleto };
+}
+
+// Devuelve el costo de implantación a cargar en una campaña dada (ARS).
+// campania: la campaña de la fila del margen.
+// campania_implantacion: desde dónde arranca el ciclo.
+// vida_util_campanias: cuántas campañas cubre (null = permanente → 0).
+// costoTotalImpl: costo total calculado (o implantacion_manual_ars si no hay trabajos).
+// implantacion_manual_ars: valor manual (alternativo si no hay trabajos registrados).
+// antesde2627: si la implantación es anterior a 26/27 y no hay trabajos → no prorrateamos.
+// Devuelve { cuota, totalImpl, vidaUtil, aviso, sinLinea }
+function mgCostoImplantacionPorCampania(opts) {
+  const {
+    campania, campania_implantacion, vida_util_campanias,
+    costoTotalImpl, implantacion_manual_ars,
+    antesde2627,
+  } = opts || {};
+
+  // Pasturas permanentes: nunca implantación
+  if (!vida_util_campanias) return { cuota: 0, totalImpl: 0, vidaUtil: null, sinLinea: true };
+
+  // Sin campaña de implantación definida: sin línea
+  if (!campania_implantacion) return { cuota: 0, totalImpl: 0, vidaUtil: vida_util_campanias, sinLinea: true };
+
+  function campAnioInicio(c) {
+    const p = (c || '').split('/');
+    const y = parseInt(p[0], 10);
+    return y < 100 ? (y >= 50 ? 1900 + y : 2000 + y) : y;
+  }
+
+  const anioImpl  = campAnioInicio(campania_implantacion);
+  const anioCamp  = campAnioInicio(campania);
+  const anioFin   = anioImpl + vida_util_campanias - 1;
+
+  // Campaña fuera del rango de vida útil
+  if (anioCamp < anioImpl || anioCamp > anioFin) {
+    return { cuota: 0, totalImpl: 0, vidaUtil: vida_util_campanias, sinLinea: true };
+  }
+
+  // Implantación anterior a 26/27 sin costo registrado ni manual
+  const totalImpl = (costoTotalImpl || 0) + (implantacion_manual_ars || 0);
+  if (antesde2627 && totalImpl === 0) {
+    return { cuota: 0, totalImpl: 0, vidaUtil: vida_util_campanias, sinLinea: false,
+             aviso: 'Implantación anterior a 26/27, no registrada' };
+  }
+
+  const cuota = totalImpl / vida_util_campanias;
+  return { cuota, totalImpl, vidaUtil: vida_util_campanias, sinLinea: false };
+}
+
+// Genera la línea de implantación para agregar a las lineas de un ciclo plurianual.
+// Devuelve null si no corresponde línea (sinLinea=true).
+// lineasImpl: líneas de los trabajos de implantación (para el detalle del concepto).
+function mgLineaImplantacion(opts) {
+  const { campania, campania_implantacion, vida_util_campanias,
+          costoTotalImpl, implantacion_manual_ars, antesde2627, tcUsd } = opts || {};
+
+  const r = mgCostoImplantacionPorCampania({
+    campania, campania_implantacion, vida_util_campanias,
+    costoTotalImpl, implantacion_manual_ars, antesde2627,
+  });
+
+  if (r.sinLinea) return null;
+
+  if (r.aviso) {
+    // Aviso gris, no marca Incompleto
+    return {
+      id_ref: 'implantacion_aviso', origen: 'calculado', tipo: 'costo', rubro: 'implantacion',
+      concepto: r.aviso,
+      cantidad: null, unidad: null, precio_unitario: null,
+      monto_ars: 0, monto_usd: 0,
+      es_estimado: false, ajustada: false, excluida: false,
+      nota: null, _aviso_implicito: true,
+    };
+  }
+
+  const nota = r.totalImpl > 0
+    ? `de $${Math.round(r.totalImpl).toLocaleString('es-AR')} total de implantación, repartido en ${r.vidaUtil} campañas`
+    : null;
+
+  return {
+    id_ref: 'implantacion', origen: 'calculado', tipo: 'costo', rubro: 'implantacion',
+    concepto: `Implantación (1/${r.vidaUtil})`,
+    cantidad: 1, unidad: 'cuota', precio_unitario: r.cuota,
+    ...mgMontosLinea(r.cuota, null, tcUsd),
+    es_estimado: false, ajustada: false, excluida: false,
+    nota,
+  };
+}
+
 // ── Margen bruto ──────────────────────────────────────────────────────────────
 
 // Calcula el margen a partir de las líneas.
@@ -817,25 +948,28 @@ function mgDiasTemporada(campania) {
   return mgDuracionDias(ini, fin) + 1;
 }
 
-// Detecta en cuáles campañas agrícolas cae un período [desde, hasta].
-// Probamos las dos campañas que pueden tocar el período: la de "desde" y la de "hasta".
-// Devuelve array de campañas normalizadas (ej. ['25/26','26/27']).
+// Detecta TODAS las campañas agrícolas que cubre un período [desde, hasta].
+// Incluye la campaña de inicio, la de fin, y todas las intermedias (1/7 al 30/6).
+// Devuelve array de campañas normalizadas en orden (ej. ['25/26','26/27','27/28']).
 function mgCampaniasDePeriodo(desdeStr, hastaStr) {
   if (!desdeStr || !hastaStr) return [];
-  const camps = new Set();
-  // Campaña de inicio: año en que cae "desde"
-  const desdeMes = parseInt((desdeStr || '').slice(5, 7), 10);
-  const desdeAnio = parseInt((desdeStr || '').slice(0, 4), 10);
-  const hastaAnio = parseInt((hastaStr || '').slice(0, 4), 10);
-  // La campaña empieza el 1/7: si desde < 1/7, pertenece a campania del año anterior
-  const campDesde = desdeMes >= 7 ? `${String(desdeAnio).slice(-2)}/${String(desdeAnio+1).slice(-2)}`
-                                   : `${String(desdeAnio-1).slice(-2)}/${String(desdeAnio).slice(-2)}`;
-  const hastaMes = parseInt((hastaStr || '').slice(5, 7), 10);
-  const campHasta = hastaMes >= 7 ? `${String(hastaAnio).slice(-2)}/${String(hastaAnio+1).slice(-2)}`
-                                   : `${String(hastaAnio-1).slice(-2)}/${String(hastaAnio).slice(-2)}`;
-  camps.add(campDesde);
-  camps.add(campHasta);
-  return [...camps];
+  const campDesde = mgCampaniaDeFecha(desdeStr);
+  const campHasta = mgCampaniaDeFecha(hastaStr);
+  if (!campDesde || !campHasta) return [];
+  // Parsear el año de inicio de cada campaña (ej. '25/26' → 2025)
+  function campAnioInicio(c) {
+    const p = (c || '').split('/');
+    const y = parseInt(p[0], 10);
+    return y < 100 ? (y >= 50 ? 1900 + y : 2000 + y) : y;
+  }
+  const result = [];
+  let anio = campAnioInicio(campDesde);
+  const anioFin = campAnioInicio(campHasta);
+  while (anio <= anioFin) {
+    result.push(`${String(anio).slice(-2)}/${String(anio + 1).slice(-2)}`);
+    anio++;
+  }
+  return result;
 }
 
 // Calcula el costo de alquiler de un ciclo dado el alquiler total por campaña.
@@ -1402,6 +1536,7 @@ if (typeof module !== 'undefined') {
     mgDiasEnCampania, mgDiasTemporada, mgCostoAlquilerCiclo,
     mgNombreCanonCampo, mgAlquilerCampoCampania, mgResolverTarifaLabor,
     mgCampaniasDePeriodo, mgSugerirAlquilerDeBoletas, mgDatosFilaAlquilerPanel,
+    mgTrabajosImplantacion, mgCostoTotalImplantacion, mgCostoImplantacionPorCampania, mgLineaImplantacion,
     mgPorcentajesCiclo, mgArmarReporteCiclo,
     mgTotalesPorCampo, mgTotalGeneral,
     mgArmarReporteCampania, mgEstadoMargenCiclo,

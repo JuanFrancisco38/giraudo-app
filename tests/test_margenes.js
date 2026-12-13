@@ -2139,6 +2139,143 @@ console.log('\n── D-5d: anchos de columna ──');
   }
 }
 
+
+// ── C2-1 Sección 0: mgCampaniasDePeriodo fix ──────────────────────────────────
+console.log('\n── C2-1 s0: mgCampaniasDePeriodo ──');
+{
+  const { mgCampaniasDePeriodo, mgDiasEnCampania } = require('../js/agricultura/margenes_calc.js');
+
+  // Período de 1 campaña
+  assert('C2-1 s0: 1 campaña', JSON.stringify(mgCampaniasDePeriodo('2026-04-15','2026-06-30')), JSON.stringify(['25/26']));
+
+  // Período de 2 campañas
+  assert('C2-1 s0: 2 campañas', JSON.stringify(mgCampaniasDePeriodo('2026-04-15','2026-10-20')), JSON.stringify(['25/26','26/27']));
+
+  // Período de 3 campañas: 15/04/2026 → 20/05/2028
+  assert('C2-1 s0: 3 campañas', JSON.stringify(mgCampaniasDePeriodo('2026-04-15','2028-05-20')), JSON.stringify(['25/26','26/27','27/28']));
+
+  // Período de 4 campañas: 15/04/2026 → 20/08/2028 (20/08 ya es 28/29)
+  assert('C2-1 s0: 4 campañas', JSON.stringify(mgCampaniasDePeriodo('2026-04-15','2028-08-20')), JSON.stringify(['25/26','26/27','27/28','28/29']));
+
+  // Límite exacto: 30/6 → 1/7 (el día no se pierde ni se duplica)
+  const camps30 = mgCampaniasDePeriodo('2026-04-01','2026-06-30');
+  const camps01 = mgCampaniasDePeriodo('2026-04-01','2026-07-01');
+  assert('C2-1 s0: 30/6 en 25/26', JSON.stringify(camps30), JSON.stringify(['25/26']));
+  assert('C2-1 s0: 1/7 ya es 26/27', JSON.stringify(camps01), JSON.stringify(['25/26','26/27']));
+
+  // Suma de días por campaña == días totales del período
+  const desde = '2026-04-15', hasta = '2028-05-20';
+  const campsPeriodo = mgCampaniasDePeriodo(desde, hasta);
+  const sumaDias = campsPeriodo.reduce((s, c) => s + mgDiasEnCampania(desde, hasta, c), 0);
+  const d0 = new Date(desde+'T12:00:00'), d1 = new Date(hasta+'T12:00:00');
+  // mgDiasEnCampania usa intervalo semiabierto; para el total usamos la misma lógica
+  const totalDias = Math.round((d1 - d0) / 86400000);
+  assert('C2-1 s0: suma días por campaña == total días período', sumaDias >= totalDias && sumaDias <= totalDias + 1, true);
+}
+
+// ── C2-1 Sección 1: Plurianual, implantación, mgLineaImplantacion ─────────────
+console.log('\n── C2-1 s1: implantación plurianual ──');
+{
+  const {
+    mgTrabajosImplantacion, mgCostoTotalImplantacion, mgCostoImplantacionPorCampania,
+    mgLineaImplantacion, mgCalcularLineasCiclo,
+  } = require('../js/agricultura/margenes_calc.js');
+
+  // Test 1: 4 campañas, costo implantación 4.000.000 → 1.000.000 por campaña
+  function cuota(campania) {
+    return mgCostoImplantacionPorCampania({
+      campania,
+      campania_implantacion: '26/27',
+      vida_util_campanias: 4,
+      costoTotalImpl: 4000000,
+      implantacion_manual_ars: 0,
+      antesde2627: false,
+    });
+  }
+  assert('C2-1 s1: 26/27 cuota 1M', cuota('26/27').cuota, 1000000);
+  assert('C2-1 s1: 27/28 cuota 1M', cuota('27/28').cuota, 1000000);
+  assert('C2-1 s1: 28/29 cuota 1M', cuota('28/29').cuota, 1000000);
+  assert('C2-1 s1: 29/30 cuota 1M', cuota('29/30').cuota, 1000000);
+  assert('C2-1 s1: 30/31 no tiene cuota', cuota('30/31').sinLinea, true);
+  assert('C2-1 s1: 25/26 no tiene cuota', cuota('25/26').sinLinea, true);
+  assert('C2-1 s1: 30/31 cuota = 0', cuota('30/31').cuota, 0);
+
+  // Test 2: trabajos de mantenimiento (enrollado, corte, rastrillado) no se prorratean
+  const trabsImpl = [
+    { id:'t1', tipo_labor:'siembra',    campania:'26/27', hectareas:12, fecha:'2026-11-04', trabajo_maquinaria:[], trabajo_insumos:[], trabajo_contratista:[] },
+    { id:'t2', tipo_labor:'enrollado',  campania:'26/27', hectareas:12, fecha:'2026-12-01', trabajo_maquinaria:[], trabajo_insumos:[], trabajo_contratista:[] },
+    { id:'t3', tipo_labor:'corte',      campania:'26/27', hectareas:12, fecha:'2026-11-20', trabajo_maquinaria:[], trabajo_insumos:[], trabajo_contratista:[] },
+    { id:'t4', tipo_labor:'rastrillado',campania:'26/27', hectareas:12, fecha:'2026-11-25', trabajo_maquinaria:[], trabajo_insumos:[], trabajo_contratista:[] },
+    { id:'t5', tipo_labor:'fertilizacion',campania:'27/28',hectareas:12,fecha:'2027-09-01', trabajo_maquinaria:[], trabajo_insumos:[], trabajo_contratista:[] },
+  ];
+  const impl = mgTrabajosImplantacion(trabsImpl, '26/27');
+  assert('C2-1 s1: solo siembra en impl (enrollado/corte/rastrillado excluidos)', impl.length, 1);
+  assert('C2-1 s1: siembra incluida en impl', impl[0].tipo_labor, 'siembra');
+
+  // Test 3: trabajos de mantenimiento de 27/28 no aparecen en implantación
+  const trab2728 = mgTrabajosImplantacion(trabsImpl.filter(t=>t.campania==='27/28'), '26/27');
+  assert('C2-1 s1: trabajos 27/28 no en implantación', trab2728.length, 0);
+
+  // Test 4: tipos excluidos en campaña implantación no se prorratean (van enteros en su campaña)
+  // Verificado en test 2: enrollado/corte/rastrillado no están en mgTrabajosImplantacion
+
+  // Test 5: implantación anterior a 26/27 sin trabajos → sin línea, sin Incompleto
+  const lineaAnterior = mgLineaImplantacion({
+    campania: '26/27',
+    campania_implantacion: '25/26',
+    vida_util_campanias: 4,
+    costoTotalImpl: 0,
+    implantacion_manual_ars: null,
+    antesde2627: true,
+    tcUsd: null,
+  });
+  assert('C2-1 s1: anterior 26/27 sin trabajos → no null (aviso)', lineaAnterior !== null, true);
+  assert('C2-1 s1: anterior 26/27 → monto_ars 0', lineaAnterior.monto_ars, 0);
+  assert('C2-1 s1: anterior 26/27 → _aviso_implicito', lineaAnterior._aviso_implicito, true);
+
+  // Test 5b: anterior 26/27 con implantacion_manual_ars → se reparte
+  const lineaManual = mgLineaImplantacion({
+    campania: '25/26',
+    campania_implantacion: '25/26',
+    vida_util_campanias: 4,
+    costoTotalImpl: 0,
+    implantacion_manual_ars: 2000000,
+    antesde2627: true,
+    tcUsd: null,
+  });
+  assert('C2-1 s1: anterior 26/27 con manual → cuota 500k', lineaManual && lineaManual.monto_ars, 500000);
+
+  // Test 6: mgRedistribuirImplantacion al cerrar en 2 campañas → 2.000.000 por campaña
+  const { mgRedistribuirImplantacion } = require('../js/agricultura/margenes_calc.js');
+  assert('C2-1 s1: redistribuir 4M en 2 campañas → 2M', mgRedistribuirImplantacion(4000000, 2), 2000000);
+
+  // Test 7: pastura permanente (vida_util_campanias = null) → no hay línea
+  const lineaPermanente = mgLineaImplantacion({
+    campania: '26/27',
+    campania_implantacion: '26/27',
+    vida_util_campanias: null,
+    costoTotalImpl: 1000000,
+    implantacion_manual_ars: 0,
+    antesde2627: false,
+    tcUsd: null,
+  });
+  assert('C2-1 s1: permanente → null', lineaPermanente, null);
+
+  // Test 8: resumen de campaña usa solo la fila de la campaña elegida (via mgArmarReporteCampania)
+  // Un ciclo plurianual aporta una sola fila al resumen de campaña
+  const { mgArmarReporteCampania } = require('../js/agricultura/margenes_calc.js');
+  const dataCamp = [
+    // misma campaña 26/27, mismo ciclo → una sola fila
+    { ciclo:{id:'C1',cultivo:'Alfalfa',campania:'26/27',hectareas:12},
+      lote:{lote:'3'}, campo:'Azcona', ha:12,
+      vals:{ingreso:500000,costo:200000,margen:300000,ingresoUsd:null,costoUsd:null,margenUsd:null,
+            incompleto:false,nEstimados:0,nIngresosEst:0,nAlquilerEst:0,origen:'calculado'} },
+  ];
+  const rptCamp = mgArmarReporteCampania(dataCamp, { campania:'26/27', moneda:'ARS', tc:1000 });
+  assert('C2-1 s1: resumen campaña tiene 1 fila', rptCamp.lineasCiclos.length, 1);
+  assert('C2-1 s1: resumen campaña fila es la campaña elegida', rptCamp.lineasCiclos[0].campania, '26/27');
+}
+
 // META: ninguna function mg... dentro del bloque if (typeof module...)
 console.log('\n── META: funciones no atrapadas en bloque Node ──');
 {
