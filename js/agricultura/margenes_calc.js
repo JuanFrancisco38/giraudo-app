@@ -519,28 +519,48 @@ function mgLineasRollos(opts) {
   const lineas = [];
 
   if (totalVendidos > 0) {
-    // Calcular monto total en USD y ARS a partir de cada venta
-    let montoUsdTotal = 0;
-    for (const v of ventasArr) {
-      const precio = v.precio || 0;
-      const montoVenta = precio * (v.cantidad || 0);
-      montoUsdTotal += v.moneda === 'USD'
-        ? montoVenta
-        : (tcUsd ? montoVenta / tcUsd : 0);
-    }
-    const montoArsTotal = tcUsd ? montoUsdTotal * tcUsd : null;
-    const precioUnitArs = totalVendidos ? (montoArsTotal != null ? montoArsTotal / totalVendidos : null) : null;
+    // Separar ventas con precio de las que no tienen precio
+    const ventasConPrecio    = ventasArr.filter(v => v.precio != null && v.precio > 0);
+    const ventasSinPrecio    = ventasArr.filter(v => v.precio == null || v.precio <= 0);
+    const cantConPrecio      = ventasConPrecio.reduce((s, v) => s + (v.cantidad || 0), 0);
+    const cantSinPrecio      = ventasSinPrecio.reduce((s, v) => s + (v.cantidad || 0), 0);
 
-    lineas.push({
-      id_ref: 'rollos_vendidos',
-      tipo: 'ingreso', rubro: 'rollos_vendidos',
-      concepto: `Rollos vendidos (${totalVendidos})`,
-      cantidad: totalVendidos, unidad: 'rollos',
-      precio_unitario: precioUnitArs,
-      monto_ars: montoArsTotal, monto_usd: montoUsdTotal || null,
-      origen: 'calculado', es_estimado: false, ajustada: false, excluida: false,
-      nota: null,
-    });
+    if (cantConPrecio > 0) {
+      let montoUsdTotal = 0;
+      for (const v of ventasConPrecio) {
+        const montoVenta = v.precio * (v.cantidad || 0);
+        montoUsdTotal += v.moneda === 'USD'
+          ? montoVenta
+          : (tcUsd ? montoVenta / tcUsd : 0);
+      }
+      const montoArsTotal = tcUsd ? montoUsdTotal * tcUsd : null;
+      const precioUnitArs = montoArsTotal != null ? montoArsTotal / cantConPrecio : null;
+      lineas.push({
+        id_ref: 'rollos_vendidos',
+        tipo: 'ingreso', rubro: 'rollos_vendidos',
+        concepto: cantSinPrecio > 0
+          ? `Rollos vendidos con precio (${cantConPrecio})`
+          : `Rollos vendidos (${cantConPrecio})`,
+        cantidad: cantConPrecio, unidad: 'rollos',
+        precio_unitario: precioUnitArs,
+        monto_ars: montoArsTotal, monto_usd: montoUsdTotal || null,
+        origen: 'calculado', es_estimado: false, ajustada: false, excluida: false,
+        nota: null,
+      });
+    }
+
+    if (cantSinPrecio > 0) {
+      lineas.push({
+        id_ref: 'rollos_vendidos_sin_precio',
+        tipo: 'ingreso', rubro: 'rollos_vendidos',
+        concepto: `Rollos vendidos sin precio (${cantSinPrecio})`,
+        cantidad: cantSinPrecio, unidad: 'rollos',
+        precio_unitario: null, monto_ars: null, monto_usd: null,
+        origen: 'calculado', es_estimado: false, ajustada: false, excluida: false,
+        nota: 'Falta el precio de la venta',
+        faltante: true,
+      });
+    }
   }
 
   if (totalConsumo > 0) {
@@ -571,15 +591,24 @@ function mgLineasRollos(opts) {
     }
   }
 
-  // Aviso si vendidos > hechos
+  // Aviso visible (gris/ámbar, _aviso_implicito, no suma, no Incompleto)
   if (totalVendidos > totalHechos && totalHechos > 0) {
     lineas.push({
       id_ref: 'rollos_aviso_exceso',
       tipo: 'ingreso', rubro: 'rollos_vendidos',
-      concepto: `⚠ Vendidos (${totalVendidos}) > hechos (${totalHechos})`,
-      monto_ars: null, monto_usd: null,
-      origen: 'calculado', es_estimado: false, ajustada: false, excluida: true,
-      nota: null,
+      concepto: `⚠ Vendidos (${totalVendidos}) > hechos (${totalHechos}) — revisá la cantidad o la campaña`,
+      monto_ars: 0, monto_usd: null,
+      origen: 'calculado', es_estimado: false, ajustada: false, excluida: false,
+      _aviso_implicito: true, nota: null,
+    });
+  } else if (totalVendidos > 0 && totalHechos === 0) {
+    lineas.push({
+      id_ref: 'rollos_aviso_sin_hechos',
+      tipo: 'ingreso', rubro: 'rollos_vendidos',
+      concepto: `⚠ Rollos vendidos (${totalVendidos}) sin enrollado registrado en esta campaña`,
+      monto_ars: 0, monto_usd: null,
+      origen: 'calculado', es_estimado: false, ajustada: false, excluida: false,
+      _aviso_implicito: true, nota: null,
     });
   }
 
@@ -589,36 +618,79 @@ function mgLineasRollos(opts) {
 // ── Pastaje (C2-2) ────────────────────────────────────────────────────────────
 
 // Genera línea de ingreso de pastaje desde un contrato cobra.
-// opts: { contrato, cuotas, campania, haLote, tcUsd }
-//   contrato: fila de alquiler_contratos (sentido='cobra')
-//   cuotas:   filas de alquiler_cuotas del contrato
-//   campania: campaña normalizada
-//   haLote:   ha del ciclo (para prorratear si hay varios lotes)
-//   tcUsd:    TC ARS/USD
+// opts: { contrato, cuotas, campania, haLote, haTotalVinculada, indices, tcUsd }
+//   contrato:          fila de alquiler_contratos (sentido='cobra')
+//   cuotas:            filas de alquiler_cuotas del contrato
+//   campania:          campaña normalizada
+//   haLote:            ha del ciclo actual (para prorratear)
+//   haTotalVinculada:  suma de has de TODOS los ciclos vinculados al contrato en esta campaña
+//                      Si null, se usa haLote como 100% (sin prorrateo)
+//   indices:           filas de alquiler_indices (mes, promedio) para estimar cuotas sin total
+//   tcUsd:             TC ARS/USD
 function mgLineaPastaje(opts) {
-  const { contrato, cuotas, campania, haLote, tcUsd } = opts || {};
+  const { contrato, cuotas, campania, haLote, haTotalVinculada, indices, tcUsd } = opts || {};
   if (!contrato || !cuotas) return null;
   const campN = mgNormalizarCampania(campania);
-  const cuotasCamp = cuotas.filter(q => mgNormalizarCampania(q.campania) === campN && (q.total || 0) > 0);
+
+  // Cuotas de esta campaña (con o sin total — las sin total se estiman)
+  const cuotasCamp = cuotas.filter(q => mgNormalizarCampania(q.campania) === campN);
   if (!cuotasCamp.length) return null;
 
-  const haCont  = contrato.hectareas || 1;
-  const pct     = haLote != null ? Math.min(1, haLote / haCont) : 1;
-  const totalArs = cuotasCamp.reduce((s, q) => s + (q.total || q.neto || 0), 0) * pct;
-  if (!totalArs) return null;
+  // Último índice disponible para estimar cuotas sin total
+  const ultimoIndice = (indices && indices.length)
+    ? [...indices].sort((a, b) => (b.mes || '').localeCompare(a.mes || ''))[0]?.promedio
+    : null;
 
-  const totalUsd  = tcUsd ? totalArs / tcUsd : null;
-  const esEstimado = cuotasCamp.some(q => q.indice == null);
+  let totalArs = 0;
+  let esEstimado = false;
+  let hayInestimable = false;
+  for (const q of cuotasCamp) {
+    if (q.total != null && q.total > 0) {
+      totalArs += q.total;
+    } else if (ultimoIndice && q.kg) {
+      totalArs += q.kg * ultimoIndice;
+      esEstimado = true;
+    } else {
+      hayInestimable = true;
+    }
+  }
 
-  return {
-    id_ref: `pastaje_${contrato.id}`,
-    tipo: 'ingreso', rubro: 'pastaje',
-    concepto: contrato.nombre ? `Pastaje — ${contrato.nombre}` : 'Pastaje',
-    cantidad: null, unidad: null, precio_unitario: null,
-    monto_ars: totalArs, monto_usd: totalUsd,
-    origen: 'calculado', es_estimado: esEstimado, ajustada: false, excluida: false,
-    nota: esEstimado ? 'Sin índice — precio estimado' : null,
-  };
+  // Prorrateo: haLote / haTotalVinculada (suma de todos los lotes vinculados)
+  const haTotal = haTotalVinculada != null && haTotalVinculada > 0 ? haTotalVinculada : (haLote || 1);
+  const pct = haLote != null ? Math.min(1, haLote / haTotal) : 1;
+
+  if (totalArs > 0) {
+    const montoArs = totalArs * pct;
+    const totalUsd = tcUsd ? montoArs / tcUsd : null;
+    const notas = [];
+    if (esEstimado) notas.push('cuotas estimadas con último índice');
+    if (hayInestimable) notas.push('hay cuotas sin monto estimable');
+    return {
+      id_ref: `pastaje_${contrato.id}`,
+      tipo: 'ingreso', rubro: 'pastaje',
+      concepto: contrato.nombre ? `Pastaje — ${contrato.nombre}` : 'Pastaje',
+      cantidad: null, unidad: null, precio_unitario: null,
+      monto_ars: montoArs, monto_usd: totalUsd,
+      origen: 'calculado', es_estimado: esEstimado, ajustada: false, excluida: false,
+      nota: notas.length ? notas.join('; ') : null,
+    };
+  }
+
+  if (hayInestimable) {
+    // Hay cuotas pero sin total y sin kg para estimar → aviso
+    return {
+      id_ref: `pastaje_${contrato.id}`,
+      tipo: 'ingreso', rubro: 'pastaje',
+      concepto: contrato.nombre ? `Pastaje — ${contrato.nombre}` : 'Pastaje',
+      cantidad: null, unidad: null, precio_unitario: null,
+      monto_ars: null, monto_usd: null,
+      origen: 'calculado', es_estimado: false, ajustada: false, excluida: false,
+      nota: 'Cuotas sin monto ni kg',
+      faltante: true,
+    };
+  }
+
+  return null;
 }
 
 // ── Margen bruto ──────────────────────────────────────────────────────────────

@@ -2581,7 +2581,7 @@ console.log('\n── META: funciones no atrapadas en bloque Node ──');
     // Debe haber 2 líneas: vendidos + consumo propio
     assert('C2-2: 2 líneas (vendidos + consumo)', lineas.length, 2);
 
-    const lVend = lineas.find(l => l.rubro === 'rollos_vendidos');
+    const lVend = lineas.find(l => l.id_ref === 'rollos_vendidos');
     const lCons = lineas.find(l => l.rubro === 'rollos_consumo');
 
     // Vendidos: 40 × US$30 = US$1200; ARS = 1200 × 1500 = 1,800,000
@@ -2613,35 +2613,81 @@ console.log('\n── META: funciones no atrapadas en bloque Node ──');
     const ventasArs = [{ cantidad: 10, precio: 30000, moneda: 'ARS', nota: null }];
     const hArr2 = [{ cantidad: 10 }];
     const lineasArs = mgLineasRollos({ hechosArr: hArr2, ventas: ventasArs, precioRefUsd: null, tcUsd: TC });
-    const lVArs = lineasArs.find(l => l.rubro === 'rollos_vendidos');
+    const lVArs = lineasArs.find(l => l.id_ref === 'rollos_vendidos');
     // 10 × 30000 ARS = 300000 ARS; USD = 300000/1500 = 200
     assert('C2-2: venta ARS monto_ars = 300000', lVArs.monto_ars, 300000);
     assert('C2-2: venta ARS monto_usd = 200', lVArs.monto_usd, 200);
+
+    // Defecto 1 — venta sin precio → faltante=true, monto_ars=null, no suma
+    console.log('\n── C2-2b: venta sin precio ──');
+    const hArr3 = [{ cantidad: 106 }];
+    const ventasSinPrecio = [
+      { cantidad: 40, precio: null, moneda: 'USD', nota: null },
+    ];
+    const lineasSP = mgLineasRollos({ hechosArr: hArr3, ventas: ventasSinPrecio, precioRefUsd: null, tcUsd: TC });
+    const lSinP = lineasSP.find(l => l.id_ref === 'rollos_vendidos_sin_precio');
+    assert('C2-2b: venta sin precio → faltante', lSinP != null && lSinP.faltante === true, true);
+    assert('C2-2b: venta sin precio → monto_ars null', lSinP.monto_ars, null);
+    // No debe haber línea rollos_vendidos (con precio)
+    assert('C2-2b: sin venta con precio → no línea vendidos', lineasSP.find(l => l.id_ref === 'rollos_vendidos'), undefined);
+
+    // Defecto 1 — mezcla precio/sin precio
+    const ventasMix = [
+      { cantidad: 20, precio: 30, moneda: 'USD', nota: null },   // con precio
+      { cantidad: 10, precio: null, moneda: 'USD', nota: null }, // sin precio
+    ];
+    const hArr4 = [{ cantidad: 100 }];
+    const lineasMix = mgLineasRollos({ hechosArr: hArr4, ventas: ventasMix, precioRefUsd: 22, tcUsd: TC });
+    const lVendMix = lineasMix.find(l => l.id_ref === 'rollos_vendidos');
+    const lSPMix   = lineasMix.find(l => l.id_ref === 'rollos_vendidos_sin_precio');
+    assert('C2-2b: mix → línea vendidos con precio (20)', lVendMix != null, true);
+    assert('C2-2b: mix → línea sin precio (10)', lSPMix != null && lSPMix.faltante, true);
+    // 100 hechos - 30 vendidos = 70 consumo
+    const lConsMix = lineasMix.find(l => l.rubro === 'rollos_consumo');
+    assert('C2-2b: mix → consumo = 70', lConsMix.cantidad, 70);
+
+    // Defecto 2 — aviso vendidos > hechos visible (_aviso_implicito)
+    console.log('\n── C2-2b: aviso exceso ──');
+    const hArr5 = [{ cantidad: 10 }];
+    const ventasExceso = [{ cantidad: 20, precio: 30, moneda: 'USD', nota: null }];
+    const lineasExceso = mgLineasRollos({ hechosArr: hArr5, ventas: ventasExceso, precioRefUsd: null, tcUsd: TC });
+    const lAviso = lineasExceso.find(l => l.id_ref === 'rollos_aviso_exceso');
+    assert('C2-2b: aviso exceso visible (_aviso_implicito)', lAviso != null && lAviso._aviso_implicito, true);
+    assert('C2-2b: aviso exceso monto_ars = 0 (no suma)', lAviso.monto_ars, 0);
+    assert('C2-2b: aviso exceso excluida=false', lAviso.excluida, false);
+
+    // Defecto 2 — aviso vendidos > 0, hechos == 0
+    const lineasSinH = mgLineasRollos({ hechosArr: [], ventas: [{ cantidad: 5, precio: 30, moneda: 'USD' }], precioRefUsd: null, tcUsd: TC });
+    const lAvisoSinH = lineasSinH.find(l => l.id_ref === 'rollos_aviso_sin_hechos');
+    assert('C2-2b: aviso sin hechos visible', lAvisoSinH != null && lAvisoSinH._aviso_implicito, true);
   }
 
   // ── mgLineaPastaje ──────────────────────────────────────────────────────────
   console.log('\n── C2-2: mgLineaPastaje ──');
   {
     const TC = 1500;
-    const contrato = { id: 'cob1', nombre: 'Pastaje Lote Norte', sentido: 'cobra', hectareas: 100 };
+    const contrato = { id: 'cob1', nombre: 'Pastaje Lote Norte', sentido: 'cobra', hectareas: null };
     const cuotas = [
       { contrato_id: 'cob1', campania: '27/28', total: 1200000, neto: 1200000, indice: 1.1 },
       { contrato_id: 'cob1', campania: '27/28', total:  800000, neto:  800000, indice: 1.2 },
     ];
-    // 1200000 + 800000 = 2000000 ARS total para 100ha; lote tiene 50ha → pct=0.5 → 1000000 ARS
-    const linea = mgLineaPastaje({ contrato, cuotas, campania: '27/28', haLote: 50, tcUsd: TC });
-    assert('C2-2: pastaje not null', linea !== null, true);
-    assert('C2-2: pastaje tipo=ingreso', linea.tipo, 'ingreso');
-    assert('C2-2: pastaje rubro=pastaje', linea.rubro, 'pastaje');
-    assert('C2-2: pastaje monto_ars = 1000000', linea.monto_ars, 1000000);
-    assert('C2-2: pastaje monto_usd = 666.67', Math.round(linea.monto_usd * 100)/100,
-      Math.round(1000000/TC * 100)/100);
-    assert('C2-2: pastaje es_estimado=false (tiene indices)', linea.es_estimado, false);
+    // 1200000 + 800000 = 2000000 ARS total; 2 lotes 12+19 = 31ha vinculados
+    // Lote A (12ha): pct = 12/31 → 2000000 * 12/31 ≈ 774193.5
+    const lineaA = mgLineaPastaje({ contrato, cuotas, campania: '27/28', haLote: 12, haTotalVinculada: 31, tcUsd: TC });
+    assert('C2-2: pastaje not null', lineaA !== null, true);
+    assert('C2-2: pastaje tipo=ingreso', lineaA.tipo, 'ingreso');
+    assert('C2-2: pastaje rubro=pastaje', lineaA.rubro, 'pastaje');
+    assertCerca('C2-2: pastaje lote 12ha/31ha ≈ 774193', lineaA.monto_ars, 2000000 * 12/31, 1);
+    // Lote B (19ha): pct = 19/31 → 2000000 * 19/31 ≈ 1225806.5
+    const lineaB = mgLineaPastaje({ contrato, cuotas, campania: '27/28', haLote: 19, haTotalVinculada: 31, tcUsd: TC });
+    assertCerca('C2-2: pastaje lote 19ha/31ha ≈ 1225807', lineaB.monto_ars, 2000000 * 19/31, 1);
+    // La suma de ambos lotes == total de cuotas
+    assertCerca('C2-2: pastaje suma lotes == total cuotas', lineaA.monto_ars + lineaB.monto_ars, 2000000, 1);
+    assert('C2-2: pastaje es_estimado=false (tiene totales)', lineaA.es_estimado, false);
 
-    // Sin índice → es_estimado=true
-    const cuotasSinIdx = [{ contrato_id: 'cob1', campania: '27/28', total: 500000, neto: 500000, indice: null }];
-    const lineaSinIdx = mgLineaPastaje({ contrato, cuotas: cuotasSinIdx, campania: '27/28', haLote: 100, tcUsd: TC });
-    assert('C2-2: pastaje sin índice → es_estimado', lineaSinIdx.es_estimado, true);
+    // Sin haTotalVinculada → haLote como 100% (caso 1 lote)
+    const lineaUnico = mgLineaPastaje({ contrato, cuotas, campania: '27/28', haLote: 50, haTotalVinculada: null, tcUsd: TC });
+    assert('C2-2: pastaje sin haTotalVinculada → 100% (2000000)', lineaUnico.monto_ars, 2000000);
 
     // Otra campaña → null
     const lineaOtraCamp = mgLineaPastaje({ contrato, cuotas, campania: '26/27', haLote: 100, tcUsd: TC });
@@ -2651,9 +2697,31 @@ console.log('\n── META: funciones no atrapadas en bloque Node ──');
     const lineaSinCuotas = mgLineaPastaje({ contrato, cuotas: [], campania: '27/28', haLote: 100, tcUsd: TC });
     assert('C2-2: pastaje sin cuotas → null', lineaSinCuotas, null);
 
-    // haLote >= haCont → pct=1
-    const lineaFull = mgLineaPastaje({ contrato, cuotas, campania: '27/28', haLote: 100, tcUsd: TC });
-    assert('C2-2: pastaje haLote=haCont → 2000000', lineaFull.monto_ars, 2000000);
+    // Defecto 3b — cuotas sin total pero con kg → estimar con índice
+    console.log('\n── C2-2b: pastaje cuotas sin total ──');
+    const INDICE = 850;
+    const cuotasMix5 = [
+      { contrato_id: 'cob1', campania: '27/28', total: 500000, indice: 1.1, kg: null },   // con total
+      { contrato_id: 'cob1', campania: '27/28', total: 400000, indice: 1.2, kg: null },   // con total
+      { contrato_id: 'cob1', campania: '27/28', total: null,   indice: null, kg: 1000 }, // sin total, kg
+      { contrato_id: 'cob1', campania: '27/28', total: null,   indice: null, kg: 1200 }, // sin total, kg
+      { contrato_id: 'cob1', campania: '27/28', total: null,   indice: null, kg:  800 }, // sin total, kg
+    ];
+    const indices = [
+      { mes: '2027-11', promedio: INDICE },
+      { mes: '2027-10', promedio: 800 },
+    ];
+    // 500000 + 400000 + (1000+1200+800)*850 = 900000 + 3000*850 = 900000 + 2550000 = 3450000
+    const lineaEstimada = mgLineaPastaje({ contrato, cuotas: cuotasMix5, campania: '27/28', haLote: 100, haTotalVinculada: null, indices, tcUsd: TC });
+    assert('C2-2b: pastaje con cuotas estimadas not null', lineaEstimada !== null, true);
+    assert('C2-2b: pastaje cuotas estimadas → es_estimado=true', lineaEstimada.es_estimado, true);
+    assertCerca('C2-2b: pastaje cuotas estimadas monto', lineaEstimada.monto_ars, 3450000, 1);
+
+    // Cuotas sin total y sin kg → faltante
+    const cuotasSinKg = [{ contrato_id: 'cob1', campania: '27/28', total: null, indice: null, kg: null }];
+    const lineaFaltante = mgLineaPastaje({ contrato, cuotas: cuotasSinKg, campania: '27/28', haLote: 100, haTotalVinculada: null, indices, tcUsd: TC });
+    assert('C2-2b: pastaje sin kg → faltante', lineaFaltante != null && lineaFaltante.faltante === true, true);
+    assert('C2-2b: pastaje sin kg → monto_ars null', lineaFaltante.monto_ars, null);
   }
 
   // ── mgArmarReporteCiclo con rollos y pastaje ────────────────────────────────

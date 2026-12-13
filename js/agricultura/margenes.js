@@ -1639,9 +1639,21 @@ function _mgComputarLineasFicha(ciclo, campSel, dc) {
     );
     for (const contrato of contratosCobra) {
       const cuotasContrato = (dc.alqCuotas || []).filter(q => q.contrato_id === contrato.id);
+      // Suma de ha de todos los ciclos vinculados al contrato en esta campaña
+      const loteIdsVinculados = contratosLotes
+        .filter(cl => cl.contrato_id === contrato.id)
+        .map(cl => cl.lote_id);
+      const ciclosVinculados = (_mgCiclos || []).filter(c =>
+        loteIdsVinculados.includes(c.lote_id) && mgNormalizarCampania(c.campania) === campN
+      );
+      const haTotalVinculada = ciclosVinculados.length > 0
+        ? ciclosVinculados.reduce((s, c) => s + (c.hectareas || 0), 0)
+        : null;
       const lineaPastaje = mgLineaPastaje({
         contrato, cuotas: cuotasContrato,
-        campania: campN, haLote: ciclo.hectareas, tcUsd: _mgTcUsd,
+        campania: campN, haLote: ciclo.hectareas,
+        haTotalVinculada, indices: dc.alqIndices,
+        tcUsd: _mgTcUsd,
       });
       if (lineaPastaje) lineasCalc.push(lineaPastaje);
     }
