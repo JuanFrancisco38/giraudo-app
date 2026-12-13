@@ -28,6 +28,9 @@ let _mgMargenesGuardados = []; // filas de margenes_lote cargadas al iniciar
 let _mgResumenCalc = {}; // cache: { [cicloId]: { ingreso, costo, margen, ... } }
 let _mgResumenMoneda = 'ARS'; // moneda elegida en el resumen de campaña
 let _mgFichaCampSel  = null;  // campaña seleccionada dentro de la ficha (plurianual)
+let _mgRollosData    = [];    // filas de margen_rollos del ciclo/campaña actual
+let _mgContratosLotes = [];   // filas de alquiler_contrato_lotes
+let _mgPreciosCache  = [];    // filas de margen_precios (precios de referencia)
 
 // mgNombreCanonCampo está definida en margenes_calc.js (cargada antes)
 
@@ -1612,6 +1615,38 @@ function _mgComputarLineasFicha(ciclo, campSel, dc) {
         ocupacion: ocupParaAlq, modoAlquiler: ciclo.modo_alquiler || 'auto',
         kgTotalVendidosCultivo: kgTotalVendidosCultivo || undefined });
 
+  // ── Rollos (C2-2) ────────────────────────────────────────────────────────────
+  if (mgEsAlfalfa(ciclo.cultivo) || mgEsPasturaPermanente(ciclo.cultivo)) {
+    const hechosArr  = mgRollosHechos(trabajosCiclo);
+    const ventas     = (dc.rollosRows || []);
+    const precioRows = (dc.todosPrecios || []).filter(p =>
+      p.producto === 'rollo' && p.tipo === 'referencia_consumo' &&
+      mgNormalizarCampania(p.campania) === campN
+    );
+    const precioRefUsd = precioRows.length ? precioRows[0].precio : null;
+    const lineasRollos = mgLineasRollos({ hechosArr, ventas, precioRefUsd, tcUsd: _mgTcUsd });
+    lineasCalc.push(...lineasRollos);
+  }
+
+  // ── Pastaje (C2-2) ───────────────────────────────────────────────────────────
+  {
+    const contratosLotes = (dc.contratosLotesRows || _mgContratosLotes || []);
+    const contratoIdsDeEsteLote = contratosLotes
+      .filter(cl => cl.lote_id === ciclo.lote_id)
+      .map(cl => cl.contrato_id);
+    const contratosCobra = (dc.alqContratos || []).filter(c =>
+      c.sentido === 'cobra' && contratoIdsDeEsteLote.includes(c.id)
+    );
+    for (const contrato of contratosCobra) {
+      const cuotasContrato = (dc.alqCuotas || []).filter(q => q.contrato_id === contrato.id);
+      const lineaPastaje = mgLineaPastaje({
+        contrato, cuotas: cuotasContrato,
+        campania: campN, haLote: ciclo.hectareas, tcUsd: _mgTcUsd,
+      });
+      if (lineaPastaje) lineasCalc.push(lineaPastaje);
+    }
+  }
+
   // Agregar línea de implantación para ciclos plurianuales
   if (ciclo.plurianual) {
     const campImpl = ciclo.campania_implantacion;
@@ -1646,17 +1681,20 @@ async function _mgRenderTabMargen(cont, ciclo, lote, headerHtml) {
   const lote  = _mgLotes.find(l => l.id === ciclo.lote_id) || {};
 
   const [margenRows, todasLiquidaciones, todosPrecios, tarifas, tablaPrecios,
-         alqContratos, alqCuotas, alqIndices, alqManuales, boletasRaw] = await Promise.all([
+         alqContratos, alqCuotas, alqIndices, alqManuales, boletasRaw,
+         rollosRows, contratosLotesRows] = await Promise.all([
     _mgGet('margenes_lote', `?ciclo_id=eq.${ciclo.id}&campania=eq.${encodeURIComponent(campN)}&limit=1`),
     _mgGet('liquidaciones_granos', '?order=fecha.asc'),
     _mgGet('margen_precios', '?order=campania.desc,producto.asc'),
     _mgGet('tarifas_trabajos', ''),
     _mgGet('tabla_precios', '?order=rubro,producto'),
-    _mgGet('alquiler_contratos', '?select=id,nombre,sentido,campo,hectareas,activo&activo=eq.true'),
-    _mgGet('alquiler_cuotas', '?select=id,contrato_id,campania,kg,indice,total,dolar&order=mes.asc'),
+    _mgGet('alquiler_contratos', '?select=id,nombre,sentido,campo,hectareas,lotes,activo&activo=eq.true'),
+    _mgGet('alquiler_cuotas', '?select=id,contrato_id,campania,kg,indice,total,neto,dolar&order=mes.asc'),
     _mgGet('alquiler_indices', '?select=mes,promedio&order=mes.desc&limit=12'),
     _mgGet('margen_alquiler_campo', ''),
     _mgGet('boletas', '?select=id,fecha,concepto,monto,proveedor,categoria,observaciones'),
+    _mgGet('margen_rollos', `?ciclo_id=eq.${ciclo.id}&campania=eq.${encodeURIComponent(campN)}`),
+    _mgGet('alquiler_contrato_lotes', ''),
   ]);
   const boletas = (boletasRaw || []).filter(b => {
     try { return JSON.parse(b.observaciones || '{}').tipo_factura === 'recibida'; } catch(e) { return false; }
@@ -1666,6 +1704,9 @@ async function _mgRenderTabMargen(cont, ciclo, lote, headerHtml) {
   _mgAlqCuotasCache    = alqCuotas;
   _mgAlqIndicesCache   = alqIndices;
   _mgAlqManualesCache  = alqManuales;
+  _mgRollosData        = rollosRows || [];
+  _mgContratosLotes    = contratosLotesRows || [];
+  _mgPreciosCache      = todosPrecios || [];
 
   _mgMargenData = margenRows[0] || null;
   let lineasGuardadas = [];
@@ -1676,7 +1717,8 @@ async function _mgRenderTabMargen(cont, ciclo, lote, headerHtml) {
   _mgTarifasCache = tarifas || [];
 
   const dc = { todasLiquidaciones, todosPrecios, tarifas, tablaPrecios,
-               alqContratos, alqCuotas, alqIndices, alqManuales, boletas };
+               alqContratos, alqCuotas, alqIndices, alqManuales, boletas,
+               rollosRows, contratosLotesRows };
   const { lineas: lineasCalc, estado, kgCosecha, sinPrecioEstimado } =
     _mgComputarLineasFicha(ciclo, campSel, dc);
 
@@ -2041,7 +2083,203 @@ function _mgRenderMargenContenido(mc, ciclo, lote, estado, kgCosecha, sinPrecioE
         </table></div>
       </div>
     </div>
+
+    ${_mgRenderPanelRollos(ciclo, campSel)}
+    ${_mgRenderPanelPastaje(ciclo, campSel)}
   `;
+}
+
+// ── Panel de rollos ───────────────────────────────────────────────────────────
+function _mgRenderPanelRollos(ciclo, campSel) {
+  if (!mgEsAlfalfa(ciclo.cultivo) && !mgEsPasturaPermanente(ciclo.cultivo)) return '';
+  const campN = mgNormalizarCampania(campSel);
+  const cultNorm = mgNormalizarCultivo(ciclo.cultivo);
+  const trabajosCamp = _mgTrabajos.filter(t =>
+    t.lote_id === ciclo.lote_id &&
+    mgNormalizarCultivo(t.cultivo) === cultNorm &&
+    mgNormalizarCampania(t.campania) === campN &&
+    t.tipo_labor === 'enrollado' && (t.cantidad_rollos || 0) > 0
+  );
+  const hechosArr = mgRollosHechos(trabajosCamp);
+  const totalHechos = hechosArr.reduce((s, h) => s + (h.cantidad || 0), 0);
+  const ventas = _mgRollosData.filter(v => mgNormalizarCampania(v.campania) === campN);
+  const totalVendidos = ventas.reduce((s, v) => s + (v.cantidad || 0), 0);
+  const totalConsumo = Math.max(0, totalHechos - totalVendidos);
+
+  const precioRef = (_mgPreciosCache || []).find(p =>
+    p.producto === 'rollo' && p.tipo === 'referencia_consumo' &&
+    mgNormalizarCampania(p.campania) === campN
+  );
+
+  const filasTandas = hechosArr.length
+    ? hechosArr.map(h => `<tr><td style="font-size:11px">${h.fecha || '—'}</td><td style="text-align:right;font-size:11px">${fmtNum(h.cantidad)}</td></tr>`).join('')
+    : `<tr><td colspan="2" style="color:var(--texto-suave);font-size:11px;font-style:italic">Sin enrollado registrado en esta campaña</td></tr>`;
+
+  const filasVentas = ventas.map((v, i) => `
+    <tr>
+      <td style="font-size:11px">${v.fecha || '—'}</td>
+      <td style="text-align:right;font-size:11px">${fmtNum(v.cantidad)}</td>
+      <td style="text-align:right;font-size:11px">${v.precio != null ? fmtNum(v.precio) : '—'} ${v.moneda || ''}</td>
+      <td style="font-size:11px">${_esc(v.comprador || '')}</td>
+      <td style="font-size:11px">${_esc(v.nota || '')}</td>
+      <td><button class="btn-sm" onclick="mgBorrarRollo('${v.id}')" style="color:var(--rojo)" title="Borrar">✕</button></td>
+    </tr>`).join('');
+
+  const advertencia = totalVendidos > totalHechos && totalHechos > 0
+    ? `<div style="padding:6px 10px;background:#fde;border-radius:5px;font-size:12px;color:var(--rojo);margin-bottom:8px">⚠ Vendidos (${totalVendidos}) > hechos (${totalHechos})</div>`
+    : '';
+
+  return `
+    <div class="card" style="margin-top:14px">
+      <div class="card-header"><h3>Rollos — campaña ${campSel}</h3></div>
+      <div class="card-body">
+        ${advertencia}
+        <div style="display:flex;gap:24px;flex-wrap:wrap;font-size:13px;margin-bottom:12px">
+          <div><span style="color:var(--texto-suave)">Hechos</span><br><strong>${fmtNum(totalHechos)}</strong></div>
+          <div><span style="color:var(--texto-suave)">Vendidos</span><br><strong>${fmtNum(totalVendidos)}</strong></div>
+          <div><span style="color:var(--texto-suave)">Consumo propio</span><br><strong>${fmtNum(totalConsumo)}</strong></div>
+          <div><span style="color:var(--texto-suave)">Precio ref.</span><br>
+            <strong>${precioRef ? fmtNum(precioRef.precio) + ' USD' : '—'}</strong>
+            <button class="btn-sm btn-outline" style="margin-left:6px" onclick="mgEditarPrecioRollo('${encodeURIComponent(campN)}')">✎</button>
+          </div>
+        </div>
+        <div style="display:flex;gap:16px;flex-wrap:wrap">
+          <div style="flex:1;min-width:200px">
+            <div style="font-size:11px;font-weight:600;color:var(--texto-suave);margin-bottom:4px">TANDAS DE ENROLLADO</div>
+            <table style="width:100%;font-size:11px"><thead><tr><th style="text-align:left">Fecha</th><th style="text-align:right">Cant.</th></tr></thead>
+            <tbody>${filasTandas}</tbody></table>
+          </div>
+          <div style="flex:2;min-width:280px">
+            <div style="font-size:11px;font-weight:600;color:var(--texto-suave);margin-bottom:4px">VENTAS</div>
+            <table style="width:100%;font-size:11px"><thead><tr>
+              <th style="text-align:left">Fecha</th><th style="text-align:right">Cant.</th>
+              <th style="text-align:right">Precio</th><th style="text-align:left">Comprador</th>
+              <th style="text-align:left">Nota</th><th></th>
+            </tr></thead>
+            <tbody id="mg-rollos-ventas">${filasVentas || '<tr><td colspan="6" style="color:var(--texto-suave);font-style:italic">Sin ventas registradas</td></tr>'}</tbody></table>
+            <div id="mg-rollos-form" style="margin-top:8px;display:flex;gap:6px;flex-wrap:wrap;align-items:flex-end">
+              <div><div style="font-size:10px;color:var(--texto-suave)">Fecha</div><input type="date" id="rll-fecha" style="width:120px;padding:3px 6px;font-size:11px;border:1px solid var(--gris-borde);border-radius:4px"></div>
+              <div><div style="font-size:10px;color:var(--texto-suave)">Cantidad</div><input type="number" id="rll-cant" min="1" placeholder="cant." style="width:70px;padding:3px 6px;font-size:11px;border:1px solid var(--gris-borde);border-radius:4px"></div>
+              <div><div style="font-size:10px;color:var(--texto-suave)">Precio</div><input type="number" id="rll-precio" min="0" placeholder="precio" style="width:80px;padding:3px 6px;font-size:11px;border:1px solid var(--gris-borde);border-radius:4px"></div>
+              <div><div style="font-size:10px;color:var(--texto-suave)">Moneda</div><select id="rll-moneda" style="padding:3px 6px;font-size:11px;border:1px solid var(--gris-borde);border-radius:4px"><option value="USD">USD</option><option value="ARS">ARS</option></select></div>
+              <div><div style="font-size:10px;color:var(--texto-suave)">Comprador</div><input type="text" id="rll-comprador" placeholder="nombre" style="width:110px;padding:3px 6px;font-size:11px;border:1px solid var(--gris-borde);border-radius:4px"></div>
+              <div><div style="font-size:10px;color:var(--texto-suave)">Nota</div><input type="text" id="rll-nota" placeholder="nota" style="width:100px;padding:3px 6px;font-size:11px;border:1px solid var(--gris-borde);border-radius:4px"></div>
+              <button class="btn-sm btn-primary" onclick="mgGuardarRollo('${ciclo.id}','${encodeURIComponent(campN)}')">+ Agregar venta</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+async function mgGuardarRollo(cicloId, campEncoded) {
+  const campania = decodeURIComponent(campEncoded);
+  const fecha    = document.getElementById('rll-fecha')?.value || null;
+  const cant     = parseFloat(document.getElementById('rll-cant')?.value);
+  const precio   = parseFloat(document.getElementById('rll-precio')?.value);
+  const moneda   = document.getElementById('rll-moneda')?.value || 'USD';
+  const comprador = (document.getElementById('rll-comprador')?.value || '').trim();
+  const nota     = (document.getElementById('rll-nota')?.value || '').trim();
+  if (!cant || cant <= 0) { toast('Ingresá una cantidad válida', 'var(--bordo)'); return; }
+  const data = { ciclo_id: cicloId, campania, cantidad: cant,
+                 precio: isNaN(precio) ? null : precio, moneda, comprador: comprador || null,
+                 nota: nota || null, fecha: fecha || null };
+  const r = await _sbW('POST', 'margen_rollos', data, '', 'rollos');
+  if (r) { toast('Venta guardada', 'var(--verde)'); await mgRecalcularMargen(); }
+}
+
+async function mgBorrarRollo(id) {
+  if (!confirm('¿Borrar esta venta?')) return;
+  await _sbW('DELETE', 'margen_rollos', null, `?id=eq.${id}`, 'rollos');
+  await mgRecalcularMargen();
+}
+
+async function mgEditarPrecioRollo(campEncoded) {
+  const campania = decodeURIComponent(campEncoded);
+  const actual = prompt(`Precio de referencia para consumo propio — campaña ${campania}\n(en USD por rollo):`, '');
+  if (actual === null) return;
+  const precio = parseFloat(actual.replace(',', '.'));
+  if (isNaN(precio) || precio <= 0) { toast('Precio inválido', 'var(--bordo)'); return; }
+  await _sbW('POST', 'margen_precios',
+    { campania, producto: 'rollo', tipo: 'referencia_consumo', precio, unidad: 'USD/rollo' },
+    '', 'margen_precios');
+  toast('Precio guardado', 'var(--verde)');
+  await mgRecalcularMargen();
+}
+
+// ── Panel de pastaje ──────────────────────────────────────────────────────────
+function _mgRenderPanelPastaje(ciclo, campSel) {
+  const campN = mgNormalizarCampania(campSel);
+  const contratosLotes = _mgContratosLotes || [];
+  const contratoIdsDeEsteLote = contratosLotes
+    .filter(cl => cl.lote_id === ciclo.lote_id).map(cl => cl.contrato_id);
+  const contratosCobra = (_mgAlqContratosCache || []).filter(c =>
+    c.sentido === 'cobra' && contratoIdsDeEsteLote.includes(c.id)
+  );
+  // Contratos cobra sin lote asignado (de cualquier campo)
+  const todosContratosCobra = (_mgAlqContratosCache || []).filter(c => c.sentido === 'cobra');
+  const contratosSinLote = todosContratosCobra.filter(c => {
+    const loteIds = contratosLotes.filter(cl => cl.contrato_id === c.id).map(cl => cl.lote_id);
+    return loteIds.length === 0;
+  });
+
+  let rows = '';
+  for (const c of contratosCobra) {
+    const cuotas = (_mgAlqCuotasCache || []).filter(q =>
+      q.contrato_id === c.id && mgNormalizarCampania(q.campania) === campN
+    );
+    const totalArs = cuotas.reduce((s, q) => s + (q.total || q.neto || 0), 0);
+    const nSinIndice = cuotas.filter(q => q.indice == null).length;
+    rows += `<tr>
+      <td style="font-size:11px">${_esc(c.nombre || '—')}</td>
+      <td style="font-size:11px;text-align:right">${fmtNum(c.hectareas)}</td>
+      <td style="font-size:11px;text-align:right">${cuotas.length}</td>
+      <td style="font-size:11px;text-align:right">${totalArs ? fmtMonto(totalArs, 'ARS') : '—'}</td>
+      <td style="font-size:11px">${nSinIndice > 0 ? `<span style="color:var(--rojo)">${nSinIndice} sin índice (estimado)</span>` : '✓'}</td>
+      <td><button class="btn-sm" onclick="mgDesvincularPastaje('${c.id}','${ciclo.lote_id}')" style="color:var(--rojo)" title="Desvincular">✕</button></td>
+    </tr>`;
+  }
+  if (!rows) rows = `<tr><td colspan="6" style="color:var(--texto-suave);font-size:11px;font-style:italic">Sin contratos cobra vinculados a este lote</td></tr>`;
+
+  let sinLoteHtml = '';
+  if (contratosSinLote.length) {
+    sinLoteHtml = `<div style="margin-top:10px">
+      <div style="font-size:11px;font-weight:600;color:var(--texto-suave);margin-bottom:4px">ALQUILERES COBRA SIN LOTE ASIGNADO</div>
+      ${contratosSinLote.map(c => `
+        <div style="display:flex;gap:8px;align-items:center;padding:4px 0;border-bottom:1px solid var(--gris-borde)">
+          <span style="font-size:12px;flex:1">${_esc(c.nombre||'—')} · ${_esc(c.campo||'')} · ${fmtNum(c.hectareas)} ha</span>
+          <button class="btn-sm btn-primary" onclick="mgVincularPastaje('${c.id}','${ciclo.lote_id}')">Vincular a este lote</button>
+        </div>`).join('')}
+    </div>`;
+  }
+
+  return `
+    <div class="card" style="margin-top:14px">
+      <div class="card-header"><h3>Pastaje — contratos cobra</h3></div>
+      <div class="card-body">
+        <table style="width:100%;font-size:11px"><thead><tr>
+          <th style="text-align:left">Contrato</th><th style="text-align:right">Ha</th>
+          <th style="text-align:right">Cuotas ${campSel}</th><th style="text-align:right">Total ARS</th>
+          <th>Estado</th><th></th>
+        </tr></thead><tbody>${rows}</tbody></table>
+        ${sinLoteHtml}
+      </div>
+    </div>
+  `;
+}
+
+async function mgVincularPastaje(contratoId, loteId) {
+  const r = await _sbW('POST', 'alquiler_contrato_lotes',
+    { contrato_id: contratoId, lote_id: loteId }, '', 'contrato_lotes');
+  if (r) { toast('Contrato vinculado', 'var(--verde)'); await mgRecalcularMargen(); }
+}
+
+async function mgDesvincularPastaje(contratoId, loteId) {
+  if (!confirm('¿Desvincular este contrato de este lote?')) return;
+  await _sbW('DELETE', 'alquiler_contrato_lotes', null,
+    `?contrato_id=eq.${contratoId}&lote_id=eq.${loteId}`, 'contrato_lotes');
+  await mgRecalcularMargen();
 }
 
 function mgExcluirLinea(idx) {
@@ -2141,17 +2379,22 @@ async function mgRecalcularMargen() {
   const mc = document.getElementById('mg-margen-cont');
   if (!mc || !ciclo) return;
   mc.innerHTML = '<div style="padding:16px;color:var(--texto-suave);font-size:13px">Recalculando…</div>';
+  const campSel2 = (ciclo.plurianual && _mgFichaCampSel) ? _mgFichaCampSel : ciclo.campania;
+  const campN2 = mgNormalizarCampania(campSel2);
   const [todasLiquidaciones, todosPrecios, tarifas, tablaPrecios2,
-         alqContratos2, alqCuotas2, alqIndices2, alqManuales2, boletasRaw2] = await Promise.all([
+         alqContratos2, alqCuotas2, alqIndices2, alqManuales2, boletasRaw2,
+         rollosRows2, contratosLotesRows2] = await Promise.all([
     _mgGet('liquidaciones_granos', '?order=fecha.asc'),
     _mgGet('margen_precios', '?order=campania.desc,producto.asc'),
     _mgGet('tarifas_trabajos', ''),
     _mgGet('tabla_precios', '?order=rubro,producto'),
-    _mgGet('alquiler_contratos', '?select=id,nombre,sentido,campo,hectareas,activo&activo=eq.true'),
-    _mgGet('alquiler_cuotas', '?select=id,contrato_id,campania,kg,indice,total,dolar&order=mes.asc'),
+    _mgGet('alquiler_contratos', '?select=id,nombre,sentido,campo,hectareas,lotes,activo&activo=eq.true'),
+    _mgGet('alquiler_cuotas', '?select=id,contrato_id,campania,kg,indice,total,neto,dolar&order=mes.asc'),
     _mgGet('alquiler_indices', '?select=mes,promedio&order=mes.desc&limit=12'),
     _mgGet('margen_alquiler_campo', ''),
     _mgGet('boletas', '?select=id,fecha,concepto,monto,proveedor,categoria,observaciones'),
+    _mgGet('margen_rollos', `?ciclo_id=eq.${ciclo.id}&campania=eq.${encodeURIComponent(campN2)}`),
+    _mgGet('alquiler_contrato_lotes', ''),
   ]);
   const boletas2 = (boletasRaw2 || []).filter(b => {
     try { return JSON.parse(b.observaciones || '{}').tipo_factura === 'recibida'; } catch(e) { return false; }
@@ -2160,12 +2403,16 @@ async function mgRecalcularMargen() {
   _mgAlqCuotasCache    = alqCuotas2;
   _mgAlqIndicesCache   = alqIndices2;
   _mgAlqManualesCache  = alqManuales2;
+  _mgRollosData        = rollosRows2 || [];
+  _mgContratosLotes    = contratosLotesRows2 || [];
+  _mgPreciosCache      = todosPrecios || [];
   _mgTarifasCache = tarifas || [];
 
-  const campSel = (ciclo.plurianual && _mgFichaCampSel) ? _mgFichaCampSel : ciclo.campania;
+  const campSel = campSel2;
   const dc = { todasLiquidaciones, todosPrecios, tarifas, tablaPrecios: tablaPrecios2,
                alqContratos: alqContratos2, alqCuotas: alqCuotas2,
-               alqIndices: alqIndices2, alqManuales: alqManuales2, boletas: boletas2 };
+               alqIndices: alqIndices2, alqManuales: alqManuales2, boletas: boletas2,
+               rollosRows: rollosRows2, contratosLotesRows: contratosLotesRows2 };
   const { lineas: lineasCalc, estado, kgCosecha, sinPrecioEstimado } =
     _mgComputarLineasFicha(ciclo, campSel, dc);
 

@@ -155,7 +155,15 @@ function mgHtmlTablaReporte(rpt) {
   // ── INGRESOS ──────────────────────────────────────────────────────────────
   if (secIngreso.length) {
     tbody += `<tr><td colspan="5" style="padding:6px 9px;font-size:11px;font-weight:700;color:#fff;background:#3b3b3b;border-top:2px solid ${BORDO}">INGRESOS</td></tr>`;
-    secIngreso.forEach(s => s.lineas.forEach(l => { tbody += trLinea(l); }));
+    const ingresoLabels = { ingresos: null, rollos: 'ROLLOS', pastaje: 'PASTAJE' };
+    secIngreso.forEach(s => {
+      if (!s.lineas.length) return;
+      const subLabel = ingresoLabels[s.id] !== undefined ? ingresoLabels[s.id] : s.label.toUpperCase();
+      if (subLabel) {
+        tbody += `<tr><td colspan="5" style="padding:4px 9px;font-size:11px;font-weight:700;color:${BORDO};background:#f3e6e9;border-top:1px solid ${BORDO}">${subLabel}</td></tr>`;
+      }
+      s.lineas.forEach(l => { tbody += trLinea(l); });
+    });
   }
 
   // ── COSTOS ────────────────────────────────────────────────────────────────
@@ -846,7 +854,24 @@ function _mgExcelHojasCiclo(rpt, _ciclo) {
     },
   };
 
-  return [resHoja, icHoja, labHoja, insHoja];
+  // ── Hoja 5: Rollos (si hay) ──────────────────────────────────────────────
+  const rollosSecL = secciones.filter(s => s.id === 'rollos' || s.id === 'pastaje').flatMap(s => s.lineas);
+  const hojas = [resHoja, icHoja, labHoja, insHoja];
+  if (rollosSecL.length) {
+    const CAB_ROL = ['Concepto','Rubro','Cantidad','Unidad','Precio unit.','Monto ARS','Monto USD','Nota'];
+    const NC_ROL = CAB_ROL.length;
+    const rolFilas = [[titulo],[],CAB_ROL,...rollosSecL.map(l=>[l.concepto||'',l.rubro||'',l.cantidad!=null?l.cantidad:null,l.unidad||'',l.precio_unitario!=null?l.precio_unitario:null,l.monto_ars,l.monto_usd,l.nota||''])];
+    hojas.push({ nombre: 'Rollos y Pastaje', filas: rolFilas,
+      config: {
+        anchos: [{wch:36},{wch:16},{wch:11},{wch:10},{wch:15},{wch:14},{wch:12},{wch:24}],
+        formats: ['','',FMT_NUM,'',FMT_ARS,FMT_ARS,FMT_USD,''],
+        estilos: { 0: _XL.cTitulo(NC_ROL), 2: _XL.cHdr(NC_ROL) },
+        autofilterRow: 2,
+        merges: [{ s:{r:0,c:0}, e:{r:0,c:NC_ROL-1} }],
+      },
+    });
+  }
+  return hojas;
 }
 
 // ── Función pura: hojas Excel para el resumen de campaña ─────────────────────

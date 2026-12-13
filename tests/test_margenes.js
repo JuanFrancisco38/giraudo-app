@@ -2540,5 +2540,157 @@ console.log('\n── META: funciones no atrapadas en bloque Node ──');
   assert('C2-1d: secAviso subtotalArs = 0 (aviso sin monto)', secAviso && secAviso.subtotalArs, 0);
 }
 
+// ══════════════════════════════════════════════════════════════════════════════
+// C2-2: Rollos y pastaje
+// ══════════════════════════════════════════════════════════════════════════════
+{
+  const { mgRollosHechos, mgLineasRollos, mgLineaPastaje } =
+    require('../js/agricultura/margenes_calc.js');
+
+  // ── mgRollosHechos ──────────────────────────────────────────────────────────
+  console.log('\n── C2-2: mgRollosHechos ──');
+  {
+    const trabajos = [
+      { tipo_labor: 'enrollado', cantidad_rollos: 40, fecha: '2027-11-01', id: 'w1' },
+      { tipo_labor: 'enrollado', cantidad_rollos: 60, fecha: '2027-11-15', id: 'w2' },
+      { tipo_labor: 'corte',     cantidad_rollos: 10, fecha: '2027-11-02', id: 'w3' },
+      { tipo_labor: 'enrollado', cantidad_rollos: 0,  fecha: '2027-11-20', id: 'w4' },
+    ];
+    const hechos = mgRollosHechos(trabajos);
+    assert('C2-2: hechos solo enrollado con rollos > 0', hechos.length, 2);
+    assert('C2-2: hechos[0].cantidad = 40', hechos[0].cantidad, 40);
+    assert('C2-2: hechos[1].cantidad = 60', hechos[1].cantidad, 60);
+    assert('C2-2: hechos vacío sin trabajos', mgRollosHechos([]).length, 0);
+    assert('C2-2: hechos null => vacío', mgRollosHechos(null).length, 0);
+  }
+
+  // ── mgLineasRollos ──────────────────────────────────────────────────────────
+  console.log('\n── C2-2: mgLineasRollos ──');
+  {
+    const TC = 1500;
+    // 100 hechos, 40 vendidos a US$30, 60 consumo propio ref US$22
+    const hechosArr = [
+      { fecha: '2027-11-01', cantidad: 40 },
+      { fecha: '2027-11-15', cantidad: 60 },
+    ];
+    const ventas = [
+      { cantidad: 40, precio: 30, moneda: 'USD', comprador: 'Alguien', nota: null },
+    ];
+    const precioRefUsd = 22;
+    const lineas = mgLineasRollos({ hechosArr, ventas, precioRefUsd, tcUsd: TC });
+    // Debe haber 2 líneas: vendidos + consumo propio
+    assert('C2-2: 2 líneas (vendidos + consumo)', lineas.length, 2);
+
+    const lVend = lineas.find(l => l.rubro === 'rollos_vendidos');
+    const lCons = lineas.find(l => l.rubro === 'rollos_consumo');
+
+    // Vendidos: 40 × US$30 = US$1200; ARS = 1200 × 1500 = 1,800,000
+    assert('C2-2: vendidos monto_usd = 1200', lVend.monto_usd, 1200);
+    assert('C2-2: vendidos monto_ars = 1800000', lVend.monto_ars, 1800000);
+    assert('C2-2: vendidos cantidad = 40', lVend.cantidad, 40);
+
+    // Consumo propio: 60 × US$22 = US$1320; ARS = 1320 × 1500 = 1,980,000
+    assert('C2-2: consumo monto_usd = 1320', lCons.monto_usd, 1320);
+    assert('C2-2: consumo monto_ars = 1980000', lCons.monto_ars, 1980000);
+    assert('C2-2: consumo es_estimado', lCons.es_estimado, true);
+    assert('C2-2: consumo tipo ingreso', lCons.tipo, 'ingreso');
+
+    // Total en USD: 1200 + 1320 = 2520 USD
+    const totalUsd = lineas.filter(l => l.monto_usd != null).reduce((s,l) => s + l.monto_usd, 0);
+    assert('C2-2: total USD = 2520', totalUsd, 2520);
+
+    // Sin precio de referencia → faltante
+    const lineasSinRef = mgLineasRollos({ hechosArr, ventas, precioRefUsd: null, tcUsd: TC });
+    const lConsSinRef = lineasSinRef.find(l => l.rubro === 'rollos_consumo');
+    assert('C2-2: sin ref → faltante=true', lConsSinRef.faltante, true);
+    assert('C2-2: sin ref → monto_ars=null', lConsSinRef.monto_ars, null);
+
+    // Sin hechos → sin líneas
+    const lineasSinHechos = mgLineasRollos({ hechosArr: [], ventas: [], precioRefUsd, tcUsd: TC });
+    assert('C2-2: sin hechos → 0 líneas', lineasSinHechos.length, 0);
+
+    // Vendidos en ARS
+    const ventasArs = [{ cantidad: 10, precio: 30000, moneda: 'ARS', nota: null }];
+    const hArr2 = [{ cantidad: 10 }];
+    const lineasArs = mgLineasRollos({ hechosArr: hArr2, ventas: ventasArs, precioRefUsd: null, tcUsd: TC });
+    const lVArs = lineasArs.find(l => l.rubro === 'rollos_vendidos');
+    // 10 × 30000 ARS = 300000 ARS; USD = 300000/1500 = 200
+    assert('C2-2: venta ARS monto_ars = 300000', lVArs.monto_ars, 300000);
+    assert('C2-2: venta ARS monto_usd = 200', lVArs.monto_usd, 200);
+  }
+
+  // ── mgLineaPastaje ──────────────────────────────────────────────────────────
+  console.log('\n── C2-2: mgLineaPastaje ──');
+  {
+    const TC = 1500;
+    const contrato = { id: 'cob1', nombre: 'Pastaje Lote Norte', sentido: 'cobra', hectareas: 100 };
+    const cuotas = [
+      { contrato_id: 'cob1', campania: '27/28', total: 1200000, neto: 1200000, indice: 1.1 },
+      { contrato_id: 'cob1', campania: '27/28', total:  800000, neto:  800000, indice: 1.2 },
+    ];
+    // 1200000 + 800000 = 2000000 ARS total para 100ha; lote tiene 50ha → pct=0.5 → 1000000 ARS
+    const linea = mgLineaPastaje({ contrato, cuotas, campania: '27/28', haLote: 50, tcUsd: TC });
+    assert('C2-2: pastaje not null', linea !== null, true);
+    assert('C2-2: pastaje tipo=ingreso', linea.tipo, 'ingreso');
+    assert('C2-2: pastaje rubro=pastaje', linea.rubro, 'pastaje');
+    assert('C2-2: pastaje monto_ars = 1000000', linea.monto_ars, 1000000);
+    assert('C2-2: pastaje monto_usd = 666.67', Math.round(linea.monto_usd * 100)/100,
+      Math.round(1000000/TC * 100)/100);
+    assert('C2-2: pastaje es_estimado=false (tiene indices)', linea.es_estimado, false);
+
+    // Sin índice → es_estimado=true
+    const cuotasSinIdx = [{ contrato_id: 'cob1', campania: '27/28', total: 500000, neto: 500000, indice: null }];
+    const lineaSinIdx = mgLineaPastaje({ contrato, cuotas: cuotasSinIdx, campania: '27/28', haLote: 100, tcUsd: TC });
+    assert('C2-2: pastaje sin índice → es_estimado', lineaSinIdx.es_estimado, true);
+
+    // Otra campaña → null
+    const lineaOtraCamp = mgLineaPastaje({ contrato, cuotas, campania: '26/27', haLote: 100, tcUsd: TC });
+    assert('C2-2: pastaje otra campaña → null', lineaOtraCamp, null);
+
+    // Sin cuotas → null
+    const lineaSinCuotas = mgLineaPastaje({ contrato, cuotas: [], campania: '27/28', haLote: 100, tcUsd: TC });
+    assert('C2-2: pastaje sin cuotas → null', lineaSinCuotas, null);
+
+    // haLote >= haCont → pct=1
+    const lineaFull = mgLineaPastaje({ contrato, cuotas, campania: '27/28', haLote: 100, tcUsd: TC });
+    assert('C2-2: pastaje haLote=haCont → 2000000', lineaFull.monto_ars, 2000000);
+  }
+
+  // ── mgArmarReporteCiclo con rollos y pastaje ────────────────────────────────
+  console.log('\n── C2-2: mgArmarReporteCiclo con rollos ──');
+  {
+    const { mgArmarReporteCiclo } = require('../js/agricultura/margenes_calc.js');
+    const TC = 1500;
+    // Línea de ingreso grano (simple)
+    const lGrano = { id_ref: 'g1', tipo: 'ingreso', rubro: 'soja', concepto: 'Soja', monto_ars: 3000000, monto_usd: 2000, origen: 'calculado', es_estimado: false, ajustada: false, excluida: false };
+    const lVend = { id_ref: 'rollos_vendidos', tipo: 'ingreso', rubro: 'rollos_vendidos', concepto: 'Rollos vendidos (40)', cantidad: 40, monto_ars: 1800000, monto_usd: 1200, origen: 'calculado', es_estimado: false, ajustada: false, excluida: false };
+    const lCons = { id_ref: 'rollos_consumo', tipo: 'ingreso', rubro: 'rollos_consumo', concepto: 'Rollos consumo propio (60)', cantidad: 60, monto_ars: 1980000, monto_usd: 1320, origen: 'calculado', es_estimado: true, ajustada: false, excluida: false };
+    const lPast = { id_ref: 'pastaje_cob1', tipo: 'ingreso', rubro: 'pastaje', concepto: 'Pastaje — Lote Norte', monto_ars: 1000000, monto_usd: 667, origen: 'calculado', es_estimado: false, ajustada: false, excluida: false };
+    const lCosto = { id_ref: 'c1', tipo: 'costo', rubro: 'insumo_semilla', concepto: 'Semilla', monto_ars: 500000, monto_usd: 333, origen: 'calculado', es_estimado: false, ajustada: false, excluida: false };
+
+    const ciclo = { campania: '27/28', cultivo: 'alfalfa', hectareas: 50 };
+    const rpt = mgArmarReporteCiclo(ciclo, [lGrano, lVend, lCons, lPast, lCosto], { tc: TC });
+
+    const secRollos = rpt.secciones.find(s => s.id === 'rollos');
+    const secPastaje = rpt.secciones.find(s => s.id === 'pastaje');
+    const secIngresos = rpt.secciones.find(s => s.id === 'ingresos');
+
+    assert('C2-2: sección rollos existe', secRollos != null, true);
+    assert('C2-2: sección pastaje existe', secPastaje != null, true);
+    assert('C2-2: sección ingresos existe', secIngresos != null, true);
+    assert('C2-2: grano en ingresos, no en rollos', secIngresos.lineas.some(l => l.id_ref === 'g1'), true);
+    assert('C2-2: vendidos en rollos', secRollos.lineas.some(l => l.id_ref === 'rollos_vendidos'), true);
+    assert('C2-2: consumo en rollos', secRollos.lineas.some(l => l.id_ref === 'rollos_consumo'), true);
+    assert('C2-2: pastaje en sección pastaje', secPastaje.lineas.some(l => l.id_ref === 'pastaje_cob1'), true);
+
+    // subtotales de rollos = 1800000 + 1980000 = 3780000
+    assert('C2-2: subtotal rollos ARS', secRollos.subtotalArs, 1800000 + 1980000);
+
+    // suma de subtotales de todas secciones == ingreso total calculado
+    const sumaIngresos = rpt.secciones.filter(s => s.tipo === 'ingreso').reduce((s, sec) => s + sec.subtotalArs, 0);
+    assert('C2-2: suma subtotales ingreso == totales.totalIngresoArs', sumaIngresos, rpt.totales.totalIngresoArs);
+  }
+}
+
 console.log(`\n${passed} pasados · ${failed} fallidos`);
 if (failed) process.exit(1);

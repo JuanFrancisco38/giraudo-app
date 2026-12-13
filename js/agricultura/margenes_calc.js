@@ -494,6 +494,133 @@ function mgLineaImplantacion(opts) {
   };
 }
 
+// ── Rollos (C2-2) ─────────────────────────────────────────────────────────────
+
+// hechos: array de trabajos de un ciclo/campaña → [{fecha, cantidad}] con tipo enrollado
+function mgRollosHechos(trabajosCiclo) {
+  return (trabajosCiclo || [])
+    .filter(t => t.tipo_labor === 'enrollado' && (t.cantidad_rollos || 0) > 0)
+    .map(t => ({ fecha: t.fecha, cantidad: t.cantidad_rollos, id: t.id }));
+}
+
+// Genera líneas de ingreso para rollos.
+// opts: { hechosArr, ventas, precioRefUsd, tcUsd }
+//   hechosArr: resultado de mgRollosHechos
+//   ventas: filas de margen_rollos (cantidad, precio, moneda, comprador, nota)
+//   precioRefUsd: precio de referencia para consumo propio (puede ser null)
+//   tcUsd: tipo de cambio ARS/USD
+function mgLineasRollos(opts) {
+  const { hechosArr, ventas, precioRefUsd, tcUsd } = opts || {};
+  const totalHechos   = (hechosArr || []).reduce((s, h) => s + (h.cantidad || 0), 0);
+  const ventasArr     = (ventas || []).filter(v => (v.cantidad || 0) > 0);
+  const totalVendidos = ventasArr.reduce((s, v) => s + (v.cantidad || 0), 0);
+  const totalConsumo  = Math.max(0, totalHechos - totalVendidos);
+
+  const lineas = [];
+
+  if (totalVendidos > 0) {
+    // Calcular monto total en USD y ARS a partir de cada venta
+    let montoUsdTotal = 0;
+    for (const v of ventasArr) {
+      const precio = v.precio || 0;
+      const montoVenta = precio * (v.cantidad || 0);
+      montoUsdTotal += v.moneda === 'USD'
+        ? montoVenta
+        : (tcUsd ? montoVenta / tcUsd : 0);
+    }
+    const montoArsTotal = tcUsd ? montoUsdTotal * tcUsd : null;
+    const precioUnitArs = totalVendidos ? (montoArsTotal != null ? montoArsTotal / totalVendidos : null) : null;
+
+    lineas.push({
+      id_ref: 'rollos_vendidos',
+      tipo: 'ingreso', rubro: 'rollos_vendidos',
+      concepto: `Rollos vendidos (${totalVendidos})`,
+      cantidad: totalVendidos, unidad: 'rollos',
+      precio_unitario: precioUnitArs,
+      monto_ars: montoArsTotal, monto_usd: montoUsdTotal || null,
+      origen: 'calculado', es_estimado: false, ajustada: false, excluida: false,
+      nota: null,
+    });
+  }
+
+  if (totalConsumo > 0) {
+    if (!precioRefUsd) {
+      lineas.push({
+        id_ref: 'rollos_consumo',
+        tipo: 'ingreso', rubro: 'rollos_consumo',
+        concepto: `Rollos consumo propio (${totalConsumo})`,
+        cantidad: totalConsumo, unidad: 'rollos',
+        precio_unitario: null, monto_ars: null, monto_usd: null,
+        origen: 'calculado', es_estimado: false, ajustada: false, excluida: false,
+        nota: 'Falta precio de referencia',
+        faltante: true,
+      });
+    } else {
+      const montoUsd = totalConsumo * precioRefUsd;
+      const montoArs = tcUsd ? montoUsd * tcUsd : null;
+      lineas.push({
+        id_ref: 'rollos_consumo',
+        tipo: 'ingreso', rubro: 'rollos_consumo',
+        concepto: `Rollos consumo propio (${totalConsumo})`,
+        cantidad: totalConsumo, unidad: 'rollos',
+        precio_unitario: tcUsd ? precioRefUsd * tcUsd : null,
+        monto_ars: montoArs, monto_usd: montoUsd,
+        origen: 'calculado', es_estimado: true, ajustada: false, excluida: false,
+        nota: 'Precio de referencia',
+      });
+    }
+  }
+
+  // Aviso si vendidos > hechos
+  if (totalVendidos > totalHechos && totalHechos > 0) {
+    lineas.push({
+      id_ref: 'rollos_aviso_exceso',
+      tipo: 'ingreso', rubro: 'rollos_vendidos',
+      concepto: `⚠ Vendidos (${totalVendidos}) > hechos (${totalHechos})`,
+      monto_ars: null, monto_usd: null,
+      origen: 'calculado', es_estimado: false, ajustada: false, excluida: true,
+      nota: null,
+    });
+  }
+
+  return lineas;
+}
+
+// ── Pastaje (C2-2) ────────────────────────────────────────────────────────────
+
+// Genera línea de ingreso de pastaje desde un contrato cobra.
+// opts: { contrato, cuotas, campania, haLote, tcUsd }
+//   contrato: fila de alquiler_contratos (sentido='cobra')
+//   cuotas:   filas de alquiler_cuotas del contrato
+//   campania: campaña normalizada
+//   haLote:   ha del ciclo (para prorratear si hay varios lotes)
+//   tcUsd:    TC ARS/USD
+function mgLineaPastaje(opts) {
+  const { contrato, cuotas, campania, haLote, tcUsd } = opts || {};
+  if (!contrato || !cuotas) return null;
+  const campN = mgNormalizarCampania(campania);
+  const cuotasCamp = cuotas.filter(q => mgNormalizarCampania(q.campania) === campN && (q.total || 0) > 0);
+  if (!cuotasCamp.length) return null;
+
+  const haCont  = contrato.hectareas || 1;
+  const pct     = haLote != null ? Math.min(1, haLote / haCont) : 1;
+  const totalArs = cuotasCamp.reduce((s, q) => s + (q.total || q.neto || 0), 0) * pct;
+  if (!totalArs) return null;
+
+  const totalUsd  = tcUsd ? totalArs / tcUsd : null;
+  const esEstimado = cuotasCamp.some(q => q.indice == null);
+
+  return {
+    id_ref: `pastaje_${contrato.id}`,
+    tipo: 'ingreso', rubro: 'pastaje',
+    concepto: contrato.nombre ? `Pastaje — ${contrato.nombre}` : 'Pastaje',
+    cantidad: null, unidad: null, precio_unitario: null,
+    monto_ars: totalArs, monto_usd: totalUsd,
+    origen: 'calculado', es_estimado: esEstimado, ajustada: false, excluida: false,
+    nota: esEstimado ? 'Sin índice — precio estimado' : null,
+  };
+}
+
 // ── Margen bruto ──────────────────────────────────────────────────────────────
 
 // Calcula el margen a partir de las líneas.
@@ -1361,9 +1488,13 @@ function mgArmarReporteCiclo(ciclo, lineas, opts) {
   const esAlquiler     = r => (r||'').toLowerCase() === 'alquiler';
   const esComercial    = r => (r||'').toLowerCase() === 'comercializacion';
   const esImplantacion = r => (r||'').toLowerCase() === 'implantacion';
+  const esRollos       = r => ['rollos_vendidos','rollos_consumo'].includes((r||'').toLowerCase());
+  const esPastaje      = r => (r||'').toLowerCase() === 'pastaje';
   const esOtroManual   = l => l.tipo === 'costo' && l.origen === 'manual' && !esImplantacion(l.rubro);
 
-  const ingresos       = activas.filter(l => l.tipo === 'ingreso');
+  const ingresos       = activas.filter(l => l.tipo === 'ingreso' && !esRollos(l.rubro) && !esPastaje(l.rubro));
+  const rollosL        = activas.filter(l => l.tipo === 'ingreso' && esRollos(l.rubro));
+  const pastajeL       = activas.filter(l => l.tipo === 'ingreso' && esPastaje(l.rubro));
   const insumosL       = activas.filter(l => l.tipo === 'costo' && esRubroInsumo(l.rubro) && l.origen !== 'manual');
   const laboresL       = activas.filter(l => l.tipo === 'costo' && esLabores(l.rubro));
   const contratistasL  = activas.filter(l => l.tipo === 'costo' && esContratistas(l.rubro));
@@ -1383,8 +1514,9 @@ function mgArmarReporteCiclo(ciclo, lineas, opts) {
   }
 
   const costos = conMonto.filter(l => l.tipo === 'costo');
-  const totalIngresoArs = sumarArs(ingresos);
-  const totalIngresoUsd = usdDeTipo(ingresos);
+  const todosIngresos = conMonto.filter(l => l.tipo === 'ingreso');
+  const totalIngresoArs = sumarArs(todosIngresos);
+  const totalIngresoUsd = usdDeTipo(todosIngresos);
   const totalCostoArs   = sumarArs(costos);
   const totalCostoUsd   = usdDeTipo(costos);
   const margenArs       = totalIngresoArs - totalCostoArs;
@@ -1407,6 +1539,8 @@ function mgArmarReporteCiclo(ciclo, lineas, opts) {
   }
   const secciones = [
     seccion('ingresos',      'Ingresos',        'ingreso', ingresos),
+    seccion('rollos',        'Rollos',          'ingreso', rollosL),
+    seccion('pastaje',       'Pastaje',         'ingreso', pastajeL),
     seccion('insumos',       'Insumos',         'costo',   insumosL),
     seccion('labores',       'Labores propias', 'costo',   laboresL),
     seccion('contratistas',  'Contratistas',    'costo',   contratistasL),
@@ -1556,6 +1690,7 @@ if (typeof module !== 'undefined') {
     mgNombreCanonCampo, mgAlquilerCampoCampania, mgResolverTarifaLabor,
     mgCampaniasDePeriodo, mgSugerirAlquilerDeBoletas, mgDatosFilaAlquilerPanel,
     mgTrabajosImplantacion, mgCostoTotalImplantacion, mgCostoImplantacionPorCampania, mgLineaImplantacion,
+    mgRollosHechos, mgLineasRollos, mgLineaPastaje,
     mgPorcentajesCiclo, mgArmarReporteCiclo,
     mgTotalesPorCampo, mgTotalGeneral,
     mgArmarReporteCampania, mgEstadoMargenCiclo,
