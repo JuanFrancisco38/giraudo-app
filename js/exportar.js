@@ -2,12 +2,11 @@
 // Uso básico: exportarXlsx([{ nombre, filas }], 'nombre_archivo')
 // Uso avanzado: cada hoja puede incluir `config`:
 //   config: {
-//     anchos: [{ wch }],          // anchos de columna (por defecto auto)
-//     formats: ['#,##0', ...],    // formatos cell.z por columna (desde fila 1)
-//     estilos: { ri: { ci: { font, fill, alignment } } },  // estilos por celda (ri/ci 0-based)
-//     freeze: { xSplit, ySplit }, // congelar filas/columnas
-//     autofilter: true,           // autofiltro en fila 0
-//     landscape: true,            // orientación horizontal
+//     anchos: [{ wch }],              // anchos de columna (por defecto auto)
+//     formats: ['#,##0', ...],        // formatos cell.z por columna (solo celdas numéricas)
+//     estilos: { ri: { ci: {...} } }, // estilos por celda (ri/ci 0-based); si tiene numFmt tb aplica z
+//     autofilterRow: N,               // fila del encabezado (0-based) para autofiltro
+//     merges: [{s:{r,c},e:{r,c}}],    // rangos a combinar → ws['!merges']
 //   }
 function exportarXlsx(hojas, nombreArchivo) {
   if (typeof XLSX === 'undefined') {
@@ -16,33 +15,32 @@ function exportarXlsx(hojas, nombreArchivo) {
   }
   const wb = XLSX.utils.book_new();
   hojas.forEach(({ nombre, filas, formatos, config }) => {
-    // Convertir Date objects antes de pasar a aoa_to_sheet
-    const filasPrep = filas.map(fila => fila.map(v => v instanceof Date ? v : v));
-    const ws = XLSX.utils.aoa_to_sheet(filasPrep, { cellDates: true });
+    const ws = XLSX.utils.aoa_to_sheet(filas);
 
     const nRows = filas.length;
-    const nCols = filas[0]?.length || 0;
+    // nCols debe abarcar TODAS las filas, no solo la primera (que puede ser el título de 1 col)
+    const nCols = Math.max(0, ...filas.map(f => f ? f.length : 0));
 
-    // Anchos de columna: config.anchos > auto
+    // Anchos de columna
     const cfg = config || {};
     ws['!cols'] = cfg.anchos || (filas[0]?.map((_, ci) =>
       ({ wch: Math.min(50, Math.max(10, ...filas.map(f => String(f[ci] ?? '').length))) })
     ) || []);
 
-    // Formatos por columna: config.formats > formatos (retrocompatible)
+    // Formatos por columna: solo celdas numéricas (t === 'n'), desde fila 1
     const fmtsCols = cfg.formats || formatos || [];
     if (fmtsCols.length) {
-      for (let ci = 0; ci < nCols; ci++) {
+      for (let ci = 0; ci < fmtsCols.length; ci++) {
         const fmt = fmtsCols[ci];
         if (!fmt) continue;
         for (let ri = 1; ri < nRows; ri++) {
           const addr = XLSX.utils.encode_cell({ r: ri, c: ci });
-          if (ws[addr]) ws[addr].z = fmt;
+          if (ws[addr] && ws[addr].t === 'n') ws[addr].z = fmt;
         }
       }
     }
 
-    // Estilos por celda (config.estilos: { ri: { ci: { font, fill, alignment, numFmt } } })
+    // Estilos por celda; si el estilo tiene numFmt aplica también z para fechas/números
     if (cfg.estilos) {
       for (const [riStr, cols] of Object.entries(cfg.estilos)) {
         const ri = parseInt(riStr, 10);
@@ -51,23 +49,20 @@ function exportarXlsx(hojas, nombreArchivo) {
           const addr = XLSX.utils.encode_cell({ r: ri, c: ci });
           if (!ws[addr]) ws[addr] = { t: 'z', v: null };
           ws[addr].s = estilo;
+          if (estilo.numFmt) ws[addr].z = estilo.numFmt;
         }
       }
     }
 
-    // Congelar filas/columnas
-    if (cfg.freeze) {
-      ws['!views'] = [{ state: 'frozen', xSplit: cfg.freeze.xSplit || 0, ySplit: cfg.freeze.ySplit || 0, topLeftCell: XLSX.utils.encode_cell({ r: cfg.freeze.ySplit || 0, c: cfg.freeze.xSplit || 0 }) }];
+    // Autofiltro: usar autofilterRow para la fila del encabezado
+    if (cfg.autofilterRow != null && nCols > 0) {
+      const ar = cfg.autofilterRow;
+      ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: ar, c: 0 }, e: { r: nRows - 1, c: nCols - 1 } }) };
     }
 
-    // Autofiltro en fila 0
-    if (cfg.autofilter && nCols > 0) {
-      ws['!autofilter'] = { ref: XLSX.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: 0, c: nCols - 1 } }) };
-    }
-
-    // Orientación (pageSetup)
-    if (cfg.landscape) {
-      ws['!pageSetup'] = { orientation: 'landscape', fitToPage: true, fitToWidth: 1, fitToHeight: 0 };
+    // Merges de celdas
+    if (cfg.merges && cfg.merges.length) {
+      ws['!merges'] = cfg.merges;
     }
 
     XLSX.utils.book_append_sheet(wb, ws, nombre.slice(0, 31));
