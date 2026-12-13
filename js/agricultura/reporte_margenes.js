@@ -13,28 +13,47 @@ function mgReporteCiclo(formato) {
   const tc      = _mgTcUsd || null;
   const moneda  = _mgMoneda || 'ARS';
   const cultNorm = mgNormalizarCultivo(ciclo.cultivo);
+
+  // Para plurianual: usar campaña seleccionada y recortar ocupación a esa campaña
+  const campRpt = ciclo.plurianual && _mgFichaCampSel ? _mgFichaCampSel : ciclo.campania;
+  const campRptN = mgNormalizarCampania(campRpt);
+
   const ciclosDelLote = (_mgCiclos||[]).filter(c => c.lote_id === ciclo.lote_id && mgNormalizarCultivo(c.cultivo) === cultNorm).sort((a,b) => (a.fecha_inicio||'').localeCompare(b.fecha_inicio||''));
   const idxC = ciclosDelLote.findIndex(c => c.id === ciclo.id);
   const cicloAnt = idxC > 0 ? ciclosDelLote[idxC - 1] : null;
   const ocup    = mgCalcularOcupacion(ciclo, cicloAnt);
-  const incompleto = (_mgMargenLineas||[]).some(l => !l.excluida && l.monto_ars == null);
+  const ocupRpt = ciclo.plurianual ? (mgOcupacionEnCampania(ocup, campRptN) || ocup) : ocup;
+
+  const incompleto = (_mgMargenLineas||[]).some(l => !l.excluida && l.monto_ars == null && !l._aviso_implicito);
   const _valsEstado = { incompleto, nIngresosEst: _mgSinPrecioActual ? 1 : 0, origen: _mgMargenData?.estado === 'cerrado' ? 'guardado' : 'calculado' };
   const estado  = mgEstadoMargenCiclo(_valsEstado, ciclo);
 
-  const rpt = mgArmarReporteCiclo(ciclo, _mgMargenLineas, {
+  // Subtítulo de campaña para plurianual: "Campaña 27/28 (2 de 4)"
+  let subtituloCampania = null;
+  if (ciclo.plurianual) {
+    const camps = (_mgCampaniasFicha ? _mgCampaniasFicha(ciclo) : []);
+    const idxCamp = camps.indexOf(campRptN);
+    const nTotal = ciclo.vida_util_campanias || camps.length;
+    subtituloCampania = `Campaña ${campRptN}${idxCamp >= 0 ? ` (${idxCamp + 1} de ${nTotal})` : ''}`;
+  }
+
+  const cicloParaRpt = ciclo.plurianual ? { ...ciclo, campania: campRpt } : ciclo;
+
+  const rpt = mgArmarReporteCiclo(cicloParaRpt, _mgMargenLineas, {
     ha:         ciclo.hectareas || null,
     tc,
     moneda,
     campo,
     lote:       lote.lote || '',
-    desde:      ocup ? ocup.desde : null,
-    hasta:      ocup ? ocup.hasta : null,
+    desde:      ocupRpt ? ocupRpt.desde : null,
+    hasta:      ocupRpt ? ocupRpt.hasta : null,
     estado,
     kgCosecha:  _mgKgCosechaActual || 0,
+    subtituloCampania,
   });
 
   if (formato === 'excel') {
-    _mgReporteCicloExcel(rpt, ciclo);
+    _mgReporteCicloExcel(rpt, cicloParaRpt);
   } else {
     _mgReporteCicloPDF(rpt);
   }
@@ -342,6 +361,7 @@ function _mgReporteCicloPDF(rpt) {
         <div style="font-size:13px;font-weight:600;color:#222">
           ${esc(meta.campo||'—')} · ${esc(meta.lote||'—')} · ${esc(meta.cultivo||'—')} · ${esc(meta.campania||'—')}${haStr ? ' · '+haStr : ''}
         </div>
+        ${meta.subtituloCampania ? `<div style="font-size:11px;color:${BORDO};font-weight:600;margin-top:2px">${esc(meta.subtituloCampania)}</div>` : ''}
         <div style="font-size:11px;color:#666;margin-top:2px">
           ${periodoStr ? esc(periodoStr)+' · ' : ''}${meta.fechaGeneracion ? esc(meta.fechaGeneracion) : ''}${tcStr ? ' · '+tcStr : ''}
         </div>
@@ -673,6 +693,7 @@ function _mgExcelHojasCiclo(rpt, _ciclo) {
     { label: 'Lote',                 v1: meta.lote,                         v2: null },
     { label: 'Cultivo',              v1: meta.cultivo,                      v2: null },
     { label: 'Campaña',              v1: meta.campania,                     v2: null },
+    ...(meta.subtituloCampania ? [{ label: 'Plurianual',  v1: meta.subtituloCampania, v2: null }] : []),
     { label: 'ha',                   v1: meta.ha,                           v2: null, fmtB: '#,##0.0' },
     { label: 'Período desde',        v1: _isoToSerial(meta.desde),          v2: null, fmtB: FMT_FECH },
     { label: 'Período hasta',        v1: _isoToSerial(meta.hasta),          v2: null, fmtB: FMT_FECH },

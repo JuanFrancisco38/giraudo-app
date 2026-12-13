@@ -972,6 +972,20 @@ function mgCampaniasDePeriodo(desdeStr, hastaStr) {
   return result;
 }
 
+// Recorta una ocupación {desde, hasta} a los límites de una campaña.
+// Para ciclos plurianuales: evitar que mgCostoAlquilerCiclo pida alquiler de otras campañas.
+// Devuelve {desde, hasta} dentro de [ini_camp, fin_camp]. Null si el período no toca la campaña.
+function mgOcupacionEnCampania(ocupacion, campania) {
+  if (!ocupacion || !campania) return ocupacion;
+  const ini = mgInicioTemporada(campania);
+  const fin = mgFinTemporada(campania);
+  if (!ini || !fin) return ocupacion;
+  const desde = ocupacion.desde < ini ? ini : ocupacion.desde;
+  const hasta = ocupacion.hasta > fin ? fin : ocupacion.hasta;
+  if (desde > hasta) return null;
+  return { desde, hasta, _recortada: true };
+}
+
 // Calcula el costo de alquiler de un ciclo dado el alquiler total por campaña.
 // alquileresCampania: { '25/26': { totalArs, hectareasBase, estimado, origen }, '26/27': ... }
 //   Si una campaña tocada por el período no está en alquileresCampania o tiene totalArs=null
@@ -1324,6 +1338,7 @@ function mgArmarReporteCiclo(ciclo, lineas, opts) {
   const hasta  = opts && opts.hasta  || null;
   const kgCosecha = (opts && opts.kgCosecha) || 0;
   const estado = opts && opts.estado || '';
+  const subtituloCampania = (opts && opts.subtituloCampania) || null;
 
   // Días de ocupación
   const dias = (desde && hasta)
@@ -1407,6 +1422,7 @@ function mgArmarReporteCiclo(ciclo, lineas, opts) {
       desde, hasta, dias,
       estado,
       fechaGeneracion: new Date().toLocaleDateString('es-AR', { day: '2-digit', month: 'long', year: 'numeric' }),
+      subtituloCampania,
     },
     totales: {
       totalIngresoArs, totalIngresoUsd,
@@ -1533,7 +1549,7 @@ if (typeof module !== 'undefined') {
     mgCalcularMargen, mgCalcularLineasCiclo, mgCostoRealLabor,
     mgAjustarLinea, mgRecalcularLinea,
     mgArsAUsd, mgMontosLinea,
-    mgDiasEnCampania, mgDiasTemporada, mgCostoAlquilerCiclo,
+    mgDiasEnCampania, mgDiasTemporada, mgCostoAlquilerCiclo, mgOcupacionEnCampania,
     mgNombreCanonCampo, mgAlquilerCampoCampania, mgResolverTarifaLabor,
     mgCampaniasDePeriodo, mgSugerirAlquilerDeBoletas, mgDatosFilaAlquilerPanel,
     mgTrabajosImplantacion, mgCostoTotalImplantacion, mgCostoImplantacionPorCampania, mgLineaImplantacion,

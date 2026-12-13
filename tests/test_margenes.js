@@ -11,7 +11,7 @@ const {
   mgCalcularMargen, mgCalcularLineasCiclo, mgCostoRealLabor,
   mgAjustarLinea, mgRecalcularLinea,
   mgArsAUsd, mgMontosLinea,
-  mgDiasEnCampania, mgDiasTemporada, mgCostoAlquilerCiclo,
+  mgDiasEnCampania, mgDiasTemporada, mgCostoAlquilerCiclo, mgOcupacionEnCampania,
   mgNombreCanonCampo, mgAlquilerCampoCampania, mgResolverTarifaLabor,
   mgCampaniasDePeriodo, mgSugerirAlquilerDeBoletas, mgDatosFilaAlquilerPanel,
   mgPorcentajesCiclo, mgArmarReporteCiclo,
@@ -2383,6 +2383,95 @@ console.log('\n── META: funciones no atrapadas en bloque Node ──');
   const costos2728 = lineas2728.filter(l => l.tipo === 'costo');
   assert('C2-1b: 27/28 tiene exactamente 1 línea de costo (t3)', costos2728.length, 1);
   assertCerca('C2-1b: 27/28 monto = costo del corte', costos2728[0]?.monto_ars, 90000, 1);
+}
+
+// ── C2-1c Fix 1: mgOcupacionEnCampania ────────────────────────────────────────
+{
+  console.log('\n── C2-1c Fix 1: mgOcupacionEnCampania ──');
+
+  // Ocupación larga: cubre 26/27, 27/28, 28/29 completas + un tramo de 29/30
+  const ocupL = { desde: '2026-10-30', hasta: '2029-09-15' };
+
+  // (a) campaña intermedia cubierta en su totalidad por la ocupación
+  const r2728 = mgOcupacionEnCampania(ocupL, '27/28');
+  assert('Fix1(a): desde = inicio campaña 27/28', r2728.desde, '2027-07-01');
+  assert('Fix1(a): hasta = fin campaña 27/28',    r2728.hasta, '2028-06-30');
+
+  // (b) primera campaña: desde la ocupación hasta el 30/6
+  const ocup2 = { desde: '2026-10-30', hasta: '2028-01-31' };
+  const r2627 = mgOcupacionEnCampania(ocup2, '26/27');
+  assert('Fix1(b): desde = ocup.desde para 26/27', r2627.desde, '2026-10-30');
+  assert('Fix1(b): hasta = fin campaña 26/27',     r2627.hasta, '2027-06-30');
+
+  // (c) última campaña: desde el 1/7, hasta la ocupación
+  const r2829 = mgOcupacionEnCampania(ocupL, '29/30');
+  assert('Fix1(c): desde = inicio campaña 29/30', r2829.desde, '2029-07-01');
+  assert('Fix1(c): hasta = ocup.hasta para 29/30', r2829.hasta, '2029-09-15');
+
+  // (d) campaña que no toca el período: devuelve null
+  const rFuera = mgOcupacionEnCampania(ocup2, '28/29');
+  assert('Fix1(d): campaña posterior a ocup = null', rFuera, null);
+
+  // (e) suma de días por campaña ≈ días totales (tolerancia de ±n_fronteras por rounding de borders)
+  const diasTotal = mgDuracionDias(ocupL.desde, ocupL.hasta);
+  const camps3 = mgCampaniasDePeriodo(ocupL.desde, ocupL.hasta);
+  const diasSuma = camps3.reduce((s, c) => {
+    const r = mgOcupacionEnCampania(ocupL, c);
+    return r ? s + mgDuracionDias(r.desde, r.hasta) : s;
+  }, 0);
+  const tol = camps3.length;
+  assert('Fix1(e): suma de días por campaña dentro de rango esperado',
+    Math.abs(diasSuma - diasTotal) <= tol, true);
+
+  // (f) alquiler plurianual sin faltantes: solo alq de 27/28, ocupacion recortada a 27/28
+  const alq2728Solo = { '27/28': { totalArs: 365000, hectareasBase: 100, estimado: false } };
+  const ocupRec2728 = mgOcupacionEnCampania(ocupL, '27/28');
+  const r = mgCostoAlquilerCiclo(alq2728Solo, ocupRec2728, 100);
+  assert('Fix1(f): sin faltante cuando solo hay datos de 27/28',
+    r.detalle.some(d => d.faltante), false);
+  assert('Fix1(f): 1 tramo en detalle', r.detalle.length, 1);
+}
+
+// ── C2-1c Fix 2: _mgCampaniasFicha sin slice ──────────────────────────────────
+{
+  console.log('\n── C2-1c Fix 2: campañas fuera de vida útil ──');
+  // campania_implantacion 22/23, vida_util=4 → vida útil hasta 25/26
+  // La lista debe incluir 26/27 (campaña 5), no recortar
+  const mgCampaniasDePer = mgCampaniasDePeriodo;
+
+  // Simular: desde campania_implantacion 22/23 hasta _mgCampSel 26/27
+  const ini = '22/23', fin = '26/27';
+  const camps = mgCampaniasDePer(mgInicioTemporada(ini), mgFinTemporada(fin));
+  assert('Fix2: 26/27 está en la lista aunque vida_util=4',
+    camps.includes('26/27'), true);
+  assert('Fix2: total de campañas de 22/23 a 26/27 = 5', camps.length, 5);
+
+  // Línea de implantación para 26/27 con vida_util=4 y impl 22/23 → sinLinea (fuera de rango)
+  const { mgLineaImplantacion: mLI2 } = require('../js/agricultura/margenes_calc.js');
+  const lineaFuera = mLI2({
+    campania: '26/27', campania_implantacion: '22/23',
+    vida_util_campanias: 4, costoTotalImpl: 1000000,
+    implantacion_manual_ars: null, antesde2627: false, tcUsd: 1000,
+  });
+  assert('Fix2: 26/27 con impl 22/23 y vida=4 → sin línea (null)', lineaFuera, null);
+
+  // Filtro >= 26/27: impl 25/26, vida_util 4, actual 26/27 → lista es solo ['26/27']
+  // Simulamos la lógica de _mgCampaniasFicha pura (sin estado UI)
+  const { mgCampaniasDePeriodo: mCDP, mgInicioTemporada: mIT3, mgFinTemporada: mFT3 } = require('../js/agricultura/margenes_calc.js');
+  const iniF = '25/26', finF = '26/27';
+  let campsF = mCDP(mIT3(iniF), mFT3(finF));
+  if (!campsF.length) campsF = [iniF];
+  campsF = campsF.filter(c => c >= '26/27');
+  if (!campsF.length) campsF = ['26/27'];
+  assert('Fix2: impl 25/26 → lista filtrada = [26/27]', JSON.stringify(campsF), JSON.stringify(['26/27']));
+
+  // Impl 24/25, vida_util 4, actual 27/28 → lista es ['26/27', '27/28']
+  const iniG = '24/25', finG = '27/28';
+  let campsG = mCDP(mIT3(iniG), mFT3(finG));
+  if (!campsG.length) campsG = [iniG];
+  campsG = campsG.filter(c => c >= '26/27');
+  if (!campsG.length) campsG = ['26/27'];
+  assert('Fix2: impl 24/25, actual 27/28 → lista = [26/27, 27/28]', JSON.stringify(campsG), JSON.stringify(['26/27', '27/28']));
 }
 
 console.log(`\n${passed} pasados · ${failed} fallidos`);

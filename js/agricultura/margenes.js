@@ -758,19 +758,18 @@ function _mgCalcularLineasDeCiclo(ciclo, dc) {
   const ocupacion   = mgCalcularOcupacion(ciclo, cicloAnterior);
 
   // Alquiler por campaña (igual que la ficha)
+  // Para plurianual: recortar ocupación a la campaña del resumen para evitar "faltante" de otras
+  const ocupParaAlqDC = ciclo.plurianual ? (mgOcupacionEnCampania(ocupacion, campN) || ocupacion) : ocupacion;
   const alqTodas = {};
-  if (ocupacion) {
-    for (const c of mgCampaniasDePeriodo(ocupacion.desde, ocupacion.hasta)) {
+  if (ocupParaAlqDC) {
+    for (const c of mgCampaniasDePeriodo(ocupParaAlqDC.desde, ocupParaAlqDC.hasta)) {
       alqTodas[c] = mgAlquilerCampoCampania(
         campoCanon, c, dc.alqContratos, dc.alqCuotas, dc.alqManuales, dc.alqIndices,
         { tcDolar: _mgTcUsd, boletas: dc.boletas }
       );
     }
   }
-  // Para plurianual en el resumen: solo el alquiler de la campaña del resumen
-  const alquileresPorCampania = ciclo.plurianual
-    ? (alqTodas[campN] ? { [campN]: alqTodas[campN] } : {})
-    : alqTodas;
+  const alquileresPorCampania = alqTodas;
 
   const cicloParaCalc = ciclo.plurianual ? { ...ciclo, campania: campN } : ciclo;
 
@@ -779,7 +778,7 @@ function _mgCalcularLineasDeCiclo(ciclo, dc) {
     { tcUsd: _mgTcUsd, kgTotalCultivo: kgTotalCultivo || undefined,
       tablaPrecios: dc.tablaPrecios || [],
       alquileresPorCampania: Object.keys(alquileresPorCampania).length ? alquileresPorCampania : undefined,
-      ocupacion, modoAlquiler: ciclo.modo_alquiler || 'auto',
+      ocupacion: ocupParaAlqDC, modoAlquiler: ciclo.modo_alquiler || 'auto',
       kgTotalVendidosCultivo: kgTotalVendidosCultivo || undefined }
   );
 
@@ -1304,14 +1303,26 @@ async function mgOcupDesdeFirstLabor() {
   _mgRenderFichaCiclo(); // actualiza el display de días
 }
 
-// Devuelve la lista de campañas válidas para la ficha de un ciclo plurianual.
+// Devuelve la lista de campañas para la ficha de un ciclo plurianual.
+// No recorta por vida_util: muestra desde campania_implantacion hasta la campaña actual
+// (o fecha_fin). Campañas fuera del rango de vida útil pueden abrirse pero sin línea
+// de implantación (mgLineaImplantacion devuelve null para ellas).
 function _mgCampaniasFicha(ciclo) {
   const ini = ciclo.campania_implantacion || ciclo.campania;
   const fin = ciclo.fecha_fin ? mgCampaniaDeFecha(ciclo.fecha_fin) : _mgCampSel || ciclo.campania;
   let camps = mgCampaniasDePeriodo(mgInicioTemporada(ini) + '-01', mgFinTemporada(fin) + '-01');
-  if (!camps.length) camps = [ini];
-  if (ciclo.vida_util_campanias) camps = camps.slice(0, ciclo.vida_util_campanias);
+  if (!camps.length) camps = [mgNormalizarCampania(ini)];
+  // Campañas anteriores a 26/27 no se muestran (no migradas); la impl anterior se usa solo para vida útil
+  camps = camps.filter(c => c >= '26/27');
+  if (!camps.length) camps = ['26/27'];
   return camps;
+}
+
+// Campaña por defecto al abrir la ficha: _mgCampSel si está en la lista, sino la última.
+function _mgCampaniaFichaDefault(camps) {
+  const campSelN = mgNormalizarCampania(_mgCampSel || '');
+  if (campSelN && camps.includes(campSelN)) return campSelN;
+  return camps[camps.length - 1] || camps[0];
 }
 
 function mgFichaCampSelecionar(camp) {
@@ -1331,7 +1342,7 @@ function _mgRenderFichaCiclo() {
   if (c.plurianual) {
     const camps = _mgCampaniasFicha(c);
     if (!_mgFichaCampSel || !camps.includes(mgNormalizarCampania(_mgFichaCampSel))) {
-      _mgFichaCampSel = camps[0] || c.campania_implantacion || c.campania;
+      _mgFichaCampSel = _mgCampaniaFichaDefault(camps);
     }
     // Tira de campañas con margen guardado
     const tira = camps.map(camp => {
@@ -1578,7 +1589,10 @@ function _mgComputarLineasFicha(ciclo, campSel, dc) {
   const cicloAnterior = idxCiclo > 0 ? ciclosDelLote[idxCiclo - 1] : null;
   const ocupacion   = mgCalcularOcupacion(ciclo, cicloAnterior);
 
-  const campanasTocadas = mgCampaniasDePeriodo(ocupacion.desde, ocupacion.hasta);
+  // Para plurianual: recortar la ocupación a la campaña elegida antes de calcular alquiler.
+  // Así mgCostoAlquilerCiclo solo ve una campaña y no genera "faltante" para las demás.
+  const ocupParaAlq = ciclo.plurianual ? (mgOcupacionEnCampania(ocupacion, campN) || ocupacion) : ocupacion;
+  const campanasTocadas = mgCampaniasDePeriodo(ocupParaAlq.desde, ocupParaAlq.hasta);
   const alqTodas = {};
   for (const c of campanasTocadas) {
     alqTodas[c] = mgAlquilerCampoCampania(
@@ -1586,10 +1600,7 @@ function _mgComputarLineasFicha(ciclo, campSel, dc) {
       { tcDolar: _mgTcUsd, boletas: dc.boletas || [] }
     );
   }
-  // Para plurianual: solo el alquiler de la campaña seleccionada
-  const alquileresPorCampania = ciclo.plurianual
-    ? (alqTodas[campN] ? { [campN]: alqTodas[campN] } : {})
-    : (Object.keys(alqTodas).length ? alqTodas : {});
+  const alquileresPorCampania = Object.keys(alqTodas).length ? alqTodas : {};
 
   const cicloParaCalc = ciclo.plurianual ? { ...ciclo, campania: campSel } : ciclo;
 
@@ -1598,7 +1609,7 @@ function _mgComputarLineasFicha(ciclo, campSel, dc) {
       { tcUsd: _mgTcUsd, kgTotalCultivo: kgTotalCultivo || undefined,
         tablaPrecios: dc.tablaPrecios || [],
         alquileresPorCampania: Object.keys(alquileresPorCampania).length ? alquileresPorCampania : undefined,
-        ocupacion, modoAlquiler: ciclo.modo_alquiler || 'auto',
+        ocupacion: ocupParaAlq, modoAlquiler: ciclo.modo_alquiler || 'auto',
         kgTotalVendidosCultivo: kgTotalVendidosCultivo || undefined });
 
   // Agregar línea de implantación para ciclos plurianuales
