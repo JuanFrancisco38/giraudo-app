@@ -2917,6 +2917,32 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
         .tar-form-footer { padding:14px 20px; border-top:1px solid var(--tar-borde); }
         .tar-btn-crear { width:100%; background:var(--tar-acento); color:#fff; border:none; border-radius:14px; padding:16px; font-size:16px; font-weight:600; cursor:pointer; min-height:52px; }
         .tar-empty { text-align:center; padding:60px 20px; color:var(--tar-txt-sec); font-size:15px; }
+
+        /* ── Lista de compras (T2) ── */
+        .tc-overlay { display:none; position:fixed; inset:0; background:rgba(0,0,0,0.5); z-index:310; align-items:flex-end; justify-content:center; }
+        @media(min-width:769px){ .tc-overlay { align-items:center; } }
+        .tc-sheet { background:#fff; border-radius:20px 20px 0 0; width:100%; max-width:640px; display:flex; flex-direction:column; max-height:95vh; }
+        @media(min-width:769px){ .tc-sheet { border-radius:16px; max-height:88vh; } }
+        .tc-header { display:flex; align-items:center; justify-content:space-between; padding:16px 20px; border-bottom:1px solid var(--tar-borde); flex-shrink:0; }
+        .tc-titulo { font-size:20px; font-weight:700; color:var(--tar-txt); }
+        .tc-body { overflow-y:auto; flex:1; padding:0 0 8px; }
+        .tc-grupo { margin-bottom:4px; }
+        .tc-grupo-header { display:flex; align-items:center; justify-content:space-between; padding:14px 20px 8px; background:var(--tar-sep); position:sticky; top:0; z-index:1; }
+        .tc-lugar { font-size:13px; font-weight:700; color:var(--tar-txt-sec); text-transform:uppercase; letter-spacing:.5px; }
+        .tc-lugar-cnt { font-size:12px; background:#fff; border-radius:10px; padding:2px 8px; color:var(--tar-txt-sec); }
+        .tc-item { display:flex; align-items:center; gap:14px; padding:14px 20px; border-bottom:1px solid var(--tar-sep); min-height:56px; }
+        .tc-item-body { flex:1; min-width:0; }
+        .tc-item-top { display:flex; gap:6px; align-items:baseline; flex-wrap:wrap; }
+        .tc-item-cant { font-size:13px; font-weight:600; color:var(--tar-acento); background:#F6E6E8; border-radius:6px; padding:1px 6px; white-space:nowrap; }
+        .tc-item-nombre { font-size:16px; color:var(--tar-txt); font-weight:500; }
+        .tc-item-tarea { font-size:12px; color:var(--tar-txt-sec); display:block; margin-top:2px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; max-width:100%; }
+        .tc-anotar-row { display:flex; align-items:center; gap:10px; padding:14px 20px; border-top:2px solid var(--tar-borde); flex-shrink:0; }
+        .tc-anotar-input { flex:1; border:1px solid var(--tar-borde); border-radius:10px; padding:12px 14px; font-size:16px; color:var(--tar-txt); background:#fff; }
+        .tc-anotar-btn { background:var(--tar-acento); color:#fff; border:none; border-radius:10px; padding:12px 18px; font-size:14px; font-weight:600; cursor:pointer; min-height:44px; white-space:nowrap; }
+        .tc-footer { display:none; padding:14px 20px; border-top:1px solid var(--tar-borde); flex-shrink:0; display:flex; gap:10px; padding-bottom:calc(14px + env(safe-area-inset-bottom)); }
+        .tc-btn-wa { flex:1; background:#25D366; color:#fff; border:none; border-radius:14px; padding:14px; font-size:15px; font-weight:600; cursor:pointer; min-height:52px; }
+        .tc-btn-copiar { flex:0 0 auto; background:transparent; border:1px solid var(--tar-borde); color:var(--tar-txt); border-radius:14px; padding:14px 20px; font-size:15px; font-weight:600; cursor:pointer; min-height:52px; }
+        .tc-empty { text-align:center; padding:60px 20px; color:var(--tar-txt-sec); }
       </style>
 
       <div class="tar-layout">
@@ -2965,6 +2991,28 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
 
       <!-- Datalist lugares de compra -->
       <datalist id="tar-lugares-dl"></datalist>
+
+      <!-- Overlay Lista de compras (T2) -->
+      <div class="tc-overlay tar-overlay" id="tc-overlay" onclick="if(event.target===this)tarCerrarCompras()">
+        <div class="tc-sheet" onclick="event.stopPropagation()">
+          <div class="tc-header">
+            <span class="tc-titulo">🛒 Lista de compras</span>
+            <button class="tar-btn-cerrar" onclick="tarCerrarCompras()">✕</button>
+          </div>
+          <div class="tc-body" id="tc-cont"></div>
+          <!-- Anotar algo rápido -->
+          <div class="tc-anotar-row">
+            <input id="tc-anotar-input" type="text" class="tc-anotar-input"
+              placeholder="Anotar algo para comprar…"
+              onkeydown="if(event.key==='Enter')tcAnotarItem()" autocomplete="off">
+            <button class="tc-anotar-btn" onclick="tcAnotarItem()">+ Anotar</button>
+          </div>
+          <div class="tc-footer" id="tc-footer">
+            <button class="tc-btn-wa" onclick="tcMandarWhatsApp()">📲 Mandar por WhatsApp</button>
+            <button class="tc-btn-copiar" onclick="tcCopiar()">📋 Copiar</button>
+          </div>
+        </div>
+      </div>
     </div>
     <!-- FIN TAREAS -->
 
@@ -3024,6 +3072,7 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
 <script src="js/clima/reporte_lluvias.js"></script>
 <script src="js/tareas/tareas_calc.js"></script>
 <script src="js/tareas/tareas.js"></script>
+<script src="js/tareas/tareas_compras.js"></script>
 
 <!-- Modal Cargar Trabajo -->
 <div id="modal-trabajo-overlay" style="display:none;position:fixed;top:0;left:0;width:100vw;height:100vh;background:rgba(0,0,0,0.6);z-index:9998" onclick="cerrarModalTrabajo()"></div>
