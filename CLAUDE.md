@@ -63,6 +63,11 @@ npm test             # corre test_margenes.js y test_alquileres.js
 - `sql/24_tareas.sql` — crea tablas `tareas`, `tarea_pasos`, `tarea_compras`,
   columna `secciones_tareas` en `permisos_usuario`, da acceso a `juanw` y `marcos`.
   Juan ya lo corrió. Dejar anotado para referencia.
+- `sql/24b_tareas_creado_por.sql` — agrega columna `creado_por` a `tarea_pasos` y
+  `tarea_compras` (la app la envía en los POST de agregar paso/compra). Correr si la
+  instancia fue creada con un `24_tareas.sql` anterior que no la incluía. El 24_tareas.sql
+  actual ya lo hace con `add column if not exists`, así que sólo hace falta este archivo
+  en instalaciones que corrieron la versión vieja.
 
 ## Permisos de pantallas
 - Toda sección nueva se agrega a `SECCION_MODULO` en `js/auth.js`.
