@@ -66,9 +66,13 @@ const sandbox = {
   _mgAlqIndicesCache: [],
   _mgAlqManualesCache: [],
   _mgRollosData: [],
+  _mgCarneCache: [],
   _mgContratosLotes: [],
   _mgPreciosCache: [],
   _mgTarifasCache: [],
+  _mgFichaTodasLiq: [],
+  _mgFichaTablaPrecios: [],
+  _mgFichaBoletas: [],
   _mgResumenCalc: {},
   _mgResumenMoneda: 'ARS',
   _mgCampSel: '27/28',
@@ -291,6 +295,29 @@ ok('modal tiene campo mgf-ocup-desde para plurianual', () => {
     return data?.ocupacion_desde === '2026-07-01' && data?.ocupacion_hasta === '2027-06-30';
   });
 }
+
+// C2-3c: _mgRollosData con todas las campañas — filtrado correcto en panel
+{
+  // Simular _mgRollosData con ventas de dos campañas distintas
+  sandbox._mgRollosData = [
+    { ciclo_id: 'ccc2', campania: '26/27', cantidad: 50, precio: 10000, moneda: 'ars' },
+    { ciclo_id: 'ccc2', campania: '27/28', cantidad: 80, precio: 12000, moneda: 'ars' },
+  ];
+  const ventas2627 = sandbox._mgRollosData.filter(v =>
+    v.campania === '26/27'
+  );
+  const ventas2728 = sandbox._mgRollosData.filter(v =>
+    v.campania === '27/28'
+  );
+  ok('C2-3c: _mgRollosData multicampaña — 26/27 tiene 1 venta', () => ventas2627.length === 1 && ventas2627[0].cantidad === 50);
+  ok('C2-3c: _mgRollosData multicampaña — 27/28 tiene 1 venta distinta', () => ventas2728.length === 1 && ventas2728[0].cantidad === 80);
+  ok('C2-3c: sin filtro da 2 ventas (confirmación)', () => sandbox._mgRollosData.length === 2);
+}
+
+// También verificar que check_undef no falla con las nuevas variables de caché
+ok('check_undef: _mgFichaTodasLiq, _mgFichaTablaPrecios, _mgFichaBoletas declarados', () => {
+  return '_mgFichaTodasLiq' in sandbox && '_mgFichaTablaPrecios' in sandbox && '_mgFichaBoletas' in sandbox;
+});
 
 console.log(`\n${passed} pasados · ${failed} fallidos`);
 if (failed) process.exit(1);

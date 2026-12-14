@@ -1868,7 +1868,7 @@ async function _mgRenderTabMargen(cont, ciclo, lote, headerHtml) {
     _mgGet('alquiler_indices', '?select=mes,promedio&order=mes.desc&limit=12'),
     _mgGet('margen_alquiler_campo', ''),
     _mgGet('boletas', '?select=id,fecha,concepto,monto,proveedor,categoria,observaciones'),
-    _mgGet('margen_rollos', `?ciclo_id=eq.${ciclo.id}&campania=eq.${encodeURIComponent(campN)}`),
+    _mgGet('margen_rollos', `?ciclo_id=eq.${ciclo.id}`),
     _mgGet('alquiler_contrato_lotes', ''),
     _mgGet('margen_carne', `?ciclo_id=eq.${ciclo.id}`),
   ]);
@@ -2717,7 +2717,7 @@ async function mgRecalcularMargen() {
     _mgGet('alquiler_indices', '?select=mes,promedio&order=mes.desc&limit=12'),
     _mgGet('margen_alquiler_campo', ''),
     _mgGet('boletas', '?select=id,fecha,concepto,monto,proveedor,categoria,observaciones'),
-    _mgGet('margen_rollos', `?ciclo_id=eq.${ciclo.id}&campania=eq.${encodeURIComponent(campN2)}`),
+    _mgGet('margen_rollos', `?ciclo_id=eq.${ciclo.id}`),
     _mgGet('alquiler_contrato_lotes', ''),
     _mgGet('margen_carne', `?ciclo_id=eq.${ciclo.id}`),
   ]);
