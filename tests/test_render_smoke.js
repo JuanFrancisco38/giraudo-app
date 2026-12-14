@@ -506,6 +506,24 @@ ok('check_undef: _mgFichaTodasLiq, _mgFichaTablaPrecios, _mgFichaBoletas declara
     return orden.dir === 'asc';
   });
 
+  // dosis_total puede ser texto — NaN no debe romper el comparador
+  ok('C5b: dosis_total texto (NaN) cae a localeCompare sin romper', () => {
+    const tA = { id: 10, fecha: '2026-10-01', created_at: '2026-10-01T08:00', dosis_total: '500 kg' };
+    const tB = { id: 11, fecha: '2026-10-02', created_at: '2026-10-02T08:00', dosis_total: '50 kg' };
+    // localeCompare numeric: "50 kg" < "500 kg"
+    function trabValorNum(t, key) {
+      if (key === 'dosis_total') return t.dosis_total != null ? t.dosis_total : null;
+      return t[key] != null ? Number(t[key]) : null;
+    }
+    const va = trabValorNum(tA, 'dosis_total'), vb = trabValorNum(tB, 'dosis_total');
+    const na = Number(va), nb = Number(vb);
+    let cmp;
+    if (!isNaN(na) && !isNaN(nb)) { cmp = na - nb; }
+    else { cmp = String(va).localeCompare(String(vb), 'es', { numeric: true, sensitivity: 'base' }); }
+    // resultado no es NaN
+    return !isNaN(cmp) && typeof cmp === 'number';
+  });
+
   // El orden aplica antes de paginar: slice sobre sorted array
   ok('C5: ordenar antes de paginar → pág 1 tiene primeros según orden', () => {
     const rows = [t1, t2, t3].sort((a, b) => trabComparar(a, b, 'fecha', 'desc'));

@@ -1593,7 +1593,13 @@ function _trabComparar(a, b, key, dir) {
   if (vb == null) return -1;
   let cmp;
   if (_TRAB_COLS_NUM.has(key)) {
-    cmp = va - vb;
+    const na = Number(va), nb = Number(vb);
+    if (!isNaN(na) && !isNaN(nb)) {
+      cmp = na - nb;
+    } else {
+      // valor no numérico (ej. texto en dosis_total) → comparar como texto
+      cmp = String(va).localeCompare(String(vb), 'es', { numeric: true, sensitivity: 'base' });
+    }
   } else {
     cmp = String(va).localeCompare(String(vb), 'es', { numeric: true, sensitivity: 'base' });
   }

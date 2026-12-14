@@ -56,6 +56,11 @@ npm test             # corre test_margenes.js y test_alquileres.js
   Sin `npm install`, esos tests se saltean con un aviso ⚠ y el resto corre igual.
 - Correr siempre antes de pushear.
 
+## Migraciones pendientes de aplicar en Supabase
+- `sql/23_trabajos_created_at.sql` — agrega `created_at` a la tabla `trabajos`.
+  Requerido por `cargarTrabajos` (desempate de orden estable por fecha).
+  Correr en el SQL Editor de Supabase antes de deployar C5.
+
 ## Permisos de pantallas
 - Toda sección nueva se agrega a `SECCION_MODULO` en `js/auth.js`.
   Si no está en el mapa, queda visible solo para admin.
