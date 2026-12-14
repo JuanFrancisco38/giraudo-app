@@ -2,7 +2,7 @@
   "name": "giraudo-app-tests",
   "private": true,
   "scripts": {
-    "test": "node tests/test_margenes.js && node tests/test_alquileres.js"
+    "test": "node tests/test_margenes.js && node tests/test_alquileres.js && node tests/test_render_smoke.js && node tests/check_undef.js"
   },
   "devDependencies": {
     "xlsx-js-style": "1.2.0"

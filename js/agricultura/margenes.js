@@ -1814,6 +1814,7 @@ function _mgMergeLineas(lineasCalc, lineasGuardadas) {
 }
 
 function _mgRenderMargenContenido(mc, ciclo, lote, estado, kgCosecha, sinPrecioEstimado) {
+  const campSel = (ciclo.plurianual && _mgFichaCampSel) ? _mgFichaCampSel : ciclo.campania;
   const ha = ciclo.hectareas || 0;
   const haDiv = ha || 1; // para evitar /0 en cálculos /ha
   const { ingreso, costo, margen, incompleto } = mgCalcularMargen(_mgMargenLineas, haDiv);
