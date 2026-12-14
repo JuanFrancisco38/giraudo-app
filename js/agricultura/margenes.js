@@ -2084,7 +2084,8 @@ function _mgRenderMargenContenido(mc, ciclo, lote, estado, kgCosecha, sinPrecioE
       : (l.es_estimado ? '<span style="font-size:10px;color:#e67e22"> estimado</span>' : '');
     const notaHtml = l.nota ? `<span style="font-size:10px;color:var(--rojo)"> ${_esc(l.nota)}</span>` : '';
     const conceptoStyle = l.faltante ? 'color:var(--rojo);font-weight:600' : '';
-    const unidadPrecio = l.unidad === 'ha' ? '/ha' : l.unidad === 'días' ? '/ha/día' : '/kg';
+    const unidadPrecio = l.unidad === 'ha' ? '/ha' : l.unidad === 'días' ? '/ha/día'
+      : (l.unidad === 'rollo' || l.unidad === 'rollos') ? '/rollo' : '/kg';
     const cantFmt = l.cantidad != null ? (Number.isInteger(l.cantidad) ? fmtNum(l.cantidad, 0) : fmtNum(l.cantidad, 2)) : null;
     const tcTag = (l.tc_estimado && moneda === 'USD') ? '<span style="color:var(--texto-suave);font-size:10px">~TC</span>' : '';
     const montoHa = (l.monto_ars != null && ha) ? fmtMonto(l.monto_ars / haDiv, 'ARS') : '—';
@@ -2218,11 +2219,25 @@ function _mgRenderMargenContenido(mc, ciclo, lote, estado, kgCosecha, sinPrecioE
   }
 
   // MARGEN BRUTO o RESULTADO PARCIAL
+  const hayIngresoReal = _mgMargenLineas.some(l => !l.excluida && !l.tercero && l.tipo === 'ingreso' && l.monto_ars != null);
+  const todoIngresoEstimadoOConsumo = hayIngresoReal && _mgMargenLineas
+    .filter(l => !l.excluida && !l.tercero && l.tipo === 'ingreso' && l.monto_ars != null)
+    .every(l => l.es_estimado || l.rubro === 'rollos_consumo');
   if (enCurso) {
-    rows += `<tr style="border-top:3px solid var(--gris-borde);background:var(--fondo-alt,#f5f5f5)">
-      <td colspan="3" style="font-weight:600;font-size:12px;padding:6px 8px;color:var(--texto-suave)">RESULTADO PARCIAL <span style="font-weight:400;font-size:11px">(sin ingresos todavía)</span></td>
-      <td colspan="4" style="text-align:right;font-size:12px;color:var(--texto-suave)">—</td>
-    </tr>`;
+    if (!hayIngresoReal) {
+      rows += `<tr style="border-top:3px solid var(--gris-borde);background:var(--fondo-alt,#f5f5f5)">
+        <td colspan="3" style="font-weight:600;font-size:12px;padding:6px 8px;color:var(--texto-suave)">RESULTADO PARCIAL <span style="font-weight:400;font-size:11px">(sin ingresos todavía)</span></td>
+        <td colspan="4" style="text-align:right;font-size:12px;color:var(--texto-suave)">—</td>
+      </tr>`;
+    } else {
+      const nota = todoIngresoEstimadoOConsumo ? '(ingresos estimados)' : '(en curso)';
+      rows += `<tr style="border-top:3px solid var(--gris-borde);background:var(--fondo-alt,#f5f5f5)">
+        <td colspan="3" style="font-weight:600;font-size:12px;padding:6px 8px;color:var(--texto-suave)">RESULTADO PARCIAL <span style="font-weight:400;font-size:11px">${nota}</span></td>
+        <td style="text-align:right;font-weight:600;font-size:12px;${margenColor}">${mFmtDual(margen, margen/tc, false, _pcts.margenSobreIngreso)}</td>
+        <td style="text-align:right;font-size:11px;${margenColor}">${ha ? fmtMonto(margen/haDiv,'ARS') : '—'}</td>
+        <td colspan="2"></td>
+      </tr>`;
+    }
   } else {
     rows += `<tr style="border-top:3px solid var(--gris-borde);background:var(--fondo-alt,#f5f5f5)">
       <td colspan="3" style="font-weight:700;font-size:13px;padding:6px 8px">MARGEN BRUTO</td>

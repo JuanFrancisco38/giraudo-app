@@ -392,5 +392,21 @@ ok('check_undef: _mgFichaTodasLiq, _mgFichaTablaPrecios, _mgFichaBoletas declara
   });
 }
 
+// C4c: unidadPrecio — /rollo para rollos, /ha para ha, /kg para kg
+{
+  function unidadPrecio(unidad) {
+    return unidad === 'ha' ? '/ha'
+      : unidad === 'días' ? '/ha/día'
+      : (unidad === 'rollo' || unidad === 'rollos') ? '/rollo'
+      : '/kg';
+  }
+  ok('C4c: unidad ha → /ha',          () => unidadPrecio('ha')    === '/ha');
+  ok('C4c: unidad rollo → /rollo',     () => unidadPrecio('rollo') === '/rollo');
+  ok('C4c: unidad rollos → /rollo',    () => unidadPrecio('rollos') === '/rollo');
+  ok('C4c: unidad kg → /kg',           () => unidadPrecio('kg')    === '/kg');
+  ok('C4c: unidad tn → /kg (default)', () => unidadPrecio('tn')    === '/kg');
+  ok('C4c: unidad días → /ha/día',     () => unidadPrecio('días')  === '/ha/día');
+}
+
 console.log(`\n${passed} pasados · ${failed} fallidos`);
 if (failed) process.exit(1);

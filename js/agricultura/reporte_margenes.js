@@ -938,10 +938,10 @@ function _mgExcelHojasCiclo(rpt, _ciclo) {
   };
 
   // ── Hoja 3: Labores ──────────────────────────────────────────────────────
-  const CAB_LAB = ['Concepto','Pasadas','ha','Tarifa ARS/ha','Monto ARS','Monto USD','ARS/ha','Nota'];
+  const CAB_LAB = ['Concepto','Cantidad','Unidad','Tarifa ARS/u','Monto ARS','Monto USD','ARS/ha','Nota'];
   const NC_LAB = CAB_LAB.length;
   const laboresL = secciones.find(s=>s.id==='labores')?.lineas||[];
-  const labFilas = [[titulo],[],CAB_LAB,...laboresL.map(l=>[l.concepto||'',l.cantidad!=null?l.cantidad:null,null,l.precio_unitario!=null?l.precio_unitario:null,l.monto_ars,l.monto_usd,meta.ha&&l.monto_ars!=null?l.monto_ars/meta.ha:null,l.nota||''])];
+  const labFilas = [[titulo],[],CAB_LAB,...laboresL.map(l=>[l.concepto||'',l.cantidad!=null?l.cantidad:null,l.unidad||'ha',l.precio_unitario!=null?l.precio_unitario:null,l.monto_ars,l.monto_usd,meta.ha&&l.monto_ars!=null?l.monto_ars/meta.ha:null,l.nota||''])];
   const labHoja = {
     nombre: 'Labores', filas: labFilas,
     config: {
