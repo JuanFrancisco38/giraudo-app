@@ -16,6 +16,7 @@ const {
   mgCampaniasDePeriodo, mgSugerirAlquilerDeBoletas, mgDatosFilaAlquilerPanel,
   mgPorcentajesCiclo, mgArmarReporteCiclo,
   mgTotalesPorCampo, mgTotalGeneral, mgArmarReporteCampania, mgEstadoMargenCiclo,
+  mgCicloVivoEnCampania,
 } = require('../js/agricultura/margenes_calc.js');
 const { mgHtmlTablaReporte, mgHtmlTablaCampania, _mgFmtFechaPdf, _mgExcelHojasCiclo, _mgExcelHojasCampania } = require('../js/agricultura/reporte_margenes.js');
 
@@ -2758,6 +2759,62 @@ console.log('\n── META: funciones no atrapadas en bloque Node ──');
     const sumaIngresos = rpt.secciones.filter(s => s.tipo === 'ingreso').reduce((s, sec) => s + sec.subtotalArs, 0);
     assert('C2-2: suma subtotales ingreso == totales.totalIngresoArs', sumaIngresos, rpt.totales.totalIngresoArs);
   }
+}
+
+// ══════════════════════════════════════════════════════════════════════════════
+// C2-2c: mgCicloVivoEnCampania y prorrateo pastaje con ciclos plurianuales
+// ══════════════════════════════════════════════════════════════════════════════
+{
+  console.log('\n── C2-2c: mgCicloVivoEnCampania ──');
+
+  // Ciclo anual
+  const cicloAnual = { campania: '27/28', plurianual: false };
+  assert('C2-2c: anual 27/28 vivo en 27/28', mgCicloVivoEnCampania(cicloAnual, '27/28'), true);
+  assert('C2-2c: anual 27/28 no vivo en 26/27', mgCicloVivoEnCampania(cicloAnual, '26/27'), false);
+
+  // Ciclo plurianual iniciado en 22/23 (alfalfa vieja), sin fecha_fin
+  const cicloPlu = { campania: '22/23', campania_implantacion: '22/23', plurianual: true, fecha_fin: null };
+  assert('C2-2c: pluri 22/23 vivo en 26/27', mgCicloVivoEnCampania(cicloPlu, '26/27'), true);
+  assert('C2-2c: pluri 22/23 vivo en 27/28', mgCicloVivoEnCampania(cicloPlu, '27/28'), true);
+  assert('C2-2c: pluri 22/23 NO vivo en 21/22', mgCicloVivoEnCampania(cicloPlu, '21/22'), false);
+
+  // Ciclo plurianual con fecha_fin antes del inicio de 26/27 (2026-07-01)
+  const cicloTerminado = { campania: '22/23', campania_implantacion: '22/23', plurianual: true, fecha_fin: '2026-06-15' };
+  assert('C2-2c: pluri terminado antes de 26/27 → no vivo', mgCicloVivoEnCampania(cicloTerminado, '26/27'), false);
+  assert('C2-2c: pluri terminado antes de 26/27 → vivo en 25/26', mgCicloVivoEnCampania(cicloTerminado, '25/26'), true);
+
+  // Ciclo plurianual con fecha_fin dentro de 26/27 → todavía vivo en 26/27
+  const cicloMedioTerminado = { campania: '22/23', campania_implantacion: '22/23', plurianual: true, fecha_fin: '2026-11-30' };
+  assert('C2-2c: pluri termina en 26/27 → vivo en 26/27', mgCicloVivoEnCampania(cicloMedioTerminado, '26/27'), true);
+  assert('C2-2c: pluri termina en 26/27 → no vivo en 27/28', mgCicloVivoEnCampania(cicloMedioTerminado, '27/28'), false);
+
+  // null → false
+  assert('C2-2c: null → false', mgCicloVivoEnCampania(null, '26/27'), false);
+
+  // ── Prorrateo pastaje con ciclos plurianuales ────────────────────────────────
+  console.log('\n── C2-2c: pastaje prorrateo con plurianuales ──');
+  const { mgLineaPastaje: lp2 } = require('../js/agricultura/margenes_calc.js');
+  const TC = 1500;
+  const contrato2 = { id: 'cob2', nombre: 'Pastaje Azcona', sentido: 'cobra', hectareas: null };
+  const cuotasPastaje = [
+    { contrato_id: 'cob2', campania: '26/27', total: 3100000, indice: 1.0 },
+  ];
+  // 2 ciclos plurianuales: 12ha y 19ha, ambos vivos en 26/27
+  // haTotalVinculada = 31; lote 12ha → 1200000; lote 19ha → 1900000
+  const lineaLote12 = lp2({ contrato: contrato2, cuotas: cuotasPastaje, campania: '26/27', haLote: 12, haTotalVinculada: 31, tcUsd: TC });
+  const lineaLote19 = lp2({ contrato: contrato2, cuotas: cuotasPastaje, campania: '26/27', haLote: 19, haTotalVinculada: 31, tcUsd: TC });
+  assertCerca('C2-2c: lote 12ha → ≈1200000', lineaLote12.monto_ars, 1200000, 1);
+  assertCerca('C2-2c: lote 19ha → ≈1900000', lineaLote19.monto_ars, 1900000, 1);
+  assertCerca('C2-2c: suma lotes == 3100000', lineaLote12.monto_ars + lineaLote19.monto_ars, 3100000, 1);
+
+  // Ciclo de otra campaña (haTotalVinculada=0 equivalente: contrato sin ciclos vivos)
+  // → faltante: si se pasa haTotalVinculada=null → 100% (caso un solo lote sin prorrateo)
+  // → si haTotalVinculada=0 → el caller debe generar aviso (no es responsabilidad de mgLineaPastaje)
+  // Test: haTotalVinculada explícita 0 → pct = haLote/0 → Infinity → min(1,Inf)=1 → 100%
+  // Para evitar eso, el caller (margenes.js) detecta ciclosVinculados.length===0 y emite aviso.
+  // Test: haTotalVinculada=null → 100% de las cuotas
+  const lineaSinVinculados = lp2({ contrato: contrato2, cuotas: cuotasPastaje, campania: '26/27', haLote: 50, haTotalVinculada: null, tcUsd: TC });
+  assert('C2-2c: haTotalVinculada null → 100%', lineaSinVinculados.monto_ars, 3100000);
 }
 
 console.log(`\n${passed} pasados · ${failed} fallidos`);

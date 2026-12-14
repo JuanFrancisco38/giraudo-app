@@ -800,6 +800,10 @@ function _mgCalcularLineasDeCiclo(ciclo, dc) {
     if (lineaImpl) lineas.push(lineaImpl);
   }
 
+  // Rollos y pastaje (C2-2) — mismos helpers que usa la ficha
+  _mgAgregarLineasRollos(lineas, cicloParaCalc, campN, trabajosCiclo, dc);
+  _mgAgregarLineasPastaje(lineas, cicloParaCalc, campN, dc);
+
   return { lineas, estado, kgCosecha, sinPrecioEstimado, ocupacion };
 }
 
@@ -819,23 +823,34 @@ async function mgCalcularCampania() {
 
   try {
     // Cargar datos compartidos UNA SOLA VEZ para toda la campaña
+    // IDs de ciclos que necesitan rollos (alfalfa/pastura)
+    const ciclosAlfalfa = sinCalc.filter(c => mgEsAlfalfa(c.cultivo) || mgEsPasturaPermanente(c.cultivo));
+    const cicloIdsAlfalfa = ciclosAlfalfa.map(c => `"${c.id}"`).join(',');
     const [todasLiquidaciones, todosPrecios, tarifas, tablaPrecios,
-           alqContratos, alqCuotas, alqIndices, alqManuales, boletasRaw] = await Promise.all([
+           alqContratos, alqCuotas, alqIndices, alqManuales, boletasRaw,
+           rollosRowsAll, contratosLotesRows] = await Promise.all([
       _mgGet('liquidaciones_granos', '?order=fecha.asc'),
       _mgGet('margen_precios', '?order=campania.desc,producto.asc'),
       _mgGet('tarifas_trabajos', ''),
       _mgGet('tabla_precios', '?order=rubro,producto'),
-      _mgGet('alquiler_contratos', '?select=id,nombre,sentido,campo,hectareas,activo&activo=eq.true'),
-      _mgGet('alquiler_cuotas', '?select=id,contrato_id,campania,kg,indice,total,dolar&order=mes.asc'),
+      _mgGet('alquiler_contratos', '?select=id,nombre,sentido,campo,hectareas,lotes,activo&activo=eq.true'),
+      _mgGet('alquiler_cuotas', '?select=id,contrato_id,campania,kg,indice,total,neto,dolar&order=mes.asc'),
       _mgGet('alquiler_indices', '?select=mes,promedio&order=mes.desc&limit=12'),
       _mgGet('margen_alquiler_campo', ''),
       _mgGet('boletas', '?select=id,fecha,concepto,monto,proveedor,categoria,observaciones'),
+      cicloIdsAlfalfa
+        ? _mgGet('margen_rollos', `?ciclo_id=in.(${cicloIdsAlfalfa})`)
+        : Promise.resolve([]),
+      _mgGet('alquiler_contrato_lotes', ''),
     ]);
     const boletas = (boletasRaw || []).filter(b => {
       try { return JSON.parse(b.observaciones || '{}').tipo_factura === 'recibida'; } catch(e) { return false; }
     });
+    _mgContratosLotes = contratosLotesRows || [];
     const dc = { todasLiquidaciones, todosPrecios, tarifas, tablaPrecios,
-                 alqContratos, alqCuotas, alqIndices, alqManuales, boletas };
+                 alqContratos, alqCuotas, alqIndices, alqManuales, boletas,
+                 rollosRows: rollosRowsAll || [],
+                 contratosLotesRows: contratosLotesRows || [] };
 
     let done = 0;
     for (const ciclo of sinCalc) {
@@ -1542,6 +1557,72 @@ function _mgRenderFichaCiclo() {
   `;
 }
 
+// ── Helpers compartidos rollos/pastaje (C2-2) ────────────────────────────────
+
+// _mgCicloVivoEnCampania: alias de mgCicloVivoEnCampania (definida en margenes_calc.js)
+const _mgCicloVivoEnCampania = (ciclo, campN) => mgCicloVivoEnCampania(ciclo, campN);
+
+// Agrega líneas de rollos al array `out` para el ciclo dado.
+// trabajosCiclo: trabajos ya filtrados por ciclo/campaña
+function _mgAgregarLineasRollos(out, ciclo, campN, trabajosCiclo, dc) {
+  if (!mgEsAlfalfa(ciclo.cultivo) && !mgEsPasturaPermanente(ciclo.cultivo)) return;
+  const hechosArr    = mgRollosHechos(trabajosCiclo);
+  const ventas       = (dc.rollosRows || []).filter(v =>
+    v.ciclo_id === ciclo.id && mgNormalizarCampania(v.campania) === campN
+  );
+  const precioRef    = (dc.todosPrecios || []).find(p =>
+    p.producto === 'rollo' && p.tipo === 'referencia_consumo' &&
+    mgNormalizarCampania(p.campania) === campN
+  );
+  const precioRefUsd = precioRef ? precioRef.precio : null;
+  const lineasRollos = mgLineasRollos({ hechosArr, ventas, precioRefUsd, tcUsd: _mgTcUsd });
+  out.push(...lineasRollos);
+}
+
+// Agrega líneas de pastaje al array `out` para el ciclo dado.
+function _mgAgregarLineasPastaje(out, ciclo, campN, dc) {
+  const contratosLotes = (dc.contratosLotesRows || _mgContratosLotes || []);
+  const contratoIdsDeEsteLote = contratosLotes
+    .filter(cl => cl.lote_id === ciclo.lote_id)
+    .map(cl => cl.contrato_id);
+  const contratosCobra = (dc.alqContratos || []).filter(c =>
+    c.sentido === 'cobra' && contratoIdsDeEsteLote.includes(c.id)
+  );
+  for (const contrato of contratosCobra) {
+    const cuotasContrato = (dc.alqCuotas || []).filter(q => q.contrato_id === contrato.id);
+    // Suma de ha de todos los ciclos vinculados al contrato que están vivos en campN
+    const loteIdsVinculados = contratosLotes
+      .filter(cl => cl.contrato_id === contrato.id)
+      .map(cl => cl.lote_id);
+    const ciclosVinculados = (_mgCiclos || []).filter(c =>
+      loteIdsVinculados.includes(c.lote_id) && _mgCicloVivoEnCampania(c, campN)
+    );
+    const haTotalVinculada = ciclosVinculados.length > 0
+      ? ciclosVinculados.reduce((s, c) => s + (c.hectareas || 0), 0)
+      : null;
+    if (!haTotalVinculada) {
+      // Contrato sin ciclo activo en esta campaña → aviso en lugar de 100%
+      out.push({
+        id_ref: `pastaje_${contrato.id}_sin_ciclo`,
+        tipo: 'ingreso', rubro: 'pastaje',
+        concepto: `Pastaje — ${contrato.nombre || 'contrato'} (sin ciclo activo en ${campN})`,
+        monto_ars: null, monto_usd: null,
+        origen: 'calculado', es_estimado: false, ajustada: false, excluida: false,
+        nota: 'Contrato sin lote activo en esta campaña',
+        faltante: true,
+      });
+      continue;
+    }
+    const lineaPastaje = mgLineaPastaje({
+      contrato, cuotas: cuotasContrato,
+      campania: campN, haLote: ciclo.hectareas,
+      haTotalVinculada, indices: dc.alqIndices,
+      tcUsd: _mgTcUsd,
+    });
+    if (lineaPastaje) out.push(lineaPastaje);
+  }
+}
+
 // ── Tab Margen bruto ──────────────────────────────────────────────────────────
 
 // Calcula las líneas de margen para la ficha (plurianual o no), usando una campaña
@@ -1615,49 +1696,9 @@ function _mgComputarLineasFicha(ciclo, campSel, dc) {
         ocupacion: ocupParaAlq, modoAlquiler: ciclo.modo_alquiler || 'auto',
         kgTotalVendidosCultivo: kgTotalVendidosCultivo || undefined });
 
-  // ── Rollos (C2-2) ────────────────────────────────────────────────────────────
-  if (mgEsAlfalfa(ciclo.cultivo) || mgEsPasturaPermanente(ciclo.cultivo)) {
-    const hechosArr  = mgRollosHechos(trabajosCiclo);
-    const ventas     = (dc.rollosRows || []);
-    const precioRows = (dc.todosPrecios || []).filter(p =>
-      p.producto === 'rollo' && p.tipo === 'referencia_consumo' &&
-      mgNormalizarCampania(p.campania) === campN
-    );
-    const precioRefUsd = precioRows.length ? precioRows[0].precio : null;
-    const lineasRollos = mgLineasRollos({ hechosArr, ventas, precioRefUsd, tcUsd: _mgTcUsd });
-    lineasCalc.push(...lineasRollos);
-  }
-
-  // ── Pastaje (C2-2) ───────────────────────────────────────────────────────────
-  {
-    const contratosLotes = (dc.contratosLotesRows || _mgContratosLotes || []);
-    const contratoIdsDeEsteLote = contratosLotes
-      .filter(cl => cl.lote_id === ciclo.lote_id)
-      .map(cl => cl.contrato_id);
-    const contratosCobra = (dc.alqContratos || []).filter(c =>
-      c.sentido === 'cobra' && contratoIdsDeEsteLote.includes(c.id)
-    );
-    for (const contrato of contratosCobra) {
-      const cuotasContrato = (dc.alqCuotas || []).filter(q => q.contrato_id === contrato.id);
-      // Suma de ha de todos los ciclos vinculados al contrato en esta campaña
-      const loteIdsVinculados = contratosLotes
-        .filter(cl => cl.contrato_id === contrato.id)
-        .map(cl => cl.lote_id);
-      const ciclosVinculados = (_mgCiclos || []).filter(c =>
-        loteIdsVinculados.includes(c.lote_id) && mgNormalizarCampania(c.campania) === campN
-      );
-      const haTotalVinculada = ciclosVinculados.length > 0
-        ? ciclosVinculados.reduce((s, c) => s + (c.hectareas || 0), 0)
-        : null;
-      const lineaPastaje = mgLineaPastaje({
-        contrato, cuotas: cuotasContrato,
-        campania: campN, haLote: ciclo.hectareas,
-        haTotalVinculada, indices: dc.alqIndices,
-        tcUsd: _mgTcUsd,
-      });
-      if (lineaPastaje) lineasCalc.push(lineaPastaje);
-    }
-  }
+  // ── Rollos y pastaje (C2-2) ──────────────────────────────────────────────────
+  _mgAgregarLineasRollos(lineasCalc, ciclo, campN, trabajosCiclo, dc);
+  _mgAgregarLineasPastaje(lineasCalc, ciclo, campN, dc);
 
   // Agregar línea de implantación para ciclos plurianuales
   if (ciclo.plurianual) {

@@ -615,6 +615,24 @@ function mgLineasRollos(opts) {
   return lineas;
 }
 
+// ── Helpers de ciclo vivo ─────────────────────────────────────────────────────
+
+// Devuelve true si el ciclo está vivo en campN.
+// Para anuales: su campania == campN.
+// Para plurianuales: comenzó en o antes de campN y no tiene fecha_fin anterior al inicio de campN.
+function mgCicloVivoEnCampania(ciclo, campN) {
+  if (!ciclo) return false;
+  const campNorm = mgNormalizarCampania(campN);
+  if (!ciclo.plurianual) return mgNormalizarCampania(ciclo.campania) === campNorm;
+  const inicioCiclo = mgNormalizarCampania(ciclo.campania_implantacion || ciclo.campania);
+  if (inicioCiclo > campNorm) return false;
+  if (ciclo.fecha_fin) {
+    const iniCamp = mgInicioTemporada(campNorm);
+    if (iniCamp && ciclo.fecha_fin < iniCamp) return false;
+  }
+  return true;
+}
+
 // ── Pastaje (C2-2) ────────────────────────────────────────────────────────────
 
 // Genera línea de ingreso de pastaje desde un contrato cobra.
@@ -1762,6 +1780,7 @@ if (typeof module !== 'undefined') {
     mgNombreCanonCampo, mgAlquilerCampoCampania, mgResolverTarifaLabor,
     mgCampaniasDePeriodo, mgSugerirAlquilerDeBoletas, mgDatosFilaAlquilerPanel,
     mgTrabajosImplantacion, mgCostoTotalImplantacion, mgCostoImplantacionPorCampania, mgLineaImplantacion,
+    mgCicloVivoEnCampania,
     mgRollosHechos, mgLineasRollos, mgLineaPastaje,
     mgPorcentajesCiclo, mgArmarReporteCiclo,
     mgTotalesPorCampo, mgTotalGeneral,
