@@ -1765,6 +1765,17 @@ function mgEstadoMargenCiclo(vals, ciclo) {
 }
 
 
+// Verifica si ya existe un ciclo con el mismo lote+cultivo+campaña (para prevenir duplicados)
+function mgCicloDuplicado(ciclos, loteId, cultivo, campania) {
+  const cultN = mgNormalizarCultivo(cultivo);
+  const campN = mgNormalizarCampania(campania);
+  return !!(ciclos || []).find(c =>
+    c.lote_id === loteId &&
+    mgNormalizarCultivo(c.cultivo) === cultN &&
+    mgNormalizarCampania(c.campania) === campN
+  );
+}
+
 if (typeof module !== 'undefined') {
   module.exports = {
     mgNormalizarCampania, mgCampaniaDeFecha, mgInicioTemporada, mgFinTemporada,
@@ -1780,7 +1791,7 @@ if (typeof module !== 'undefined') {
     mgNombreCanonCampo, mgAlquilerCampoCampania, mgResolverTarifaLabor,
     mgCampaniasDePeriodo, mgSugerirAlquilerDeBoletas, mgDatosFilaAlquilerPanel,
     mgTrabajosImplantacion, mgCostoTotalImplantacion, mgCostoImplantacionPorCampania, mgLineaImplantacion,
-    mgCicloVivoEnCampania,
+    mgCicloVivoEnCampania, mgCicloDuplicado,
     mgRollosHechos, mgLineasRollos, mgLineaPastaje,
     mgPorcentajesCiclo, mgArmarReporteCiclo,
     mgTotalesPorCampo, mgTotalGeneral,

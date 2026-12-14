@@ -16,7 +16,7 @@ const {
   mgCampaniasDePeriodo, mgSugerirAlquilerDeBoletas, mgDatosFilaAlquilerPanel,
   mgPorcentajesCiclo, mgArmarReporteCiclo,
   mgTotalesPorCampo, mgTotalGeneral, mgArmarReporteCampania, mgEstadoMargenCiclo,
-  mgCicloVivoEnCampania,
+  mgCicloVivoEnCampania, mgCicloDuplicado,
 } = require('../js/agricultura/margenes_calc.js');
 const { mgHtmlTablaReporte, mgHtmlTablaCampania, _mgFmtFechaPdf, _mgExcelHojasCiclo, _mgExcelHojasCampania } = require('../js/agricultura/reporte_margenes.js');
 
@@ -2815,6 +2815,22 @@ console.log('\n── META: funciones no atrapadas en bloque Node ──');
   // Test: haTotalVinculada=null → 100% de las cuotas
   const lineaSinVinculados = lp2({ contrato: contrato2, cuotas: cuotasPastaje, campania: '26/27', haLote: 50, haTotalVinculada: null, tcUsd: TC });
   assert('C2-2c: haTotalVinculada null → 100%', lineaSinVinculados.monto_ars, 3100000);
+}
+
+// ── C3: mgCicloDuplicado ──────────────────────────────────────────────────────
+{
+  console.log('\n── C3: mgCicloDuplicado ──');
+  const ciclos = [
+    { lote_id: 'L1', cultivo: 'Alfalfa', campania: '26/27' },
+    { lote_id: 'L2', cultivo: 'Soja', campania: '25/26' },
+  ];
+  assert('duplicado exacto → true', mgCicloDuplicado(ciclos, 'L1', 'alfalfa', '26/27'), true);
+  assert('mismo cultivo distinto lote → false', mgCicloDuplicado(ciclos, 'L3', 'alfalfa', '26/27'), false);
+  assert('mismo lote distinto cultivo → false', mgCicloDuplicado(ciclos, 'L1', 'soja', '26/27'), false);
+  assert('mismo lote distinto campaña → false', mgCicloDuplicado(ciclos, 'L1', 'alfalfa', '27/28'), false);
+  assert('cultivo normalizado (mayúsculas) → true', mgCicloDuplicado(ciclos, 'L1', 'ALFALFA', '26/27'), true);
+  assert('ciclos vacíos → false', mgCicloDuplicado([], 'L1', 'alfalfa', '26/27'), false);
+  assert('ciclos null → false', mgCicloDuplicado(null, 'L1', 'alfalfa', '26/27'), false);
 }
 
 console.log(`\n${passed} pasados · ${failed} fallidos`);

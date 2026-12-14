@@ -145,5 +145,152 @@ function makeEl(id) {
   });
 }
 
+// ── Smoke: mgAbrirFormCiclo / mgGuardarCiclo ─────────────────────────────────
+console.log('\n── Smoke: mgAbrirFormCiclo y mgGuardarCiclo ──');
+
+// Mock de lotes para el formulario
+sandbox._mgLotes = [
+  { id: 'lote-azcona-1', campo: 'Azcona', lote: '1', hectareas: 12, activo: true },
+  { id: 'lote-azcona-2', campo: 'Azcona', lote: '2', hectareas: 19, activo: true },
+];
+sandbox._mgCiclos = [];
+
+// Formulario debe renderse sin error (mgAbrirFormCiclo llama _mgAbrirModal)
+let modalHtml = '';
+sandbox._mgAbrirModal = (html) => { modalHtml = html; };
+// Reemplazar la función real con nuestro mock (ya está en sandbox, redefinimos)
+// mgAbrirNuevoCiclo → mgAbrirFormCiclo(null) → _mgAbrirModal(html)
+// Necesitamos que sandbox._mgAbrirModal sea la función que intercepta.
+// Como la función _mgAbrirModal está definida dentro del sandbox, no podemos
+// sobreescribirla directamente, pero sí podemos checar que el modal se creó
+// via document.getElementById retornando el container correcto.
+let modalInner = { innerHTML: '' };
+let modalCreated = false;
+sandbox.document.getElementById = (id) => {
+  if (id === 'mg-modal-overlay') return null; // simula que no existe aún
+  if (id === 'mg-modal') return modalInner;
+  return { innerHTML: '', style: {}, children: [] };
+};
+sandbox.document.createElement = (tag) => ({
+  id: '', innerHTML: '', style: { cssText: '' },
+  appendChild(c) { if (c.id === 'mg-modal') { modalCreated = true; } },
+  addEventListener() {},
+});
+sandbox.document.body = {
+  appendChild(el) { modalCreated = true; },
+  removeChild() {},
+};
+
+ok('mgAbrirFormCiclo(null) no lanza error', () => {
+  sandbox.mgAbrirFormCiclo(null);
+  return true;
+});
+
+ok('modal contiene select#mgf-lote', () => {
+  return modalHtml.includes('mgf-lote');
+});
+
+ok('modal tiene campo mgf-ocup-desde para plurianual', () => {
+  return modalHtml.includes('mgf-ocup-desde');
+});
+
+// mgGuardarCiclo: validaciones
+{
+  let sbwCalls = [];
+  let toastMsg = '';
+  sandbox.toast = (msg) => { toastMsg = msg; };
+  sandbox._sbW = async (method, table, data, qs, label) => {
+    sbwCalls.push({ method, table, data, qs });
+    return true;
+  };
+  sandbox.cerrarModalGeneric = () => {};
+  sandbox.cargarMargenes = async () => {};
+
+  // Sin lote → toast error
+  sandbox.document.getElementById = (id) => {
+    if (id === 'mgf-lote') return { value: '' };
+    return { value: '', checked: false };
+  };
+  ok('guardar sin lote → toast error', () => {
+    toastMsg = '';
+    sandbox.mgGuardarCiclo('');
+    return toastMsg.includes('lote');
+  });
+
+  // Sin ha → toast error
+  sandbox.document.getElementById = (id) => {
+    const vals = {
+      'mgf-lote': { value: 'lote-azcona-1' },
+      'mgf-cultivo': { value: 'alfalfa' },
+      'mgf-campania': { value: '26/27' },
+      'mgf-ha': { value: '' },
+    };
+    return vals[id] || { value: '', checked: false };
+  };
+  ok('guardar sin ha → toast error', () => {
+    toastMsg = '';
+    sandbox.mgGuardarCiclo('');
+    return toastMsg.includes('hectáreas') || toastMsg.includes('ha');
+  });
+
+  // Campaña mal formateada → toast
+  sandbox.document.getElementById = (id) => {
+    const vals = {
+      'mgf-lote': { value: 'lote-azcona-1' },
+      'mgf-cultivo': { value: 'alfalfa' },
+      'mgf-campania': { value: '2026/2027' },
+      'mgf-ha': { value: '12' },
+    };
+    return vals[id] || { value: '', checked: false };
+  };
+  ok('campaña 2026/2027 (formato incorrecto) → toast', () => {
+    toastMsg = '';
+    sandbox.mgGuardarCiclo('');
+    return toastMsg.includes('NN/NN') || toastMsg.includes('formato');
+  });
+
+  // Duplicado — testear via la función pura mgCicloDuplicado (exportada de margenes_calc.js)
+  ok('mgCicloDuplicado detecta duplicado exacto', () => {
+    return calcExports.mgCicloDuplicado(
+      [{ lote_id: 'lote-azcona-1', cultivo: 'Alfalfa', campania: '26/27' }],
+      'lote-azcona-1', 'alfalfa', '26/27'
+    ) === true;
+  });
+
+  // Alta válida, nuevo ciclo plurianual con ocupacion
+  sandbox._mgCiclos = [];
+  sbwCalls = [];
+  sandbox.document.getElementById = (id) => {
+    const vals = {
+      'mgf-lote': { value: 'lote-azcona-1' },
+      'mgf-cultivo': { value: 'alfalfa' },
+      'mgf-campania': { value: '26/27' },
+      'mgf-ha': { value: '12' },
+      'mgf-uso': { value: 'pastoreo' },
+      'mgf-ini': { value: '2026-07-01' },
+      'mgf-fin': { value: '' },
+      'mgf-hagan': { value: '12' },
+      'mgf-pluri': { checked: true },
+      'mgf-vu': { value: '4' },
+      'mgf-camp-impl': { value: '26/27' },
+      'mgf-impl-manual': { value: '' },
+      'mgf-ocup-desde': { value: '2026-07-01' },
+      'mgf-ocup-hasta': { value: '2027-06-30' },
+      'mgf-estado': { value: 'abierto' },
+      'mgf-obs': { value: '' },
+    };
+    return vals[id] || { value: '', checked: false };
+  };
+  ok('alta válida plurianual llama _sbW POST', async () => {
+    await sandbox.mgGuardarCiclo('');
+    return sbwCalls.length === 1 && sbwCalls[0].method === 'POST';
+  });
+  ok('alta válida incluye ocupacion_desde y ocupacion_hasta', async () => {
+    // sbwCalls ya tiene el resultado del test anterior
+    const data = sbwCalls[0]?.data;
+    return data?.ocupacion_desde === '2026-07-01' && data?.ocupacion_hasta === '2027-06-30';
+  });
+}
+
 console.log(`\n${passed} pasados · ${failed} fallidos`);
 if (failed) process.exit(1);

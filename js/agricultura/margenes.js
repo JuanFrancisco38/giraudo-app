@@ -675,6 +675,7 @@ function _mgRenderResumen() {
       <button class="btn btn-outline" style="font-size:13px" onclick="mgReporteCampania('pdf')">🖨️ PDF</button>
       <button class="btn btn-outline" style="font-size:13px" onclick="mgReporteCampania('excel')">📊 Excel</button>
       <button class="btn btn-primary" style="font-size:13px" onclick="mgDetectarCiclos()">🔍 Detectar ciclos</button>
+      <button class="btn btn-success" style="font-size:13px" onclick="mgAbrirNuevoCiclo()">+ Nuevo ciclo</button>
     </div>
 
     ${hayTrabSinCiclo ? `
@@ -687,11 +688,12 @@ function _mgRenderResumen() {
     ${tarjetasHtml}
 
     <div class="card">
-      <div class="card-header">
+      <div class="card-header" style="display:flex;align-items:center;justify-content:space-between">
         <h3>💹 Ciclos — Campaña ${_esc(_mgCampSel)}</h3>
+        <button class="btn btn-success" style="font-size:12px;padding:4px 10px" onclick="mgAbrirNuevoCiclo()">+ Nuevo ciclo</button>
       </div>
       <div class="card-body">
-        ${tablaHtml || '<div style="padding:24px;text-align:center;color:var(--texto-suave);font-size:13px">Sin ciclos para esta campaña. Usá <strong>Detectar ciclos</strong> para generarlos.</div>'}
+        ${tablaHtml || '<div style="padding:24px;text-align:center;color:var(--texto-suave);font-size:13px">Sin ciclos para esta campaña. Usá <strong>Detectar ciclos</strong> para generarlos automáticamente, o <strong>+ Nuevo ciclo</strong> para crear uno manualmente.</div>'}
         ${totalGenHtml}
       </div>
     </div>
@@ -2962,6 +2964,14 @@ function mgAbrirFormCiclo(ciclo) {
             <input type="number" id="mgf-impl-manual" value="${c.implantacion_manual_ars || ''}" min="0" placeholder="Solo si no hay labores registradas">
             <small style="color:var(--texto-suave)">Si hay labores registradas, se calcula solo</small>
           </div>
+          <div id="mgf-wrap-ocup" class="form-group" style="display:${c.plurianual?'':'none'};grid-column:1/-1">
+            <label>Ocupación manual desde / hasta <small style="font-weight:400;color:var(--texto-suave)">(período de alquiler — deja vacío para calcular automáticamente)</small></label>
+            <div style="display:flex;gap:8px;align-items:center">
+              <input type="date" id="mgf-ocup-desde" value="${c.ocupacion_desde || ''}" style="flex:1">
+              <span style="color:var(--texto-suave);font-size:12px">hasta</span>
+              <input type="date" id="mgf-ocup-hasta" value="${c.ocupacion_hasta || ''}" style="flex:1">
+            </div>
+          </div>
           <div class="form-group"><label>Estado</label>
             <select id="mgf-estado">
               <option value="abierto"  ${c.estado==='abierto' ?'selected':''}>Abierto</option>
@@ -2980,7 +2990,7 @@ function mgAbrirFormCiclo(ciclo) {
 
 function mgTogglePluriForm() {
   const v = document.getElementById('mgf-pluri')?.checked;
-  for (const id of ['mgf-wrap-vu', 'mgf-wrap-camp-impl', 'mgf-wrap-impl-manual']) {
+  for (const id of ['mgf-wrap-vu', 'mgf-wrap-camp-impl', 'mgf-wrap-impl-manual', 'mgf-wrap-ocup']) {
     const w = document.getElementById(id);
     if (w) w.style.display = v ? '' : 'none';
   }
@@ -3023,7 +3033,18 @@ async function mgGuardarCiclo(id) {
   const loteId   = document.getElementById('mgf-lote')?.value;
   const cultivo  = document.getElementById('mgf-cultivo')?.value?.trim();
   const campania = document.getElementById('mgf-campania')?.value?.trim();
-  if (!loteId || !cultivo || !campania) return toast('Completá lote, cultivo y campaña', 'var(--rojo)');
+  if (!loteId)   return toast('Seleccioná un lote', 'var(--rojo)');
+  if (!cultivo)  return toast('Ingresá el cultivo', 'var(--rojo)');
+  if (!campania) return toast('Ingresá la campaña', 'var(--rojo)');
+  if (!/^\d{2}\/\d{2}$/.test(campania)) return toast('Campaña con formato NN/NN (ej: 26/27)', 'var(--rojo)');
+
+  const ha = parseFloat(document.getElementById('mgf-ha')?.value || '') || null;
+  if (!ha || ha <= 0) return toast('Ingresá las hectáreas (> 0)', 'var(--rojo)');
+
+  // Duplicado: mismo lote + cultivo normalizado + campaña normalizada (solo al crear)
+  if (!id && mgCicloDuplicado(_mgCiclos, loteId, cultivo, campania)) {
+    return toast('Ya existe un ciclo con ese lote, cultivo y campaña', 'var(--rojo)');
+  }
 
   const pluri = document.getElementById('mgf-pluri')?.checked || false;
   const vu    = parseInt(document.getElementById('mgf-vu')?.value || '', 10) || null;
@@ -3032,7 +3053,7 @@ async function mgGuardarCiclo(id) {
     lote_id:             loteId,
     cultivo:             mgNormalizarCultivo(cultivo),
     campania:            mgNormalizarCampania(campania),
-    hectareas:           parseFloat(document.getElementById('mgf-ha')?.value || '') || null,
+    hectareas:           ha,
     uso:                 document.getElementById('mgf-uso')?.value || 'agricola',
     fecha_inicio:        document.getElementById('mgf-ini')?.value || null,
     fecha_fin:           document.getElementById('mgf-fin')?.value || null,
@@ -3041,6 +3062,8 @@ async function mgGuardarCiclo(id) {
     vida_util_campanias:     pluri ? vu : null,
     campania_implantacion:   pluri ? (document.getElementById('mgf-camp-impl')?.value?.trim() || null) : null,
     implantacion_manual_ars: pluri ? (parseFloat(document.getElementById('mgf-impl-manual')?.value || '') || null) : null,
+    ocupacion_desde:         pluri ? (document.getElementById('mgf-ocup-desde')?.value || null) : null,
+    ocupacion_hasta:         pluri ? (document.getElementById('mgf-ocup-hasta')?.value || null) : null,
     estado:              document.getElementById('mgf-estado')?.value || 'abierto',
     observaciones:       document.getElementById('mgf-obs')?.value?.trim() || null,
   };
