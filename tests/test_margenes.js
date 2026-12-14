@@ -2961,6 +2961,67 @@ console.log('\n── META: funciones no atrapadas en bloque Node ──');
   assertCerca('C2-3: otros = pastaje = 100000', aportes.otros, 100000, 1);
 }
 
+// ── C4: enrollado cobrado por rollo ──────────────────────────────────────────
+{
+  console.log('\n── C4: enrollado por rollo ─────────────────────────────────────────────────');
+  const { MG_TIPOS_POR_ROLLO } = require('../js/agricultura/margenes_calc.js');
+
+  // MG_TIPOS_POR_ROLLO incluye enrollado y solo enrollado
+  assert('C4: MG_TIPOS_POR_ROLLO incluye enrollado', MG_TIPOS_POR_ROLLO.has('enrollado'), true);
+  assert('C4: MG_TIPOS_POR_ROLLO NO incluye corte', MG_TIPOS_POR_ROLLO.has('corte'), false);
+  assert('C4: MG_TIPOS_POR_ROLLO NO incluye recoleccion_rollos', MG_TIPOS_POR_ROLLO.has('recoleccion_rollos'), false);
+
+  // Función auxiliar de mgCalcularLineasCiclo para verificar el comportamiento
+  // Usamos mgCalcularLineasCiclo directamente con un trabajo de enrollado
+  const tarifasTest = [{ tipo: 'Enrollado', tarifa_ha: 22000 }];
+  const trabajoEnrolladoConRollos = [{
+    id: 't1', tipo_labor: 'enrollado', hectareas: 12, cantidad_rollos: 106,
+    campania: '26/27', cultivo: 'alfalfa',
+    trabajo_maquinaria: [{ id: 'm1', maquinaria: { nombre: 'Enrolladora' }, tarifa_gasoil: 10 }],
+    trabajo_contratista: [], trabajo_insumos: [],
+  }];
+  const trabajoEnrolladoSinRollos = [{
+    id: 't2', tipo_labor: 'enrollado', hectareas: 12, cantidad_rollos: null,
+    campania: '26/27', cultivo: 'alfalfa',
+    trabajo_maquinaria: [{ id: 'm2', maquinaria: { nombre: 'Enrolladora' }, tarifa_gasoil: 10 }],
+    trabajo_contratista: [], trabajo_insumos: [],
+  }];
+  const trabajoCorte = [{
+    id: 't3', tipo_labor: 'corte', hectareas: 12, cantidad_rollos: null,
+    campania: '26/27', cultivo: 'alfalfa',
+    trabajo_maquinaria: [{ id: 'm3', maquinaria: { nombre: 'Segadora' }, tarifa_gasoil: 23 }],
+    trabajo_contratista: [], trabajo_insumos: [],
+  }];
+  const tarifasConCorte = [...tarifasTest, { tipo: 'Corte', tarifa_ha: 5000 }];
+
+  const { lineas: lineasEnr } = mgCalcularLineasCiclo(
+    { id: 'c1', lote_id: 'l1', cultivo: 'alfalfa', campania: '26/27', hectareas: 12 },
+    trabajoEnrolladoConRollos, [], [], tarifasTest, {}
+  );
+  const lineaEnr = lineasEnr.find(l => l.id_ref && l.id_ref.includes('enrollado'));
+  assertCerca('C4: enrollado 106 rollos × $22000 = $2.332.000',
+    lineaEnr?.monto_ars, 2332000, 1);
+  assert('C4: enrollado unidad = rollo', lineaEnr?.unidad, 'rollo');
+  assert('C4: enrollado cantidad = 106', lineaEnr?.cantidad, 106);
+
+  const { lineas: lineasSinRollos } = mgCalcularLineasCiclo(
+    { id: 'c2', lote_id: 'l1', cultivo: 'alfalfa', campania: '26/27', hectareas: 12 },
+    trabajoEnrolladoSinRollos, [], [], tarifasTest, {}
+  );
+  const lineaSinRollos = lineasSinRollos.find(l => l.id_ref && l.id_ref.includes('enrollado'));
+  assert('C4: enrollado sin rollos → monto_ars null', lineaSinRollos?.monto_ars, null);
+  assert('C4: enrollado sin rollos → nota faltante', lineaSinRollos?.nota?.includes('rollos'), true);
+
+  const { lineas: lineasCorte } = mgCalcularLineasCiclo(
+    { id: 'c3', lote_id: 'l1', cultivo: 'alfalfa', campania: '26/27', hectareas: 12 },
+    trabajoCorte, [], [], tarifasConCorte, {}
+  );
+  const lineaCorte = lineasCorte.find(l => l.id_ref && l.id_ref.includes('corte'));
+  assertCerca('C4: corte sigue por ha: 12 × $5000 = $60.000',
+    lineaCorte?.monto_ars, 60000, 1);
+  assert('C4: corte unidad = ha', lineaCorte?.unidad, 'ha');
+}
+
 // ── C3d: campN en _mgCalcularLineasDeCiclo usa el parámetro, no ciclo.campania ─
 {
   console.log('\n── C3d: campN plurianual usa campaña seleccionada ──────────────────────────');

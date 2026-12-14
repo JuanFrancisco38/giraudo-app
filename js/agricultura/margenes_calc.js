@@ -370,6 +370,10 @@ const _MG_TIPOS_MANTENIMIENTO = new Set([
   'corte', 'rastrillado', 'enrollado', 'recoleccion_rollos', 'picado',
 ]);
 
+// Tipos cuya tarifa es $/rollo (no $/ha). La base mínima es 'enrollado'.
+// tarifa_ha del trabajo se interpreta como $/rollo para estos tipos.
+const MG_TIPOS_POR_ROLLO = new Set(['enrollado']);
+
 // Filtra trabajos de implantación: los de campania_implantacion cuyo tipo_labor
 // NO sea de mantenimiento.
 function mgTrabajosImplantacion(trabajos, campania_implantacion) {
@@ -965,28 +969,64 @@ function mgCalcularLineasCiclo(ciclo, trabajos, liquidaciones, precios, tarifas,
   const porGrupoLabor = {};
   laboresPropias.forEach(t => {
     const { labelTarifa, tarifaHa, concepto, nota } = mgResolverTarifaLabor(t, tarifas);
+    const esPorRollo = MG_TIPOS_POR_ROLLO.has(t.tipo_labor);
     const clave = `${t.tipo_labor}__${labelTarifa}`;
     if (!porGrupoLabor[clave]) {
-      porGrupoLabor[clave] = { tipo: t.tipo_labor, labelTarifa, tarifaHa, concepto, nota, pasadas: 0, haTotal: 0 };
+      porGrupoLabor[clave] = { tipo: t.tipo_labor, labelTarifa, tarifaHa, concepto, nota,
+        pasadas: 0, haTotal: 0, rollosTotal: 0, sinRollos: false, esPorRollo };
     }
     porGrupoLabor[clave].pasadas++;
     porGrupoLabor[clave].haTotal += (t.hectareas || ha);
+    if (esPorRollo) {
+      if ((t.cantidad_rollos || 0) > 0) {
+        porGrupoLabor[clave].rollosTotal += t.cantidad_rollos;
+      } else {
+        porGrupoLabor[clave].sinRollos = true;
+      }
+    }
     // Si una pasada posterior tiene tarifa directa (tarifa_ha), usarla
     if (t.tarifa_ha && !porGrupoLabor[clave].tarifaHa) porGrupoLabor[clave].tarifaHa = t.tarifa_ha;
   });
 
   Object.entries(porGrupoLabor).forEach(([clave, g]) => {
-    const montoArs = g.tarifaHa != null ? g.haTotal * g.tarifaHa : null;
     const conceptoBase = g.concepto || (g.tipo.replace(/_/g, ' '));
-    lineas.push({
-      id_ref: `labor_${clave}`, origen: 'calculado', tipo: 'costo', rubro: 'labores',
-      concepto: `${conceptoBase} (${g.pasadas} pasada${g.pasadas > 1 ? 's' : ''})`,
-      cantidad: g.haTotal, unidad: 'ha', precio_unitario: g.tarifaHa,
-      costo_real: null,
-      ...mgMontosLinea(montoArs, null, tcUsd),
-      es_estimado: false, ajustada: false, excluida: false,
-      nota: montoArs == null ? g.nota : null,
-    });
+    if (g.esPorRollo) {
+      // Tarifa $/rollo: monto = rollos × tarifa
+      if (g.sinRollos || g.rollosTotal === 0) {
+        // Sin cantidad de rollos → línea faltante
+        lineas.push({
+          id_ref: `labor_${clave}`, origen: 'calculado', tipo: 'costo', rubro: 'labores',
+          concepto: `${conceptoBase} (${g.pasadas} pasada${g.pasadas > 1 ? 's' : ''})`,
+          cantidad: null, unidad: 'rollo', precio_unitario: g.tarifaHa,
+          costo_real: null,
+          ...mgMontosLinea(null, null, tcUsd),
+          es_estimado: false, ajustada: false, excluida: false,
+          nota: 'Cargá la cantidad de rollos del enrollado',
+        });
+      } else {
+        const montoArs = g.tarifaHa != null ? g.rollosTotal * g.tarifaHa : null;
+        lineas.push({
+          id_ref: `labor_${clave}`, origen: 'calculado', tipo: 'costo', rubro: 'labores',
+          concepto: `${conceptoBase} (${g.rollosTotal} rollo${g.rollosTotal !== 1 ? 's' : ''})`,
+          cantidad: g.rollosTotal, unidad: 'rollo', precio_unitario: g.tarifaHa,
+          costo_real: null,
+          ...mgMontosLinea(montoArs, null, tcUsd),
+          es_estimado: false, ajustada: false, excluida: false,
+          nota: montoArs == null ? g.nota : null,
+        });
+      }
+    } else {
+      const montoArs = g.tarifaHa != null ? g.haTotal * g.tarifaHa : null;
+      lineas.push({
+        id_ref: `labor_${clave}`, origen: 'calculado', tipo: 'costo', rubro: 'labores',
+        concepto: `${conceptoBase} (${g.pasadas} pasada${g.pasadas > 1 ? 's' : ''})`,
+        cantidad: g.haTotal, unidad: 'ha', precio_unitario: g.tarifaHa,
+        costo_real: null,
+        ...mgMontosLinea(montoArs, null, tcUsd),
+        es_estimado: false, ajustada: false, excluida: false,
+        nota: montoArs == null ? g.nota : null,
+      });
+    }
   });
 
   // ── D) Contratistas ───────────────────────────────────────────────────────
@@ -994,9 +1034,12 @@ function mgCalcularLineasCiclo(ciclo, trabajos, liquidaciones, precios, tarifas,
     (t.trabajo_contratista || []).forEach(con => {
       const montoArs = con.costo != null ? con.costo : null;
       const nombre = con.partes?.nombre || 'Contratista';
+      const esPorRolloC = MG_TIPOS_POR_ROLLO.has(t.tipo_labor);
+      const cantC = esPorRolloC ? (t.cantidad_rollos || null) : (t.hectareas || ha);
+      const unidC = esPorRolloC ? 'rollo' : 'ha';
       lineas.push({
         id_ref: `contra_${t.id}`, origen: 'calculado', tipo: 'costo', rubro: 'contratistas',
-        concepto: `${t.tipo_labor} — ${nombre}`, cantidad: t.hectareas || ha, unidad: 'ha',
+        concepto: `${t.tipo_labor} — ${nombre}`, cantidad: cantC, unidad: unidC,
         precio_unitario: null,
         ...mgMontosLinea(montoArs, null, tcUsd),
         es_estimado: false, ajustada: false, excluida: false, nota: null,
@@ -1881,7 +1924,7 @@ if (typeof module !== 'undefined') {
     mgTrabajosImplantacion, mgCostoTotalImplantacion, mgCostoImplantacionPorCampania, mgLineaImplantacion,
     mgCicloVivoEnCampania, mgCicloDuplicado,
     mgRollosHechos, mgLineasRollos, mgLineaPastaje,
-    mgLineaCarne, mgAportesMargen,
+    mgLineaCarne, mgAportesMargen, MG_TIPOS_POR_ROLLO,
     mgPorcentajesCiclo, mgArmarReporteCiclo,
     mgTotalesPorCampo, mgTotalGeneral,
     mgArmarReporteCampania, mgEstadoMargenCiclo,

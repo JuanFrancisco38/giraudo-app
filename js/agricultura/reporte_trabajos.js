@@ -15,9 +15,11 @@ function _trabCeldaTexto(t, key) {
     case 'cultivo':       return t.cultivo || '—';
     case 'campania':      return t.campania || '—';
     case 'contratista':   return t.trabajo_contratista?.[0]?.partes?.nombre || 'Propio';
-    case 'tarifa_ha':     return tarifaHa ? '$' + fmtNum(tarifaHa) : '—';
+    case 'tarifa_ha':     return tarifaHa ? '$' + fmtNum(tarifaHa) + (MTR_TIPOS_POR_ROLLO?.has(tl) ? '/rollo' : '/ha') : '—';
     case 'tarifa_total': {
-      const v = tarifaHa && t.hectareas ? Math.round(tarifaHa * t.hectareas) : null;
+      const esPorRolloR = MTR_TIPOS_POR_ROLLO?.has(tl);
+      const base = esPorRolloR ? (t.cantidad_rollos || 0) : (t.hectareas || 0);
+      const v = tarifaHa && base ? Math.round(tarifaHa * base) : null;
       return v ? '$' + fmtNum(v) : '—';
     }
     case 'insumos': {
@@ -99,7 +101,9 @@ function _trabTotales(rows) {
     const insList  = t.trabajo_insumos || [];
     const costoIns = insList.reduce((s, i) => s + (i.costo_total || 0), 0);
     const contCosto = t.trabajo_contratista?.[0]?.costo || 0;
-    const tarifa = contCosto || (tarifaHa && t.hectareas ? tarifaHa * t.hectareas : 0);
+    const esPorRolloT = MTR_TIPOS_POR_ROLLO?.has(tl);
+    const baseT = esPorRolloT ? (t.cantidad_rollos || 0) : (t.hectareas || 0);
+    const tarifa = contCosto || (tarifaHa && baseT ? tarifaHa * baseT : 0);
     costoTotal += costoIns + tarifa;
   });
   return { cantidad: rows.length, has, costoTotal };

@@ -342,5 +342,23 @@ ok('check_undef: _mgFichaTodasLiq, _mgFichaTablaPrecios, _mgFichaBoletas declara
   return '_mgFichaTodasLiq' in sandbox && '_mgFichaTablaPrecios' in sandbox && '_mgFichaBoletas' in sandbox;
 });
 
+// C4: label y cálculo $/rollo para enrollado — lógica directa
+{
+  const { MG_TIPOS_POR_ROLLO } = require('../js/agricultura/margenes_calc.js');
+  function labelTarifa(tipo) {
+    return MG_TIPOS_POR_ROLLO.has(tipo) ? 'Tarifa ($/rollo)' : 'Tarifa ($/ha)';
+  }
+  function totalTarifa(tipo, tarifa, has, rollos) {
+    const esPorRollo = MG_TIPOS_POR_ROLLO.has(tipo);
+    const base = esPorRollo ? (rollos || 0) : (has || 0);
+    return tarifa && base ? Math.round(tarifa * base) : null;
+  }
+  ok('C4: label enrollado → Tarifa ($/rollo)', () => labelTarifa('enrollado') === 'Tarifa ($/rollo)');
+  ok('C4: label corte → Tarifa ($/ha)', () => labelTarifa('corte') === 'Tarifa ($/ha)');
+  ok('C4: total enrollado = tarifa × rollos (106 × 22000 = 2332000)', () => totalTarifa('enrollado', 22000, 12, 106) === 2332000);
+  ok('C4: total corte = tarifa × has (12 × 5000 = 60000)', () => totalTarifa('corte', 5000, 12, 0) === 60000);
+  ok('C4: total enrollado sin rollos → null', () => totalTarifa('enrollado', 22000, 12, 0) === null);
+}
+
 console.log(`\n${passed} pasados · ${failed} fallidos`);
 if (failed) process.exit(1);

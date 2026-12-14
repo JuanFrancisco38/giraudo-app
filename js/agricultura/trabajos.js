@@ -422,6 +422,7 @@ function mtrSeleccionarTipo(tipo) {
 
 const MTR_TIPO_GASOIL   = new Set(['corte','enrollado','recoleccion_rollos','rastrillado','movimiento_suelos','picado']);
 const MTR_TIPO_FACTURA  = new Set(['cosecha','siembra','pulverizacion','fertilizacion']);
+const MTR_TIPOS_POR_ROLLO = new Set(['enrollado']); // tarifa $/rollo, total = tarifa × rollos
 
 function mtrSetTercero(esTercero) {
   _mtrEsTercero = esTercero;
@@ -453,11 +454,14 @@ function mtrSetTercero(esTercero) {
 function mtrActualizarNotaTarifa() {
   const nota = document.getElementById('mtr-tarifa-nota');
   const label = document.getElementById('mtr-tarifa-ref-label');
+  const tarifaLabel = document.getElementById('mtr-tarifa-label');
   if (!nota) return;
+  const esPorRollo = MTR_TIPOS_POR_ROLLO.has(_mtrTipo);
+  if (tarifaLabel) tarifaLabel.textContent = esPorRollo ? 'Tarifa ($/rollo)' : 'Tarifa ($/ha)';
   const ejecutor = document.querySelector('input[name="mtr-ejecutor"]:checked')?.value || 'propio';
   if (_mtrEsTercero) {
     nota.textContent = MTR_TIPO_FACTURA.has(_mtrTipo)
-      ? 'Alimenta la factura formal ($/ha × has = subtotal).'
+      ? (esPorRollo ? 'Alimenta la factura formal ($/rollo × rollos = subtotal).' : 'Alimenta la factura formal ($/ha × has = subtotal).')
       : 'Referencia de cobro en pesos. El cobro real va en gasoil (paso 7).';
     if (label) label.textContent = '';
   } else if (ejecutor === 'contratista') {
@@ -471,8 +475,14 @@ function mtrActualizarNotaTarifa() {
 
 function mtrOnTarifaChange() {
   const tarifa = parseFloat(document.getElementById('mtr-tarifa-ha')?.value) || 0;
-  const has    = getTotalHectareas();
-  const total  = tarifa && has ? Math.round(tarifa * has) : null;
+  const esPorRollo = MTR_TIPOS_POR_ROLLO.has(_mtrTipo);
+  let base;
+  if (esPorRollo) {
+    base = parseFloat(document.getElementById('mtr-rollos')?.value) || 0;
+  } else {
+    base = getTotalHectareas();
+  }
+  const total  = tarifa && base ? Math.round(tarifa * base) : null;
   const totalEl = document.getElementById('mtr-tarifa-total');
   if (totalEl) totalEl.value = total ?? '';
 
@@ -483,7 +493,7 @@ function mtrOnTarifaChange() {
     if (costoEl) costoEl.value = total;
   }
 
-  // Recalcula factura si aplica (usa mtr-tarifa-ha directamente)
+  // Recalcula factura si aplica
   if (_mtrEsTercero && MTR_TIPO_FACTURA.has(_mtrTipo)) mtrCalcFactura();
 }
 
@@ -606,11 +616,14 @@ function mtrCalcCobroPesos() {
 
 function mtrCalcFactura() {
   const tarifa   = parseFloat(document.getElementById('mtr-tarifa-ha')?.value)    || 0;
-  const has      = getTotalHectareas();
+  const esPorRollo = MTR_TIPOS_POR_ROLLO.has(_mtrTipo);
+  const base     = esPorRollo
+    ? (parseFloat(document.getElementById('mtr-rollos')?.value) || 0)
+    : getTotalHectareas();
   const ivaPct   = parseFloat(document.getElementById('mtr-fact-iva-pct')?.value) || 0;
   const tc       = parseFloat(document.getElementById('mtr-fact-tc')?.value)      || 0;
 
-  const subtotal  = tarifa * has;
+  const subtotal  = tarifa * base;
   const ivaMonto  = subtotal * ivaPct / 100;
   const total     = subtotal + ivaMonto;
   const totalUsd  = tc > 0 ? total / tc : 0;
@@ -776,7 +789,7 @@ async function abrirModalTrabajo() {
         <div id="mtr-wrap-rollos" style="display:none;margin-bottom:16px">
           <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#8B1A2F;letter-spacing:.5px;margin-bottom:8px">4. Producción</div>
           <div class="form-group" style="margin:0;max-width:220px"><label>Cantidad de rollos</label>
-            <input type="number" id="mtr-rollos" placeholder="Ej: 120" oninput="mtrCalcCobro()"></div>
+            <input type="number" id="mtr-rollos" placeholder="Ej: 120" oninput="mtrCalcCobro();mtrOnTarifaChange()"></div>
         </div>
 
         <div id="mtr-wrap-rendimiento" style="display:none;margin-bottom:16px">
@@ -800,7 +813,7 @@ async function abrirModalTrabajo() {
         <div style="margin-bottom:16px">
           <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#8B1A2F;letter-spacing:.5px;margin-bottom:10px">5. Tarifa</div>
           <div style="display:flex;align-items:center;gap:12px;max-width:360px">
-            <div class="form-group" style="margin:0;flex:1"><label>Tarifa ($/ha)</label>
+            <div class="form-group" style="margin:0;flex:1"><label id="mtr-tarifa-label">Tarifa ($/ha)</label>
               <input type="number" id="mtr-tarifa-ha" placeholder="0" step="1"
                 oninput="mtrOnTarifaChange()" style="width:100%"></div>
             <div class="form-group" style="margin:0;flex:1"><label>Total ($) <span id="mtr-tarifa-ref-label" style="font-size:10px;color:#888;font-weight:400"></span></label>
@@ -1652,10 +1665,12 @@ function _celda(t, key) {
       return val ? fmtDualMoneda(val) : '<span style="color:#aaa">—</span>';
     }
     case 'tarifa_total': {
-      const tha = t.tarifa_ha
+      const tha2 = t.tarifa_ha
         || (tarifasTrabajos || []).find(r => normTipoTrab(r.tipo) === normTipoTrab(tl))?.tarifa_ha
         || 0;
-      const val = tha && t.hectareas ? Math.round(tha * t.hectareas) : null;
+      const esPorRolloTT = MTR_TIPOS_POR_ROLLO.has(tl);
+      const baseTT = esPorRolloTT ? (t.cantidad_rollos || 0) : (t.hectareas || 0);
+      const val = tha2 && baseTT ? Math.round(tha2 * baseTT) : null;
       return val ? fmtDualMoneda(val) : '<span style="color:#aaa">—</span>';
     }
     case 'insumos': {
@@ -1681,8 +1696,10 @@ function _celda(t, key) {
       const insList = t.trabajo_insumos || [];
       const costoIns = insList.reduce((s, i) => s + (i.costo_total || 0), 0);
       const contCosto2 = t.trabajo_contratista?.[0]?.costo || 0;
-      const tha2 = t.tarifa_ha || (tarifasTrabajos || []).find(r => normTipoTrab(r.tipo) === normTipoTrab(tl))?.tarifa_ha || 0;
-      const tarifa2 = contCosto2 || (tha2 && t.hectareas ? tha2 * t.hectareas : 0);
+      const tha2b = t.tarifa_ha || (tarifasTrabajos || []).find(r => normTipoTrab(r.tipo) === normTipoTrab(tl))?.tarifa_ha || 0;
+      const esPorRolloCH = MTR_TIPOS_POR_ROLLO.has(tl);
+      const baseCH = esPorRolloCH ? (t.cantidad_rollos || 0) : (t.hectareas || 0);
+      const tarifa2 = contCosto2 || (tha2b && baseCH ? tha2b * baseCH : 0);
       const costoTotal2 = costoIns + tarifa2;
       const has = t.hectareas || 0;
       const val = costoTotal2 && has ? costoTotal2 / has : null;
@@ -1693,7 +1710,9 @@ function _celda(t, key) {
       const costoIns = insList.reduce((s, i) => s + (i.costo_total || 0), 0);
       const contCosto = t.trabajo_contratista?.[0]?.costo || 0;
       const tha = t.tarifa_ha || (tarifasTrabajos || []).find(r => normTipoTrab(r.tipo) === normTipoTrab(tl))?.tarifa_ha || 0;
-      const tarifa = contCosto || (tha && t.hectareas ? tha * t.hectareas : 0);
+      const esPorRolloTOT = MTR_TIPOS_POR_ROLLO.has(tl);
+      const baseTOT = esPorRolloTOT ? (t.cantidad_rollos || 0) : (t.hectareas || 0);
+      const tarifa = contCosto || (tha && baseTOT ? tha * baseTOT : 0);
       const costoTotal = costoIns + tarifa;
       return costoTotal ? fmtDualMoneda(costoTotal) : '<span style="color:#aaa">—</span>';
     }

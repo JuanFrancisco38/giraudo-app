@@ -13,12 +13,15 @@ function renderTarifas() {
     tbody.innerHTML = `<tr><td colspan="3"><div class="empty-state"><div class="icon">💲</div><h3>Sin tarifas cargadas</h3></div></td></tr>`;
     return;
   }
-  tbody.innerHTML = tarifasTrabajos.map(t => `
-    <tr>
+  const TIPOS_POR_ROLLO_LOTES = new Set(['Enrollado', 'enrollado']);
+  tbody.innerHTML = tarifasTrabajos.map(t => {
+    const unidad = TIPOS_POR_ROLLO_LOTES.has(t.tipo) ? '$/rollo' : '$/ha';
+    return `<tr>
       <td>${t.tipo}</td>
-      <td>${t.tarifa_ha ? fmtMonto(t.tarifa_ha, 'ARS') : '—'}</td>
+      <td>${t.tarifa_ha ? fmtMonto(t.tarifa_ha, 'ARS') + ' <span style="font-size:10px;color:#888">${unidad}</span>' : '—'}</td>
       <td><button class="btn btn-secondary" style="padding:4px 8px;font-size:12px" onclick="borrarTarifaTrabajo('${t.id}')">🗑️</button></td>
-    </tr>`).join('');
+    </tr>`;
+  }).join('');
 }
 
 async function guardarTarifaTrabajo() {
