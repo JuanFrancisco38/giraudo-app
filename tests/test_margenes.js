@@ -1198,10 +1198,11 @@ console.log('\n── C1-6.3c: Conservación días cross-campaña ──');
   assert('C1-6.3c: 01/08→01/10 (dentro 26/27) = 61', sum3, mgDuracionDias(d3, h3));
   assert('C1-6.3c: tramo 25/26 = 0 (no cruza)', mgDiasEnCampania(d3, h3, '25/26'), 0);
 
-  // Caso 4: período exactamente 01/07 → 30/06 (año completo)
+  // Caso 4: período exactamente 01/07 → 30/06 (año completo, hasta inclusivo → 365 días)
+  // mgDiasEnCampania trata 'hasta' como inclusivo; mgDuracionDias sigue siendo exclusivo (364).
   const d4 = '2026-07-01', h4 = '2027-06-30';
   const sum4 = mgDiasEnCampania(d4, h4, '26/27');
-  assert('C1-6.3c: 01/07/26→30/06/27 dentro campaña = 364', sum4, mgDuracionDias(d4, h4));
+  assert('C1-6.3c: 01/07/26→30/06/27 dentro campaña = 365 (hasta inclusivo)', sum4, mgDiasTemporada('26/27'));
 }
 
 // D-1: mgPorcentajesCiclo
@@ -2815,6 +2816,64 @@ console.log('\n── META: funciones no atrapadas en bloque Node ──');
   // Test: haTotalVinculada=null → 100% de las cuotas
   const lineaSinVinculados = lp2({ contrato: contrato2, cuotas: cuotasPastaje, campania: '26/27', haLote: 50, haTotalVinculada: null, tcUsd: TC });
   assert('C2-2c: haTotalVinculada null → 100%', lineaSinVinculados.monto_ars, 3100000);
+}
+
+// ── C3b: mgDiasEnCampania inclusive-end ──────────────────────────────────────
+{
+  console.log('\n── C3b: mgDiasEnCampania hasta inclusivo ──');
+  // Alfalfa temporada completa 26/27: 01/07/2026 → 30/06/2027 debe dar 365
+  assert('C3b: alfalfa temporada completa = 365', mgDiasEnCampania('2026-07-01', '2027-06-30', '26/27'), 365);
+
+  // Trigo: lote 6 Azcona, 28/02/2026 → 29/11/2026
+  // en 25/26 (fin=30/06/2026): solapHasta = jun 30 = c1 → +1 → 71+... espera recalcular
+  // solapDesde = max(28/02, 01/07/2025) = 28/02/2026
+  // solapHasta = min(29/11/2026, 30/06/2026) = 30/06/2026 = c1 → +1
+  // dias = (jun30 - feb28) = 122 + 1 = 123? No, (jun 30 - feb 28) / 86400000 = 122, +1 = 123
+  assert('C3b: trigo feb-nov en 25/26 (solapado a jun)', mgDiasEnCampania('2026-02-28', '2026-11-29', '25/26'), 123);
+  // en 26/27: solapDesde = jul1, solapHasta = nov29 ≠ c1(jun30 2027) → no +1 → 151
+  assert('C3b: trigo feb-nov en 26/27', mgDiasEnCampania('2026-02-28', '2026-11-29', '26/27'), 151);
+  // mgDuracionDias permanece exclusivo (trigo total = 274)
+  assert('C3b: mgDuracionDias trigo = 274 (exclusivo, sin cambio)', mgDuracionDias('2026-02-28', '2026-11-29'), 274);
+
+  // Temporada cruzando (el caso del test 3 existente): 2026-06-15 → 2026-08-15
+  // 25/26: solapHasta = jun30 = c1 y d1(ago15) > c1 → ya tenía +1 → 16 (igual que antes)
+  assert('C3b: cross-campaña 25/26 = 16 (sin cambio)', mgDiasEnCampania('2026-06-15', '2026-08-15', '25/26'), 16);
+  assert('C3b: cross-campaña 26/27 = 45 (sin cambio)', mgDiasEnCampania('2026-06-15', '2026-08-15', '26/27'), 45);
+
+  // mgDiasTemporada usa mgDuracionDias+1 → ya daba 365 antes y sigue igual
+  assert('C3b: mgDiasTemporada 26/27 = 365', mgDiasTemporada('26/27'), 365);
+  // C1-6.2: dos cultivos cubren temporada → suma = mgDiasTemporada (exacto ahora)
+  const diasC162a = mgDiasEnCampania('2025-07-01', '2025-12-31', '25/26');
+  const diasC162b = mgDiasEnCampania('2025-12-31', '2026-06-30', '25/26');
+  assert('C3b: C1-6.2 suma exacta = 365', diasC162a + diasC162b, mgDiasTemporada('25/26'));
+}
+
+// ── C3b: mgLineaPastaje con haContrato ────────────────────────────────────────
+{
+  console.log('\n── C3b: mgLineaPastaje haContrato ──');
+  const { mgLineaPastaje } = require('../js/agricultura/margenes_calc.js');
+  const TC = 1500;
+  const contrato31 = { id: 'cob31', sentido: 'cobra', nombre: 'Pastaje lotes 1 y 2 Azcona', hectareas: 31 };
+  const cuotas31 = [{ contrato_id: 'cob31', campania: '26/27', total: 3100000 }];
+
+  // Con haContrato=31, lote 12 ha → 12/31
+  const linea12 = mgLineaPastaje({ contrato: contrato31, cuotas: cuotas31, campania: '26/27', haLote: 12, haTotalVinculada: 12, haContrato: 31, tcUsd: TC });
+  assertCerca('C3b: lote 12ha con contrato 31ha → 12/31', linea12.monto_ars, 3100000 * 12/31, 1);
+
+  // Con haContrato=31, lote 19 ha → 19/31
+  const linea19 = mgLineaPastaje({ contrato: contrato31, cuotas: cuotas31, campania: '26/27', haLote: 19, haTotalVinculada: 19, haContrato: 31, tcUsd: TC });
+  assertCerca('C3b: lote 19ha con contrato 31ha → 19/31', linea19.monto_ars, 3100000 * 19/31, 1);
+
+  // Suma de ambos lotes = total cuotas
+  assertCerca('C3b: suma 12+19 = total cuotas (3100000)', linea12.monto_ars + linea19.monto_ars, 3100000, 1);
+
+  // Sin haContrato → usa haTotalVinculada (retrocompat.)
+  const lineaRetro = mgLineaPastaje({ contrato: contrato31, cuotas: cuotas31, campania: '26/27', haLote: 12, haTotalVinculada: 31, tcUsd: TC });
+  assertCerca('C3b: sin haContrato usa haTotalVinculada', lineaRetro.monto_ars, 3100000 * 12/31, 1);
+
+  // Solo haLote (sin haContrato ni haTotalVinculada) → 100%
+  const lineaSolo = mgLineaPastaje({ contrato: contrato31, cuotas: cuotas31, campania: '26/27', haLote: 31, haTotalVinculada: null, tcUsd: TC });
+  assert('C3b: solo haLote = 100%', lineaSolo.monto_ars, 3100000);
 }
 
 // ── C3: mgCicloDuplicado ──────────────────────────────────────────────────────

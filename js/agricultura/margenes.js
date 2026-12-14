@@ -1602,6 +1602,7 @@ function _mgAgregarLineasPastaje(out, ciclo, campN, dc) {
     const haTotalVinculada = ciclosVinculados.length > 0
       ? ciclosVinculados.reduce((s, c) => s + (c.hectareas || 0), 0)
       : null;
+    const haContrato = contrato.hectareas || null;
     if (!haTotalVinculada) {
       // Contrato sin ciclo activo en esta campaña → aviso en lugar de 100%
       out.push({
@@ -1615,10 +1616,21 @@ function _mgAgregarLineasPastaje(out, ciclo, campN, dc) {
       });
       continue;
     }
+    // Aviso ámbar cuando los lotes vinculados no cubren todas las ha del contrato
+    if (haContrato && haTotalVinculada < haContrato) {
+      out.push({
+        id_ref: `pastaje_${contrato.id}_aviso_ha`,
+        tipo: 'ingreso', rubro: 'pastaje',
+        concepto: `Pastaje — el contrato cubre ${haContrato} ha y hay ${haTotalVinculada} ha vinculadas (vincular más lotes)`,
+        monto_ars: 0, monto_usd: 0,
+        _aviso_implicito: true,
+        origen: 'calculado', es_estimado: false, ajustada: false, excluida: false,
+      });
+    }
     const lineaPastaje = mgLineaPastaje({
       contrato, cuotas: cuotasContrato,
       campania: campN, haLote: ciclo.hectareas,
-      haTotalVinculada, indices: dc.alqIndices,
+      haTotalVinculada, haContrato, indices: dc.alqIndices,
       tcUsd: _mgTcUsd,
     });
     if (lineaPastaje) out.push(lineaPastaje);
@@ -2273,20 +2285,30 @@ function _mgRenderPanelPastaje(ciclo, campSel) {
   const contratosCobra = (_mgAlqContratosCache || []).filter(c =>
     c.sentido === 'cobra' && contratoIdsDeEsteLote.includes(c.id)
   );
-  // Contratos cobra sin lote asignado (de cualquier campo)
+  // Contratos cobra NO vinculados a este lote (pueden estar vinculados a otros)
   const todosContratosCobra = (_mgAlqContratosCache || []).filter(c => c.sentido === 'cobra');
-  const contratosSinLote = todosContratosCobra.filter(c => {
-    const loteIds = contratosLotes.filter(cl => cl.contrato_id === c.id).map(cl => cl.lote_id);
-    return loteIds.length === 0;
-  });
+  const contratosNoVinculados = todosContratosCobra.filter(c =>
+    !contratoIdsDeEsteLote.includes(c.id)
+  );
+  // Para cada contrato no vinculado, calcular a qué lotes ya está vinculado (para mostrar info)
+  const loteMap = Object.fromEntries((_mgLotes || []).map(l => [l.id, l]));
 
   let rows = '';
+  let avisoHaHtml = '';
   for (const c of contratosCobra) {
     const cuotas = (_mgAlqCuotasCache || []).filter(q =>
       q.contrato_id === c.id && mgNormalizarCampania(q.campania) === campN
     );
     const totalArs = cuotas.reduce((s, q) => s + (q.total || q.neto || 0), 0);
     const nSinIndice = cuotas.filter(q => q.indice == null).length;
+    // Calcular aviso ámbar: ha vinculadas < ha del contrato
+    const loteIdsVinc = contratosLotes.filter(cl => cl.contrato_id === c.id).map(cl => cl.lote_id);
+    const haVinc = (_mgCiclos || [])
+      .filter(cc => loteIdsVinc.includes(cc.lote_id) && _mgCicloVivoEnCampania(cc, campN))
+      .reduce((s, cc) => s + (cc.hectareas || 0), 0);
+    if (c.hectareas && haVinc < c.hectareas) {
+      avisoHaHtml += `<div style="padding:6px 10px;background:#fff3cd;border:1px solid #ffc107;border-radius:6px;font-size:11px;margin-bottom:4px">⚠ ${_esc(c.nombre||'contrato')}: el contrato cubre ${fmtNum(c.hectareas)} ha y hay ${fmtNum(haVinc)} ha vinculadas — vincular más lotes para prorrateo correcto</div>`;
+    }
     rows += `<tr>
       <td style="font-size:11px">${_esc(c.nombre || '—')}</td>
       <td style="font-size:11px;text-align:right">${fmtNum(c.hectareas)}</td>
@@ -2298,15 +2320,36 @@ function _mgRenderPanelPastaje(ciclo, campSel) {
   }
   if (!rows) rows = `<tr><td colspan="6" style="color:var(--texto-suave);font-size:11px;font-style:italic">Sin contratos cobra vinculados a este lote</td></tr>`;
 
-  let sinLoteHtml = '';
-  if (contratosSinLote.length) {
-    sinLoteHtml = `<div style="margin-top:10px">
-      <div style="font-size:11px;font-weight:600;color:var(--texto-suave);margin-bottom:4px">ALQUILERES COBRA SIN LOTE ASIGNADO</div>
-      ${contratosSinLote.map(c => `
+  let noVinculadosHtml = '';
+  if (contratosNoVinculados.length) {
+    const loteActualNombre = (() => {
+      const l = (_mgLotes || []).find(l => l.id === ciclo.lote_id);
+      return l ? `${l.campo} Lote ${l.lote}` : 'este lote';
+    })();
+    noVinculadosHtml = `<div style="margin-top:10px">
+      <div style="font-size:11px;font-weight:600;color:var(--texto-suave);margin-bottom:4px">CONTRATOS COBRA DISPONIBLES PARA VINCULAR</div>
+      ${contratosNoVinculados.map(c => {
+        const otrosLoteIds = contratosLotes.filter(cl => cl.contrato_id === c.id).map(cl => cl.lote_id);
+        const otrosNombres = otrosLoteIds.map(id => {
+          const l = loteMap[id];
+          return l ? `${l.campo} Lote ${l.lote}` : id;
+        });
+        const yaVinculadoA = otrosNombres.length
+          ? `<span style="color:var(--texto-suave);font-size:11px"> · ya vinculado a: ${otrosNombres.map(n => _esc(n)).join(', ')}</span>`
+          : '';
+        // Sugerir si el nombre del contrato menciona alguna parte del lote actual
+        const loteActualHint = (() => {
+          const l = (_mgLotes || []).find(l => l.id === ciclo.lote_id);
+          return l ? l.lote : '';
+        })();
+        const esSugerido = loteActualHint && (c.nombre || '').toLowerCase().includes(loteActualHint.toLowerCase());
+        const badge = esSugerido ? ' <span style="background:#ffe8a1;color:#7a5700;border-radius:4px;padding:1px 5px;font-size:10px">sugerido</span>' : '';
+        return `
         <div style="display:flex;gap:8px;align-items:center;padding:4px 0;border-bottom:1px solid var(--gris-borde)">
-          <span style="font-size:12px;flex:1">${_esc(c.nombre||'—')} · ${_esc(c.campo||'')} · ${fmtNum(c.hectareas)} ha</span>
-          <button class="btn-sm btn-primary" onclick="mgVincularPastaje('${c.id}','${ciclo.lote_id}')">Vincular a este lote</button>
-        </div>`).join('')}
+          <span style="font-size:12px;flex:1">${_esc(c.nombre||'—')}${badge} · ${_esc(c.campo||'')} · ${fmtNum(c.hectareas)} ha${yaVinculadoA}</span>
+          <button class="btn-sm btn-primary" onclick="mgVincularPastaje('${c.id}','${ciclo.lote_id}')">Vincular a ${_esc(loteActualNombre)}</button>
+        </div>`;
+      }).join('')}
     </div>`;
   }
 
@@ -2314,12 +2357,13 @@ function _mgRenderPanelPastaje(ciclo, campSel) {
     <div class="card" style="margin-top:14px">
       <div class="card-header"><h3>Pastaje — contratos cobra</h3></div>
       <div class="card-body">
+        ${avisoHaHtml}
         <table style="width:100%;font-size:11px"><thead><tr>
           <th style="text-align:left">Contrato</th><th style="text-align:right">Ha</th>
           <th style="text-align:right">Cuotas ${campSel}</th><th style="text-align:right">Total ARS</th>
           <th>Estado</th><th></th>
         </tr></thead><tbody>${rows}</tbody></table>
-        ${sinLoteHtml}
+        ${noVinculadosHtml}
       </div>
     </div>
   `;

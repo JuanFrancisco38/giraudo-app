@@ -646,7 +646,7 @@ function mgCicloVivoEnCampania(ciclo, campN) {
 //   indices:           filas de alquiler_indices (mes, promedio) para estimar cuotas sin total
 //   tcUsd:             TC ARS/USD
 function mgLineaPastaje(opts) {
-  const { contrato, cuotas, campania, haLote, haTotalVinculada, indices, tcUsd } = opts || {};
+  const { contrato, cuotas, campania, haLote, haTotalVinculada, haContrato, indices, tcUsd } = opts || {};
   if (!contrato || !cuotas) return null;
   const campN = mgNormalizarCampania(campania);
 
@@ -673,8 +673,12 @@ function mgLineaPastaje(opts) {
     }
   }
 
-  // Prorrateo: haLote / haTotalVinculada (suma de todos los lotes vinculados)
-  const haTotal = haTotalVinculada != null && haTotalVinculada > 0 ? haTotalVinculada : (haLote || 1);
+  // Prorrateo: denominar por haContrato (campo del contrato) cuando está disponible;
+  // usar haTotalVinculada (suma de lotes vinculados) solo como respaldo.
+  // Esto evita que un único lote vinculado reciba el 100% de un contrato multi-lote.
+  const haTotal = (haContrato != null && haContrato > 0)
+    ? haContrato
+    : (haTotalVinculada != null && haTotalVinculada > 0 ? haTotalVinculada : (haLote || 1));
   const pct = haLote != null ? Math.min(1, haLote / haTotal) : 1;
 
   if (totalArs > 0) {
@@ -1138,7 +1142,9 @@ function mgRecalcularLinea(linea, nuevoMontoArsCalc, nuevoMontoUsdCalc) {
 
 // ── Alquiler por días ─────────────────────────────────────────────────────────
 
-// diasEnCampania: cuántos días del período [desde, hasta) caen en la campaña dada
+// diasEnCampania: cuántos días del período [desde, hasta] (hasta INCLUSIVO) caen en la campaña.
+// Regla: 'hasta' es el último día ocupado. Un ciclo 01/07 → 30/06 ocupa 365 días (la temporada
+// completa). El formulario debe mostrar "hasta (incluido)".
 function mgDiasEnCampania(desdeStr, hastaStr, campania) {
   if (!desdeStr || !hastaStr) return 0;
   const ini = mgInicioTemporada(campania);
@@ -1151,9 +1157,11 @@ function mgDiasEnCampania(desdeStr, hastaStr, campania) {
   const solapDesde = d0 > c0 ? d0 : c0;
   const solapHasta = d1 < c1 ? d1 : c1;
   let dias = Math.round((solapHasta - solapDesde) / 86400000);
-  // Cuando el período cruza al siguiente 1/7, el día de corte (30/06→01/07) no queda
-  // en ningún tramo. Lo asignamos al tramo que termina en el fin de temporada (+1 día).
-  if (dias > 0 && solapHasta.getTime() === c1.getTime() && d1.getTime() > c1.getTime()) dias += 1;
+  // Cuando el solapamiento alcanza el fin de la temporada (30/06), 'hasta' es inclusivo:
+  // se suma +1 para contar ese día. Esto cubre tanto el caso d1 = c1 (alfalfa temporada
+  // completa: 01/07 → 30/06 = 365 días) como d1 > c1 (ciclo que cruza a la siguiente
+  // temporada, donde el día de corte se asigna al tramo anterior).
+  if (dias > 0 && solapHasta.getTime() === c1.getTime()) dias += 1;
   return dias > 0 ? dias : 0;
 }
 
