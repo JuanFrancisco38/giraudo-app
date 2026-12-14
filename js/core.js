@@ -3,7 +3,7 @@ const SUPABASE_KEY = 'sb_publishable_fb8e8haYdLGyHmnJ3KBA-g_ChkEIhY1';
 
 const hoy = new Date();
 document.getElementById('fecha-top').textContent = hoy.toLocaleDateString('es-AR',{weekday:'long',day:'numeric',month:'long'});
-document.querySelectorAll('input[type="date"]').forEach(i=>{if(!i.value)i.value=hoy.toISOString().split('T')[0]});
+document.querySelectorAll('input[type="date"]:not([data-sin-default])').forEach(i=>{if(!i.value)i.value=hoy.toISOString().split('T')[0]});
 
 async function extraerDocIA(file, system, instruccion) {
   if (file.size > 3.5 * 1024 * 1024) {

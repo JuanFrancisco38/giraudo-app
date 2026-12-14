@@ -1813,9 +1813,9 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
           <h3>🧾 Boletas recibidas — Carga con IA</h3>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
             <span style="font-size:11px;color:var(--texto-suave);white-space:nowrap">Desde</span>
-            <input type="date" id="bol-filtro-desde" oninput="filtrarBoletasReset()" style="font-size:11px;padding:3px 5px;border:1px solid var(--gris-borde);border-radius:4px">
+            <input type="date" id="bol-filtro-desde" data-sin-default oninput="filtrarBoletasReset()" style="font-size:11px;padding:3px 5px;border:1px solid var(--gris-borde);border-radius:4px">
             <span style="font-size:11px;color:var(--texto-suave);white-space:nowrap">Hasta</span>
-            <input type="date" id="bol-filtro-hasta" oninput="filtrarBoletasReset()" style="font-size:11px;padding:3px 5px;border:1px solid var(--gris-borde);border-radius:4px">
+            <input type="date" id="bol-filtro-hasta" data-sin-default oninput="filtrarBoletasReset()" style="font-size:11px;padding:3px 5px;border:1px solid var(--gris-borde);border-radius:4px">
             <button class="btn btn-secondary" style="font-size:11px;padding:4px 8px" onclick="bolFiltroMesActual()">Mes actual</button>
             <button class="btn btn-secondary" style="font-size:11px;padding:4px 8px" onclick="bolFiltroMesPasado()">Mes pasado</button>
             <button class="btn btn-secondary" style="font-size:11px;padding:4px 8px" onclick="bolFiltroLimpiarFechas()">Limpiar fechas</button>
