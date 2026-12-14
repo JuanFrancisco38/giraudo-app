@@ -533,5 +533,77 @@ ok('check_undef: _mgFichaTodasLiq, _mgFichaTablaPrecios, _mgFichaBoletas declara
   });
 }
 
+// C6: filtro de rango de fechas y atajos de mes
+{
+  // Replicar lógica pura de _boletasFiltradas para el filtro de rango
+  function boletasFiltradas(rows, fDesde, fHasta, fFirma) {
+    if (fDesde && fHasta && fDesde > fHasta) return null; // señal de error
+    return rows.filter(r => {
+      let e = {}; try { e = JSON.parse(r.observaciones || '{}'); } catch(_) {}
+      if (fFirma && (e.firma || '') !== fFirma) return false;
+      if (fDesde && (r.fecha || '') < fDesde) return false;
+      if (fHasta && (r.fecha || '') > fHasta) return false;
+      return true;
+    });
+  }
+
+  const rows = [
+    { fecha: '2026-05-01', observaciones: '{"firma":"FJ"}' },
+    { fecha: '2026-05-15', observaciones: '{"firma":"SH"}' },
+    { fecha: '2026-05-31', observaciones: '{"firma":"FJ"}' },
+    { fecha: '2026-06-01', observaciones: '{"firma":"FJ"}' },
+    { fecha: '2026-04-30', observaciones: '{"firma":"SH"}' },
+  ];
+
+  ok('C6: rango inclusivo en ambos extremos (1/5 y 31/5 incluidos)', () => {
+    const r = boletasFiltradas(rows, '2026-05-01', '2026-05-31', '');
+    return r.length === 3 && r[0].fecha === '2026-05-01' && r[2].fecha === '2026-05-31';
+  });
+
+  ok('C6: solo Desde filtra correctamente', () => {
+    const r = boletasFiltradas(rows, '2026-05-15', '', '');
+    return r.length === 3 && r.every(x => x.fecha >= '2026-05-15');
+  });
+
+  ok('C6: solo Hasta filtra correctamente', () => {
+    const r = boletasFiltradas(rows, '', '2026-05-15', '');
+    return r.length === 3 && r.every(x => x.fecha <= '2026-05-15');
+  });
+
+  ok('C6: Desde > Hasta → retorna null (señal de error)', () => {
+    return boletasFiltradas(rows, '2026-06-01', '2026-05-01', '') === null;
+  });
+
+  ok('C6: mismo conjunto con firma + rango', () => {
+    const r = boletasFiltradas(rows, '2026-05-01', '2026-05-31', 'FJ');
+    return r.length === 2 && r.every(x => JSON.parse(x.observaciones).firma === 'FJ');
+  });
+
+  // Atajos de mes — cálculo puro
+  function mesPasado(año, mes) {
+    // mes 1-based
+    let y = año, m = mes - 1;
+    if (m < 1) { m = 12; y--; }
+    const dias = new Date(y, m, 0).getDate();
+    const mm = String(m).padStart(2, '0');
+    return { desde: `${y}-${mm}-01`, hasta: `${y}-${mm}-${String(dias).padStart(2, '0')}` };
+  }
+
+  ok('C6: mes pasado en enero → diciembre del año anterior', () => {
+    const r = mesPasado(2026, 1);
+    return r.desde === '2025-12-01' && r.hasta === '2025-12-31';
+  });
+
+  ok('C6: mes pasado en marzo de año bisiesto → febrero con 29 días', () => {
+    const r = mesPasado(2024, 3); // 2024 es bisiesto
+    return r.desde === '2024-02-01' && r.hasta === '2024-02-29';
+  });
+
+  ok('C6: mes pasado en marzo de año no bisiesto → febrero con 28 días', () => {
+    const r = mesPasado(2026, 3);
+    return r.desde === '2026-02-01' && r.hasta === '2026-02-28';
+  });
+}
+
 console.log(`\n${passed} pasados · ${failed} fallidos`);
 if (failed) process.exit(1);

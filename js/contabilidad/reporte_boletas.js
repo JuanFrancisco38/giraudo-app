@@ -17,34 +17,9 @@ const CAMPOS_REP_BOLETAS = [
   { id: 'total',      label: 'Total $',        def: true  },
 ];
 
+// Delega a la función canónica definida en boletas.js
 function _boletasGetFiltered() {
-  const fFirma  = document.getElementById('bol-filtro-firma')?.value   || '';
-  const fCamp   = document.getElementById('bol-filtro-campania')?.value || '';
-  const fRubro  = document.getElementById('bol-filtro-rubro')?.value   || '';
-  const fProv   = document.getElementById('bol-filtro-prov')?.value    || '';
-  const fDestino= document.getElementById('bol-filtro-destino')?.value || '';
-  const fPago   = document.getElementById('bol-filtro-pago')?.value    || '';
-  const fBusca  = (document.getElementById('bol-filtro-busca')?.value  || '').trim().toLowerCase();
-  const fFecha  = (document.getElementById('bol-filtro-fecha')?.value  || '').trim().toLowerCase();
-  const fNum    = (document.getElementById('bol-filtro-num')?.value    || '').trim().toLowerCase();
-
-  const rows = boletasTodas.filter(r => {
-    let e = {}; try { e = JSON.parse(r.observaciones || '{}'); } catch(_) {}
-    if (fFirma   && (e.firma       || '') !== fFirma)   return false;
-    if (fCamp    && (e.campania    || '') !== fCamp)    return false;
-    if (fRubro   && (r.categoria   || '') !== fRubro)   return false;
-    if (fProv    && (r.proveedor   || '') !== fProv)    return false;
-    if (fDestino && (e.destino     || '') !== fDestino) return false;
-    if (fPago    && (e.pago || 'Impaga')  !== fPago)    return false;
-    if (fFecha   && !fmtFecha(r.fecha).toLowerCase().includes(fFecha)) return false;
-    if (fNum     && !(e.numero_comprobante || '').toLowerCase().includes(fNum)) return false;
-    if (fBusca) {
-      const texto = `${r.proveedor || ''} ${e.numero_comprobante || ''} ${r.concepto || ''}`.toLowerCase();
-      if (!texto.includes(fBusca)) return false;
-    }
-    return true;
-  });
-  return bolRubroFiltro ? rows.filter(r => (r.categoria || 'Sin rubro') === bolRubroFiltro) : rows;
+  return _boletasFiltradas();
 }
 
 function _boletasFiltroDesc() {
@@ -53,15 +28,28 @@ function _boletasFiltroDesc() {
   const fCamp   = document.getElementById('bol-filtro-campania')?.value || '';
   const fRubro  = document.getElementById('bol-filtro-rubro')?.value   || '';
   const fProv   = document.getElementById('bol-filtro-prov')?.value    || '';
+  const fDestino= document.getElementById('bol-filtro-destino')?.value || '';
   const fPago   = document.getElementById('bol-filtro-pago')?.value    || '';
   const fBusca  = (document.getElementById('bol-filtro-busca')?.value  || '').trim();
-  if (fFirma)  p.push('Firma: '    + fFirma);
-  if (fCamp)   p.push('Campaña: '  + fCamp);
-  if (fRubro)  p.push('Rubro: '    + fRubro);
-  if (fProv)   p.push('Proveedor: '+ fProv);
-  if (fPago)   p.push('Pago: '     + fPago);
+  const fFecha  = (document.getElementById('bol-filtro-fecha')?.value  || '').trim();
+  const fNum    = (document.getElementById('bol-filtro-num')?.value    || '').trim();
+  const fDesde  = document.getElementById('bol-filtro-desde')?.value   || '';
+  const fHasta  = document.getElementById('bol-filtro-hasta')?.value   || '';
+  if (fDesde || fHasta) {
+    const d = fDesde ? fDesde.split('-').reverse().join('/') : '—';
+    const h = fHasta ? fHasta.split('-').reverse().join('/') : '—';
+    p.push(`Período: ${d} al ${h}`);
+  }
+  if (fFirma)   p.push('Firma: '     + fFirma);
+  if (fCamp)    p.push('Campaña: '   + fCamp);
+  if (fRubro)   p.push('Rubro: '     + fRubro);
+  if (fProv)    p.push('Proveedor: ' + fProv);
+  if (fDestino) p.push('Destino: '   + fDestino);
+  if (fPago)    p.push('Pago: '      + fPago);
+  if (fFecha)   p.push('Fecha: "'    + fFecha + '"');
+  if (fNum)     p.push('N°: "'       + fNum + '"');
   if (bolRubroFiltro) p.push('Rubro (pin): ' + bolRubroFiltro);
-  if (fBusca)  p.push('Búsqueda: "' + fBusca + '"');
+  if (fBusca)   p.push('Búsqueda: "' + fBusca + '"');
   return p.length ? p.join(' · ') : 'Sin filtros aplicados';
 }
 

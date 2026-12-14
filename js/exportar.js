@@ -76,28 +76,8 @@ function slugFiltro(...partes) {
 
 // ── FACTURAS RECIBIDAS (boletas) ─────────────────────────────────────────────
 function exportarBoletas() {
-  const fFirma   = document.getElementById('bol-filtro-firma')?.value  || '';
-  const fCamp    = document.getElementById('bol-filtro-campania')?.value || '';
-  const fRubro   = document.getElementById('bol-filtro-rubro')?.value  || '';
-  const fProv    = document.getElementById('bol-filtro-prov')?.value   || '';
-  const fPago    = document.getElementById('bol-filtro-pago')?.value   || '';
-  const fBusca   = (document.getElementById('bol-filtro-busca')?.value || '').trim().toLowerCase();
-  const fFecha   = (document.getElementById('bol-filtro-fecha')?.value || '').trim().toLowerCase();
-  const fNum     = (document.getElementById('bol-filtro-num')?.value || '').trim().toLowerCase();
-
-  const rows = boletasTodas.filter(r => {
-    let e = {}; try { e = JSON.parse(r.observaciones || '{}'); } catch(_) {}
-    if (fFirma  && r.firma       !== fFirma)  return false;
-    if (fCamp   && e.campania    !== fCamp)   return false;
-    if (fRubro  && r.categoria   !== fRubro)  return false;
-    if (fProv   && r.proveedor   !== fProv)   return false;
-    if (fPago   && !!r.fecha_pago !== (fPago === 'Paga')) return false;
-    if (fNum    && !(e.numero_comprobante || '').toLowerCase().includes(fNum)) return false;
-    if (fFecha  && !(r.fecha || '').includes(fFecha))  return false;
-    if (fBusca  && !`${r.proveedor||''} ${e.numero_comprobante||''} ${r.categoria||''}`.toLowerCase().includes(fBusca)) return false;
-    if (bolRubroFiltro && r.categoria !== bolRubroFiltro) return false;
-    return true;
-  });
+  const rows = _boletasFiltradas();
+  if (!rows.length) { toast('No hay facturas con los filtros actuales', 'var(--tierra)'); return; }
 
   const cabecera = ['Fecha','N° Comprobante','Firma','Proveedor','Rubro','Descripción','Cant.','Unidad','C. Unit.','Moneda C.U.','Destino','Vto.','T.C.','Subtotal','%IVA','IVA $','Total $','Campaña','Estado pago'];
   const filas = rows.map(r => {
@@ -106,7 +86,7 @@ function exportarBoletas() {
     return [
       r.fecha,
       e.numero_comprobante || '',
-      e.firma || r.firma || '',
+      e.firma || '',
       r.proveedor || '',
       r.categoria || '',
       r.concepto || '',
@@ -126,8 +106,27 @@ function exportarBoletas() {
     ];
   });
 
-  const nombre = slugFiltro('facturas_recibidas', fProv, fRubro, fCamp, fFirma) || 'facturas_recibidas';
-  exportarXlsx([{ nombre: 'Facturas Recibidas', filas: [cabecera, ...filas] }], nombre);
+  // Fila de totales al final
+  const totalMonto  = rows.reduce((s, r) => s + (r.monto || 0), 0);
+  let pagadas = 0, impagas = 0;
+  rows.forEach(r => { let e = {}; try { e = JSON.parse(r.observaciones || '{}'); } catch(_) {} (e.pago === 'Paga' ? pagadas++ : impagas++); });
+  const filaTot = ['TOTAL', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', totalMonto, '', `${pagadas} pagas · ${impagas} impagas`];
+
+  // Nombre de archivo con rango si existe
+  const fDesde = document.getElementById('bol-filtro-desde')?.value || '';
+  const fHasta = document.getElementById('bol-filtro-hasta')?.value || '';
+  const fProv  = document.getElementById('bol-filtro-prov')?.value  || '';
+  const fRubro = document.getElementById('bol-filtro-rubro')?.value || '';
+  const fCamp  = document.getElementById('bol-filtro-campania')?.value || '';
+  const fFirma = document.getElementById('bol-filtro-firma')?.value || '';
+  let nombre;
+  if (fDesde || fHasta) {
+    nombre = `facturas_recibidas${fDesde ? '_' + fDesde : ''}_a${fHasta ? '_' + fHasta : ''}`;
+  } else {
+    nombre = slugFiltro('facturas_recibidas', fProv, fRubro, fCamp, fFirma) || 'facturas_recibidas';
+  }
+
+  exportarXlsx([{ nombre: 'Facturas Recibidas', filas: [cabecera, ...filas, filaTot] }], nombre);
 }
 
 // ── FACTURAS EMITIDAS ────────────────────────────────────────────────────────
