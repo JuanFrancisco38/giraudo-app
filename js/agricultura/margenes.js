@@ -538,7 +538,11 @@ function _mgRenderResumen() {
   ).join('');
 
   // Ciclos de la campaña seleccionada (sin terceros)
-  const ciclosCamp = _mgCiclos.filter(c => mgNormalizarCampania(c.campania) === _mgCampSel || c.plurianual);
+  // Plurianuales: solo si están vivos en la campaña seleccionada
+  const ciclosCamp = _mgCiclos.filter(c => {
+    if (!c.plurianual) return mgNormalizarCampania(c.campania) === _mgCampSel;
+    return mgCicloVivoEnCampania(c, _mgCampSel);
+  });
   const loteMap = Object.fromEntries(_mgLotes.map(l => [l.id, l]));
 
   // Helpers de formato
@@ -742,10 +746,13 @@ function mgCambiarCampania(c) {
 // dc = datosCampania: objeto con los datos ya cargados en memoria para toda la campaña
 // { tarifas, tablaPrecios, todasLiquidaciones, todosPrecios, alqContratos, alqCuotas,
 //   alqManuales, alqIndices, boletas }
-function _mgCalcularLineasDeCiclo(ciclo, dc) {
+function _mgCalcularLineasDeCiclo(ciclo, dc, campania) {
   const lote       = _mgLotes.find(l => l.id === ciclo.lote_id) || {};
   const campoCanon = mgNombreCanonCampo(lote.campo || '');
-  const campN      = mgNormalizarCampania(ciclo.campania);
+  // Para plurianuales: usar la campaña del resumen (parámetro), no ciclo.campania
+  const campN      = ciclo.plurianual && campania
+    ? mgNormalizarCampania(campania)
+    : mgNormalizarCampania(ciclo.campania);
   const cultNorm   = mgNormalizarCultivo(ciclo.cultivo);
 
   // Trabajos: desde _mgTrabajos en memoria (ya cargados)
@@ -842,7 +849,10 @@ function _mgCalcularLineasDeCiclo(ciclo, dc) {
 // ── Calcular todos los ciclos de la campaña visible ───────────────────────────
 async function mgCalcularCampania() {
   _mgCargarTc();
-  const ciclosCamp = _mgCiclos.filter(c => mgNormalizarCampania(c.campania) === _mgCampSel || c.plurianual);
+  const ciclosCamp = _mgCiclos.filter(c => {
+    if (!c.plurianual) return mgNormalizarCampania(c.campania) === _mgCampSel;
+    return mgCicloVivoEnCampania(c, _mgCampSel);
+  });
   // Calcular siempre todos los ciclos no cerrados (nunca saltar un ciclo con valor en caché o guardado sin cerrar)
   const sinCalc = ciclosCamp.filter(c => {
     const guardado = _mgMargenesGuardados.find(m => m.ciclo_id === c.id);
@@ -896,7 +906,7 @@ async function mgCalcularCampania() {
     let done = 0;
     for (const ciclo of sinCalc) {
       try {
-        const { lineas } = _mgCalcularLineasDeCiclo(ciclo, dc);
+        const { lineas } = _mgCalcularLineasDeCiclo(ciclo, dc, _mgCampSel);
         _mgActualizarResumenCalc(ciclo.id, lineas);
       } catch(e) {
         console.error('Error calculando ciclo', ciclo.id, e);

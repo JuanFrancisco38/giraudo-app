@@ -17,7 +17,7 @@ const {
   mgPorcentajesCiclo, mgArmarReporteCiclo,
   mgTotalesPorCampo, mgTotalGeneral, mgArmarReporteCampania, mgEstadoMargenCiclo,
   mgCicloVivoEnCampania, mgCicloDuplicado,
-  mgLineaCarne, mgAportesMargen,
+  mgLineaCarne, mgAportesMargen, mgLineaPastaje,
 } = require('../js/agricultura/margenes_calc.js');
 const { mgHtmlTablaReporte, mgHtmlTablaCampania, _mgFmtFechaPdf, _mgExcelHojasCiclo, _mgExcelHojasCampania } = require('../js/agricultura/reporte_margenes.js');
 
@@ -2959,6 +2959,46 @@ console.log('\n── META: funciones no atrapadas en bloque Node ──');
   assertCerca('C2-3: agricola = granos+rollos = 700000', aportes.agricola, 700000, 1);
   assertCerca('C2-3: ganadero = carne = 300000', aportes.ganadero, 300000, 1);
   assertCerca('C2-3: otros = pastaje = 100000', aportes.otros, 100000, 1);
+}
+
+// ── C3d: campN en _mgCalcularLineasDeCiclo usa el parámetro, no ciclo.campania ─
+{
+  console.log('\n── C3d: campN plurianual usa campaña seleccionada ──────────────────────────');
+  // Simular la lógica del parámetro campania (igual que el fix en _mgCalcularLineasDeCiclo)
+  function campNPara(ciclo, campania) {
+    return ciclo.plurianual && campania
+      ? mgNormalizarCampania(campania)
+      : mgNormalizarCampania(ciclo.campania);
+  }
+  const cicloAlfalfa = { id: 'c-alf', campania: '25/26', plurianual: true, campania_implantacion: '25/26' };
+
+  assert('C3d: plurianual sin parámetro → usa ciclo.campania (25/26)',
+    campNPara(cicloAlfalfa, null), '25/26');
+  assert('C3d: plurianual con campSel 26/27 → usa 26/27',
+    campNPara(cicloAlfalfa, '26/27'), '26/27');
+  assert('C3d: plurianual con campSel 27/28 → usa 27/28',
+    campNPara(cicloAlfalfa, '27/28'), '27/28');
+
+  // Verificar que mgLineaPastaje con campN correcto devuelve ingreso
+  // Contrato con cuota solo en 26/27 — con campN='25/26' debe devolver null
+  const contratoPastaje = { id: 'ct-1', campo: 'Los Pozos', tipo: 'pastaje', activo: true };
+  const cuotasPastaje = [{ contrato_id: 'ct-1', campania: '26/27', total: 3000000 }];
+  const lineaCamp2627 = mgLineaPastaje({ contrato: contratoPastaje, cuotas: cuotasPastaje, campania: '26/27', indices: [] });
+  const lineaCamp2526 = mgLineaPastaje({ contrato: contratoPastaje, cuotas: cuotasPastaje, campania: '25/26', indices: [] });
+
+  assert('C3d: pastaje con campN=26/27 → hay cuota → devuelve ingreso', lineaCamp2627 != null, true);
+  assert('C3d: pastaje con campN=25/26 → sin cuota → null', lineaCamp2526, null);
+
+  // mgCicloVivoEnCampania: plurianual no está vivo antes de su implantación
+  assert('C3d: plurianual vivo en 26/27', mgCicloVivoEnCampania(cicloAlfalfa, '26/27'), true);
+  assert('C3d: plurianual vivo en 25/26 (campaña de implantación)', mgCicloVivoEnCampania(cicloAlfalfa, '25/26'), true);
+  assert('C3d: plurianual NO vivo en 24/25 (anterior a implantación)', mgCicloVivoEnCampania(cicloAlfalfa, '24/25'), false);
+  // 2026-12-01 → la temporada 26/27 empieza el 2026-07-01 → el ciclo terminó DESPUÉS del inicio → sigue vivo
+  const cicloTerminado2601 = { ...cicloAlfalfa, fecha_fin: '2026-12-01' };
+  assert('C3d: plurianual terminado en dic 2026 SÍ vivo en 26/27 (terminó dentro de temporada)', mgCicloVivoEnCampania(cicloTerminado2601, '26/27'), true);
+  // 2026-06-01 → antes del inicio de 26/27 (2026-07-01) → NO vivo
+  const cicloTerminado2606 = { ...cicloAlfalfa, fecha_fin: '2026-06-01' };
+  assert('C3d: plurianual terminado en jun 2026 NO vivo en 26/27 (terminó antes del inicio)', mgCicloVivoEnCampania(cicloTerminado2606, '26/27'), false);
 }
 
 console.log(`\n${passed} pasados · ${failed} fallidos`);

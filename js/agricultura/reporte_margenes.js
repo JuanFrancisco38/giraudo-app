@@ -522,9 +522,10 @@ function mgReporteCampania(formato) {
   const moneda = _mgResumenMoneda || 'ARS';
   const tc     = _mgTcUsd || null;
   const loteMap = Object.fromEntries(_mgLotes.map(l => [l.id, l]));
-  const ciclosCamp = _mgCiclos.filter(c =>
-    mgNormalizarCampania(c.campania) === _mgCampSel || c.plurianual
-  );
+  const ciclosCamp = _mgCiclos.filter(c => {
+    if (!c.plurianual) return mgNormalizarCampania(c.campania) === _mgCampSel;
+    return mgCicloVivoEnCampania(c, _mgCampSel);
+  });
   const ciclosData = ciclosCamp.map(c => {
     const lote  = loteMap[c.lote_id] || {};
     const campo = mgNombreCanonCampo(lote.campo || '');
