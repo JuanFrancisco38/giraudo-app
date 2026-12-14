@@ -1689,20 +1689,7 @@ function _mgValsCampanias(ciclo) {
     contratosLotesRows: _mgContratosLotes || [],
   };
   return camps.map(campN => {
-    // Buscar margen guardado de esta campaña
-    const guardado = (_mgMargenesGuardados || []).find(m =>
-      m.ciclo_id === ciclo.id && mgNormalizarCampania(m.campania) === campN
-    );
-    if (guardado) {
-      return {
-        campania: campN,
-        ingresoArs: guardado.ingreso_ars,
-        costoArs:   guardado.costo_ars,
-        margenArs:  guardado.margen_ars,
-        aporteAgricola: null, aporteGanadero: null, aporteOtros: null,
-      };
-    }
-    // Calcular en vivo con la misma función que usa la ficha
+    // Calcular en vivo para tener aportes; los caches globales ya están cargados al abrir la ficha
     const { lineas } = _mgComputarLineasFicha(ciclo, campN, dc);
     const activas  = lineas.filter(l => !l.excluida && !l.tercero);
     const conMonto = activas.filter(l => l.monto_ars != null);
@@ -1731,7 +1718,8 @@ function _mgRollosPorCampania(ciclo) {
     const hechos = trabajosCamp.reduce((s, t) => s + (t.cantidad_rollos || 0), 0);
     const ventas = (_mgRollosData||[]).filter(v => mgNormalizarCampania(v.campania) === campN);
     const vendidos = ventas.reduce((s, v) => s + (v.cantidad || 0), 0);
-    const tandas = trabajosCamp.map(t => `${t.fecha||'—'}·${t.cantidad_rollos}`).join(', ');
+    const fmtFechaTanda = f => { if (!f) return '—'; const [y,m,d] = f.split('-'); return `${d||'?'}/${m||'?'}/${y||'?'}`; };
+    const tandas = trabajosCamp.map(t => `${fmtFechaTanda(t.fecha)} · ${t.cantidad_rollos}`).join(', ');
     return { campania: campN, hechos, vendidos, consumo: Math.max(0, hechos - vendidos), tandas };
   }).filter(r => r.hechos > 0 || r.vendidos > 0);
 }

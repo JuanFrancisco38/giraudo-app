@@ -246,7 +246,7 @@ function mgHtmlTablaReporte(rpt) {
       const sumArs = conMonto.reduce((acc, l) => acc + l.monto_ars, 0);
       const sumUsd = conMonto.every(l => l.monto_usd != null)
         ? conMonto.reduce((acc, l) => acc + (l.monto_usd||0), 0) : null;
-      const pctV = pcts.totalCosto ? sumArs / pcts.totalCosto : null;
+      const pctV = (pcts.totalCosto && sumArs) ? sumArs / pcts.totalCosto : null;
       tbody += trSubtotalRubro('Subtotal '+rubroLabel.toLowerCase(), sumArs, sumUsd, pctV);
     });
 
