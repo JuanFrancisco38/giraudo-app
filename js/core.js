@@ -165,8 +165,10 @@ function showSection(id, el) {
     boletas:'Facturas recibidas', facturas_emitidas:'Facturas emitidas',
     notas_credito:'Notas de crédito', notas_debito:'Notas de débito', movimientos:'Movimientos',
     retenciones:'Retenciones', balance:'Balance mensual', cheques:'Cheques', sueldos:'Sueldos',
-    lluvias:'Lluvias'
+    lluvias:'Lluvias',
+    tareas:'Tareas',
   };
+  if (id === 'tareas') cargarTareas();
   if (id === 'sueldos') sueldosInit();
   if (id === 'alquileres') cargarAlquileres();
   if (id === 'boletas') cargarBoletas();

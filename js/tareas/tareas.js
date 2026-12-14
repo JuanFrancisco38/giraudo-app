@@ -1,0 +1,646 @@
+// tareas.js — Módulo Tareas (T1)
+'use strict';
+
+// ── Estado ────────────────────────────────────────────────────────────────────
+let _tarTodas       = [];   // todas las tareas cargadas (con pasos y compras)
+let _tarSeccionActiva = 'todas';
+let _tarVistaActiva   = 'pendientes'; // 'pendientes' | 'realizadas'
+let _tarSelId         = null;         // tarjeta seleccionada en escritorio
+let _tarUltimaSeccion = 'mantenimiento'; // para precargar sección en nueva tarea
+let _tarLugaresUsados = [];           // datalist de lugares de compra
+
+// ── Cargar ────────────────────────────────────────────────────────────────────
+async function cargarTareas() {
+  const data = await sb('GET', 'tareas', '', '?select=*,tarea_pasos(*),tarea_compras(*)&order=created_at.desc');
+  _tarTodas = data || [];
+  _tarActualizarLugares();
+  _tarAjustarLayout();
+  _tarRenderLista();
+  if (_tarSelId) {
+    const t = _tarTodas.find(x => x.id === _tarSelId);
+    if (t) _tarRenderDetalle(t);
+  }
+}
+
+function _tarActualizarLugares() {
+  const set = new Set(['Ferretería', 'Agronomía', 'Repuestos']);
+  _tarTodas.forEach(t => (t.tarea_compras || []).forEach(c => {
+    if (c.lugar_compra) set.add(c.lugar_compra.trim());
+  }));
+  _tarLugaresUsados = [...set];
+  const dl = document.getElementById('tar-lugares-dl');
+  if (dl) dl.innerHTML = _tarLugaresUsados.map(l => `<option value="${_esc(l)}">`).join('');
+}
+
+// ── Render lista ──────────────────────────────────────────────────────────────
+function _tarRenderLista() {
+  _tarRenderTabs();
+  _tarRenderContadorCompras();
+
+  const hoy = hoyISO();
+  let lista = _tarTodas;
+
+  // Filtrar por sección
+  if (_tarSeccionActiva !== 'todas') {
+    lista = lista.filter(t => t.seccion === _tarSeccionActiva);
+  }
+
+  // Filtrar por estado
+  if (_tarVistaActiva === 'pendientes') {
+    lista = lista.filter(t => t.estado === 'pendiente');
+    lista = tareasOrdenar(lista, hoy);
+  } else {
+    lista = lista.filter(t => t.estado === 'hecha');
+    lista = tareasOrdenarRealizadas(lista);
+  }
+
+  const cont = document.getElementById('tar-lista');
+  if (!cont) return;
+
+  if (!lista.length) {
+    cont.innerHTML = `<div class="tar-empty">
+      <div style="font-size:40px;margin-bottom:12px">${_tarVistaActiva === 'pendientes' ? '✅' : '📋'}</div>
+      <p>${_tarVistaActiva === 'pendientes' ? 'No hay tareas pendientes' : 'No hay tareas realizadas'}</p>
+    </div>`;
+    return;
+  }
+
+  cont.innerHTML = lista.map(t => _tarHtmlCard(t, hoy)).join('');
+}
+
+function _tarHtmlCard(t, hoy) {
+  const sec = TAREAS_SECCIONES.find(s => s.id === t.seccion) || TAREAS_SECCIONES[0];
+  const prog = tareaProgreso(t);
+  const fechaInfo = tareaFechaLabel(t, hoy);
+  const comprasSinComprar = (t.tarea_compras || []).filter(c => !c.comprado).length;
+  const esSeleccionada = t.id === _tarSelId;
+  const hecha = t.estado === 'hecha';
+  const responsable = tarPersonaNombre(t.asignado_a);
+
+  let fechaHtml = '';
+  if (fechaInfo) {
+    const color = fechaInfo.vencida ? '#B42318' : (fechaInfo.hoy ? 'var(--bordo)' : 'var(--tar-txt-sec)');
+    fechaHtml = `<span style="color:${color};font-weight:600">${_esc(fechaInfo.texto)}</span>`;
+  }
+
+  return `<div class="tar-card${esSeleccionada ? ' tar-card-sel' : ''}${hecha ? ' tar-card-hecha' : ''}"
+    onclick="tarSeleccionar('${t.id}')">
+    <div class="tar-card-top">
+      <span class="tar-chip" style="color:${sec.color};background:${sec.bg}">${sec.emoji} ${sec.label}</span>
+      ${t.prioridad === 'urgente' ? '<span class="tar-chip tar-chip-urgente">⚠ Urgente</span>' : ''}
+      ${hecha ? '<span style="color:#2F5D2B;font-size:12px;font-weight:600">✓ Realizada</span>' : ''}
+    </div>
+    <div class="tar-card-titulo">${_esc(t.titulo)}</div>
+    <div class="tar-card-meta">
+      ${fechaHtml ? fechaHtml + ' &nbsp;' : ''}
+      ${responsable ? `<span>${_esc(responsable)}</span>` : ''}
+      ${prog ? `<span>${prog.hechos}/${prog.total} pasos</span>` : ''}
+      ${comprasSinComprar && !hecha ? `<span>🛒 ${comprasSinComprar} por comprar</span>` : ''}
+      ${hecha && t.completada_at ? `<span style="color:var(--tar-txt-sec)">el ${fmtFechaCortaTar(t.completada_at.split('T')[0])}</span>` : ''}
+    </div>
+  </div>`;
+}
+
+function _tarRenderTabs() {
+  const cont = document.getElementById('tar-tabs');
+  if (!cont) return;
+  const hoy = hoyISO();
+  const pendientes = _tarTodas.filter(t => t.estado === 'pendiente');
+  const counts = { todas: pendientes.length };
+  TAREAS_SECCIONES.forEach(s => {
+    counts[s.id] = pendientes.filter(t => t.seccion === s.id).length;
+  });
+
+  const tabs = [{ id: 'todas', label: 'Todas' }, ...TAREAS_SECCIONES.map(s => ({ id: s.id, label: s.label }))];
+  cont.innerHTML = tabs.map(tab => {
+    const activa = tab.id === _tarSeccionActiva;
+    const n = counts[tab.id] ?? 0;
+    return `<button class="tar-tab${activa ? ' tar-tab-activa' : ''}" onclick="tarFiltrarSeccion('${tab.id}')">
+      ${_esc(tab.label)}${_tarVistaActiva === 'pendientes' ? ` <span class="tar-tab-cnt">${n}</span>` : ''}
+    </button>`;
+  }).join('');
+}
+
+function _tarRenderContadorCompras() {
+  const btn = document.getElementById('tar-btn-compras');
+  if (!btn) return;
+  const total = _tarTodas
+    .filter(t => t.estado === 'pendiente')
+    .reduce((s, t) => s + (t.tarea_compras || []).filter(c => !c.comprado).length, 0);
+  btn.textContent = `🛒 Lista de compras${total ? ' · ' + total : ''}`;
+}
+
+// ── Filtros / navegación ──────────────────────────────────────────────────────
+function tarFiltrarSeccion(id) {
+  _tarSeccionActiva = id;
+  if (id !== 'todas') _tarUltimaSeccion = id;
+  _tarRenderLista();
+}
+
+function tarCambiarVista(vista) {
+  _tarVistaActiva = vista;
+  document.querySelectorAll('.tar-vista-btn').forEach(b => {
+    b.classList.toggle('tar-vista-activa', b.dataset.vista === vista);
+  });
+  _tarRenderLista();
+}
+
+function tarSeleccionar(id) {
+  _tarSelId = id;
+  const t = _tarTodas.find(x => x.id === id);
+  if (!t) return;
+  _tarUltimaSeccion = t.seccion;
+
+  const isMobile = window.innerWidth <= 768;
+  if (isMobile) {
+    // Pantalla completa en mobile
+    const panel = document.getElementById('tar-panel-detalle');
+    if (panel) {
+      panel.style.display = 'block';
+      panel.classList.add('tar-panel-mobile');
+    }
+  } else {
+    _tarRenderLista(); // para remarcar la seleccionada
+  }
+  _tarRenderDetalle(t);
+}
+
+function tarVolverLista() {
+  const panel = document.getElementById('tar-panel-detalle');
+  if (panel) {
+    panel.style.display = '';
+    panel.classList.remove('tar-panel-mobile');
+  }
+  _tarSelId = null;
+  _tarRenderLista();
+}
+
+// ── Nueva tarea ───────────────────────────────────────────────────────────────
+function tarAbrirNueva() {
+  _tarRenderFormNueva();
+  const overlay = document.getElementById('tar-overlay-nueva');
+  if (overlay) overlay.style.display = 'flex';
+}
+
+function tarCerrarNueva() {
+  const overlay = document.getElementById('tar-overlay-nueva');
+  if (overlay) overlay.style.display = 'none';
+}
+
+function _tarRenderFormNueva() {
+  const cont = document.getElementById('tar-form-nueva');
+  if (!cont) return;
+
+  const secDefault = _tarSeccionActiva !== 'todas' ? _tarSeccionActiva : _tarUltimaSeccion;
+
+  cont.innerHTML = `
+    <div class="tar-form-header">
+      <span style="font-size:18px;font-weight:700;color:var(--tar-txt)">Nueva tarea</span>
+      <button class="tar-btn-cerrar" onclick="tarCerrarNueva()">✕</button>
+    </div>
+    <div style="padding:16px;overflow-y:auto;flex:1">
+      <div class="tar-form-grupo">
+        <label class="tar-form-label">¿Qué hay que hacer?</label>
+        <input id="tar-nv-titulo" type="text" class="tar-form-input tar-titulo-input"
+          placeholder="¿Qué hay que hacer?" autocomplete="off" style="font-size:18px">
+      </div>
+      <div class="tar-form-grupo">
+        <label class="tar-form-label">Sección</label>
+        <div class="tar-chips-sec">
+          ${TAREAS_SECCIONES.map(s => `
+            <button type="button" class="tar-chip-sec${s.id === secDefault ? ' tar-chip-sec-sel' : ''}"
+              data-sec="${s.id}" onclick="tarToggleSecNueva('${s.id}')">
+              ${s.emoji} ${_esc(s.label)}
+            </button>`).join('')}
+        </div>
+      </div>
+      <div class="tar-form-grupo">
+        <label class="tar-form-label">Fecha (opcional)</label>
+        <div class="tar-chips-fecha">
+          ${['Sin fecha','Hoy','Mañana','Esta semana','Elegir fecha'].map((l, i) =>
+            `<button type="button" class="tar-chip-fecha${i === 0 ? ' tar-chip-fecha-sel' : ''}"
+              data-idx="${i}" onclick="tarToggleFechaNueva(${i})">${l}</button>`).join('')}
+        </div>
+        <input id="tar-nv-fecha-custom" type="date" class="tar-form-input" style="display:none;margin-top:8px" data-sin-default>
+      </div>
+      <div class="tar-form-grupo">
+        <label class="tar-form-label">Asignada a (opcional)</label>
+        <div class="tar-chips-persona">
+          ${TAREAS_PERSONAS.map(p => `
+            <button type="button" class="tar-chip-persona" data-usr="${p.usuario}"
+              onclick="tarTogglePersonaNueva('${p.usuario}')">
+              ${_esc(p.nombre)}
+            </button>`).join('')}
+        </div>
+      </div>
+      <div class="tar-form-grupo tar-urgente-row">
+        <label class="tar-form-label" for="tar-nv-urgente">Es urgente</label>
+        <label class="tar-switch">
+          <input type="checkbox" id="tar-nv-urgente">
+          <span class="tar-switch-track"></span>
+        </label>
+      </div>
+    </div>
+    <div class="tar-form-footer">
+      <button class="tar-btn-crear" onclick="tarCrearTarea()">Crear tarjeta</button>
+      <div style="font-size:11px;color:var(--tar-txt-sec);margin-top:6px;text-align:center">
+        Después agregás los pasos y lo que hay que comprar
+      </div>
+    </div>`;
+
+  // Focus en el título
+  setTimeout(() => document.getElementById('tar-nv-titulo')?.focus(), 100);
+}
+
+function tarToggleSecNueva(id) {
+  document.querySelectorAll('.tar-chip-sec').forEach(b => {
+    b.classList.toggle('tar-chip-sec-sel', b.dataset.sec === id);
+  });
+}
+
+function tarToggleFechaNueva(idx) {
+  document.querySelectorAll('.tar-chip-fecha').forEach(b => {
+    b.classList.toggle('tar-chip-fecha-sel', Number(b.dataset.idx) === idx);
+  });
+  const custom = document.getElementById('tar-nv-fecha-custom');
+  if (custom) custom.style.display = idx === 4 ? '' : 'none';
+}
+
+function tarTogglePersonaNueva(usr) {
+  document.querySelectorAll('.tar-chip-persona').forEach(b => {
+    if (b.dataset.usr === usr) b.classList.toggle('tar-chip-persona-sel');
+    else b.classList.remove('tar-chip-persona-sel');
+  });
+}
+
+function _tarFechaDeChips() {
+  const idx = Number(document.querySelector('.tar-chip-fecha-sel')?.dataset?.idx ?? 0);
+  const hoy = hoyISO();
+  if (idx === 0) return null;
+  if (idx === 1) return hoy;
+  if (idx === 2) {
+    const d = new Date(); d.setDate(d.getDate() + 1);
+    return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  }
+  if (idx === 3) {
+    const d = new Date(); d.setDate(d.getDate() + 7);
+    return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`;
+  }
+  return document.getElementById('tar-nv-fecha-custom')?.value || null;
+}
+
+async function tarCrearTarea() {
+  const titulo = (document.getElementById('tar-nv-titulo')?.value || '').trim();
+  if (!titulo) { toast('El título es obligatorio', 'var(--tierra)'); return; }
+
+  const secBtn = document.querySelector('.tar-chip-sec-sel');
+  const seccion = secBtn?.dataset?.sec || 'mantenimiento';
+  const fecha_limite = _tarFechaDeChips() || null;
+  const personaBtn = document.querySelector('.tar-chip-persona-sel');
+  const asignado_a = personaBtn?.dataset?.usr || null;
+  const urgente = document.getElementById('tar-nv-urgente')?.checked || false;
+
+  const payload = {
+    titulo,
+    seccion,
+    prioridad: urgente ? 'urgente' : 'normal',
+    fecha_limite: fecha_limite || null,
+    asignado_a: asignado_a || null,
+    creado_por: USUARIO?.usuario || null,
+    estado: 'pendiente',
+  };
+
+  const res = await _sbW('POST', 'tareas', payload, '', 'Crear tarea');
+  if (!res) { toast('No se pudo crear la tarea, probá de nuevo', 'var(--rojo)'); return; }
+
+  tarCerrarNueva();
+  await cargarTareas();
+
+  // Abrir la tarjeta recién creada
+  const nueva = _tarTodas.find(t => t.titulo === titulo && t.estado === 'pendiente');
+  if (nueva) tarSeleccionar(nueva.id);
+}
+
+// ── Detalle de tarjeta ────────────────────────────────────────────────────────
+function _tarRenderDetalle(t) {
+  const cont = document.getElementById('tar-detalle-cont');
+  if (!cont) return;
+  const hoy = hoyISO();
+  const sec = TAREAS_SECCIONES.find(s => s.id === t.seccion) || TAREAS_SECCIONES[0];
+  const fechaInfo = tareaFechaLabel(t, hoy);
+  const prog = tareaProgreso(t);
+  const hecha = t.estado === 'hecha';
+  const pasos = [...(t.tarea_pasos || [])].sort((a, b) => a.orden - b.orden);
+  const compras = [...(t.tarea_compras || [])].sort((a, b) => a.orden - b.orden);
+  const comprasSin = compras.filter(c => !c.comprado).length;
+
+  const esCreador = !t.creado_por || t.creado_por === USUARIO?.usuario;
+  const puedeEliminar = !hecha && (esCreador || esAdmin());
+
+  let fechaHtml = '';
+  if (fechaInfo) {
+    const color = fechaInfo.vencida ? '#B42318' : (fechaInfo.hoy ? 'var(--bordo)' : 'var(--tar-txt)');
+    fechaHtml = `<span class="tar-ficha-chip" style="color:${color}">${_esc(fechaInfo.texto)}</span>`;
+  }
+
+  cont.innerHTML = `
+    <div class="tar-detalle-header" style="background:${sec.bg}">
+      <div class="tar-detalle-chips">
+        <span class="tar-chip" style="color:${sec.color};background:${sec.bg}">${sec.emoji} ${sec.label}</span>
+        ${t.prioridad === 'urgente' ? '<span class="tar-chip tar-chip-urgente">⚠ Urgente</span>' : ''}
+      </div>
+      <div class="tar-detalle-titulo">${_esc(t.titulo)}</div>
+      <div class="tar-detalle-fichas">
+        ${fechaHtml}
+        ${t.asignado_a ? `<span class="tar-ficha-chip">${_esc(tarPersonaNombre(t.asignado_a))}</span>` : ''}
+      </div>
+    </div>
+
+    <div class="tar-detalle-body">
+      ${t.descripcion ? `<div class="tar-bloque"><p style="font-size:14px;color:var(--tar-txt-sec)">${_esc(t.descripcion)}</p></div>` : ''}
+
+      <!-- Pasos -->
+      <div class="tar-bloque">
+        <div class="tar-bloque-header">
+          <span>Pasos</span>
+          ${prog ? `<span class="tar-bloque-cnt">${prog.hechos} de ${prog.total}</span>` : ''}
+        </div>
+        <div id="tar-pasos-lista">
+          ${pasos.map(p => _tarHtmlPaso(p)).join('')}
+        </div>
+        ${!hecha ? `<div class="tar-add-row">
+          <span class="tar-add-icon">+</span>
+          <input id="tar-add-paso" type="text" class="tar-add-input" placeholder="Agregar paso"
+            onkeydown="if(event.key==='Enter')tarAgregarPaso()" autocomplete="off">
+          <button class="tar-add-btn" onclick="tarAgregarPaso()">↵</button>
+        </div>` : ''}
+      </div>
+
+      <!-- Para comprar -->
+      <div class="tar-bloque">
+        <div class="tar-bloque-header">
+          <span>Para comprar</span>
+          ${comprasSin ? `<span class="tar-bloque-cnt">${comprasSin} sin comprar</span>` : ''}
+        </div>
+        <div id="tar-compras-lista">
+          ${compras.map(c => _tarHtmlCompra(c)).join('')}
+        </div>
+        ${!hecha ? `<div class="tar-add-row">
+          <span class="tar-add-icon">+</span>
+          <input id="tar-add-item" type="text" class="tar-add-input" placeholder="Agregar algo para comprar"
+            onkeydown="if(event.key==='Enter')tarAgregarCompra()" autocomplete="off">
+        </div>
+        <div class="tar-compra-extra" id="tar-compra-extra" style="display:none;padding:8px 12px;gap:8px;display:none;flex-direction:row">
+          <input id="tar-add-cant" type="text" class="tar-add-input" placeholder="Cantidad (opcional)" style="flex:1">
+          <input id="tar-add-lugar" type="text" class="tar-add-input" placeholder="Lugar (opcional)" list="tar-lugares-dl" style="flex:1">
+          <button class="tar-add-btn" onclick="tarAgregarCompra()">Agregar</button>
+        </div>` : ''}
+      </div>
+
+      ${puedeEliminar ? `<div style="text-align:center;margin-top:8px">
+        <button class="tar-btn-eliminar" onclick="tarEliminar('${t.id}')">🗑 Eliminar tarea</button>
+      </div>` : ''}
+    </div>
+
+    <!-- Pie fijo -->
+    <div class="tar-detalle-pie">
+      ${!hecha
+        ? `<button class="tar-btn-realizada" onclick="tarMarcarRealizada('${t.id}')">Marcar como realizada</button>`
+        : `<div style="display:flex;gap:10px">
+            <div style="flex:1;text-align:center;font-size:13px;color:var(--tar-txt-sec)">
+              ✓ Realizada el ${t.completada_at ? fmtFechaCortaTar(t.completada_at.split('T')[0]) : ''}
+              ${t.completada_por ? ` · ${_esc(tarPersonaNombre(t.completada_por))}` : ''}
+            </div>
+            <button class="tar-btn-reabrir" onclick="tarReabrir('${t.id}')">Reabrir</button>
+          </div>`
+      }
+    </div>
+  `;
+
+  _tarActualizarBtnRealizada(t);
+  // Mostrar campo de extras al escribir en item
+  const addItem = document.getElementById('tar-add-item');
+  if (addItem) {
+    addItem.addEventListener('input', () => {
+      const extra = document.getElementById('tar-compra-extra');
+      if (extra) extra.style.display = addItem.value.trim() ? 'flex' : 'none';
+    });
+  }
+}
+
+function _tarHtmlPaso(p) {
+  const hecho = p.hecho;
+  return `<div class="tar-item${hecho ? ' tar-item-hecho' : ''}">
+    <label class="tar-check-wrap">
+      <input type="checkbox" class="tar-check" ${hecho ? 'checked' : ''}
+        onchange="tarTogglePaso('${p.id}',this.checked)">
+      <span class="tar-check-box"></span>
+    </label>
+    <div class="tar-item-body">
+      <span class="tar-item-txt">${_esc(p.texto)}</span>
+      ${hecho && p.hecho_por ? `<span class="tar-item-meta">${_esc(tarPersonaNombre(p.hecho_por))} · ${fmtFechaHoraTar(p.hecho_at)}</span>` : ''}
+    </div>
+    <button class="tar-item-del" onclick="tarEliminarPaso('${p.id}')" title="Eliminar">×</button>
+  </div>`;
+}
+
+function _tarHtmlCompra(c) {
+  const comprado = c.comprado;
+  const detalle = [c.cantidad, c.lugar_compra].filter(Boolean).join(' · ');
+  return `<div class="tar-item${comprado ? ' tar-item-hecho' : ''}">
+    <label class="tar-check-wrap">
+      <input type="checkbox" class="tar-check" ${comprado ? 'checked' : ''}
+        onchange="tarToggleCompra('${c.id}',this.checked)">
+      <span class="tar-check-box"></span>
+    </label>
+    <div class="tar-item-body">
+      <span class="tar-item-txt">${_esc(c.item)}</span>
+      ${detalle ? `<span class="tar-item-meta">${_esc(detalle)}</span>` : ''}
+    </div>
+    <button class="tar-item-del" onclick="tarEliminarCompra('${c.id}')" title="Eliminar">×</button>
+  </div>`;
+}
+
+function _tarActualizarBtnRealizada(t) {
+  const btn = document.querySelector('.tar-btn-realizada');
+  if (!btn) return;
+  const pasos = t.tarea_pasos || [];
+  const compras = t.tarea_compras || [];
+  const todoHecho = pasos.every(p => p.hecho) && compras.every(c => c.comprado);
+  btn.style.background = todoHecho ? '#2F5D2B' : 'var(--bordo)';
+}
+
+// ── Acciones de pasos ─────────────────────────────────────────────────────────
+async function tarAgregarPaso() {
+  const inp = document.getElementById('tar-add-paso');
+  const texto = (inp?.value || '').trim();
+  if (!texto || !_tarSelId) return;
+
+  const t = _tarTodas.find(x => x.id === _tarSelId);
+  const orden = (t?.tarea_pasos?.length || 0);
+  const payload = { tarea_id: _tarSelId, texto, orden, creado_por: USUARIO?.usuario || null };
+  const res = await _sbW('POST', 'tarea_pasos', payload, '', 'Agregar paso');
+  if (!res) { toast('No se pudo agregar el paso', 'var(--rojo)'); return; }
+  if (inp) inp.value = '';
+  await cargarTareas();
+  const updated = _tarTodas.find(x => x.id === _tarSelId);
+  if (updated) _tarRenderDetalle(updated);
+  document.getElementById('tar-add-paso')?.focus();
+}
+
+async function tarTogglePaso(pasoId, checked) {
+  // Actualización optimista
+  const t = _tarTodas.find(x => x.id === _tarSelId);
+  if (!t) return;
+  const paso = (t.tarea_pasos || []).find(p => p.id === pasoId);
+  if (!paso) return;
+  const prev = paso.hecho;
+  paso.hecho = checked;
+  paso.hecho_at = checked ? new Date().toISOString() : null;
+  paso.hecho_por = checked ? (USUARIO?.usuario || null) : null;
+  _tarRenderDetalle(t);
+
+  const payload = {
+    hecho: checked,
+    hecho_at: checked ? new Date().toISOString() : null,
+    hecho_por: checked ? (USUARIO?.usuario || null) : null,
+  };
+  const res = await _sbW('PATCH', 'tarea_pasos', payload, `?id=eq.${pasoId}`, 'Tachar paso');
+  if (!res) {
+    paso.hecho = prev; paso.hecho_at = null; paso.hecho_por = null;
+    _tarRenderDetalle(t);
+    toast('No se pudo guardar, probá de nuevo', 'var(--rojo)');
+  }
+}
+
+async function tarEliminarPaso(pasoId) {
+  if (!confirm('¿Eliminar este paso?')) return;
+  const res = await _sbW('DELETE', 'tarea_pasos', null, `?id=eq.${pasoId}`, 'Eliminar paso');
+  if (!res) { toast('No se pudo eliminar', 'var(--rojo)'); return; }
+  await cargarTareas();
+  const t = _tarTodas.find(x => x.id === _tarSelId);
+  if (t) _tarRenderDetalle(t);
+}
+
+// ── Acciones de compras ───────────────────────────────────────────────────────
+async function tarAgregarCompra() {
+  const item = (document.getElementById('tar-add-item')?.value || '').trim();
+  if (!item || !_tarSelId) return;
+  const cantidad = (document.getElementById('tar-add-cant')?.value || '').trim() || null;
+  const lugar = (document.getElementById('tar-add-lugar')?.value || '').trim() || null;
+  const t = _tarTodas.find(x => x.id === _tarSelId);
+  const orden = (t?.tarea_compras?.length || 0);
+  const payload = { tarea_id: _tarSelId, item, cantidad, lugar_compra: lugar, orden, creado_por: USUARIO?.usuario || null };
+  const res = await _sbW('POST', 'tarea_compras', payload, '', 'Agregar compra');
+  if (!res) { toast('No se pudo agregar', 'var(--rojo)'); return; }
+  document.getElementById('tar-add-item').value = '';
+  const extra = document.getElementById('tar-compra-extra');
+  if (extra) { extra.style.display = 'none'; if (document.getElementById('tar-add-cant')) document.getElementById('tar-add-cant').value = ''; if (document.getElementById('tar-add-lugar')) document.getElementById('tar-add-lugar').value = ''; }
+  await cargarTareas();
+  const updated = _tarTodas.find(x => x.id === _tarSelId);
+  if (updated) _tarRenderDetalle(updated);
+  document.getElementById('tar-add-item')?.focus();
+}
+
+async function tarToggleCompra(compraId, checked) {
+  const t = _tarTodas.find(x => x.id === _tarSelId);
+  if (!t) return;
+  const compra = (t.tarea_compras || []).find(c => c.id === compraId);
+  if (!compra) return;
+  const prev = compra.comprado;
+  compra.comprado = checked;
+  _tarRenderDetalle(t);
+
+  const payload = {
+    comprado: checked,
+    comprado_at: checked ? new Date().toISOString() : null,
+    comprado_por: checked ? (USUARIO?.usuario || null) : null,
+  };
+  const res = await _sbW('PATCH', 'tarea_compras', payload, `?id=eq.${compraId}`, 'Tachar compra');
+  if (!res) {
+    compra.comprado = prev;
+    _tarRenderDetalle(t);
+    toast('No se pudo guardar, probá de nuevo', 'var(--rojo)');
+  }
+}
+
+async function tarEliminarCompra(compraId) {
+  if (!confirm('¿Eliminar este ítem?')) return;
+  const res = await _sbW('DELETE', 'tarea_compras', null, `?id=eq.${compraId}`, 'Eliminar ítem');
+  if (!res) { toast('No se pudo eliminar', 'var(--rojo)'); return; }
+  await cargarTareas();
+  const t = _tarTodas.find(x => x.id === _tarSelId);
+  if (t) _tarRenderDetalle(t);
+}
+
+// ── Marcar realizada / reabrir ────────────────────────────────────────────────
+async function tarMarcarRealizada(tareaId) {
+  const t = _tarTodas.find(x => x.id === tareaId);
+  if (!t) return;
+
+  const pasosPend = (t.tarea_pasos || []).filter(p => !p.hecho).length;
+  const comprasPend = (t.tarea_compras || []).filter(c => !c.comprado).length;
+  const total = pasosPend + comprasPend;
+  if (total > 0) {
+    const partes = [];
+    if (pasosPend) partes.push(`${pasosPend} paso${pasosPend > 1 ? 's' : ''} sin hacer`);
+    if (comprasPend) partes.push(`${comprasPend} compra${comprasPend > 1 ? 's' : ''} sin tachar`);
+    if (!confirm(`Quedan ${partes.join(' y ')}. ¿Marcar como realizada igual?`)) return;
+  }
+
+  const payload = {
+    estado: 'hecha',
+    completada_at: new Date().toISOString(),
+    completada_por: USUARIO?.usuario || null,
+  };
+  const res = await _sbW('PATCH', 'tareas', payload, `?id=eq.${tareaId}`, 'Marcar realizada');
+  if (!res) { toast('No se pudo guardar, probá de nuevo', 'var(--rojo)'); return; }
+  await cargarTareas();
+  const updated = _tarTodas.find(x => x.id === tareaId);
+  if (updated) _tarRenderDetalle(updated);
+  _tarRenderLista();
+}
+
+async function tarReabrir(tareaId) {
+  const payload = { estado: 'pendiente', completada_at: null, completada_por: null };
+  const res = await _sbW('PATCH', 'tareas', payload, `?id=eq.${tareaId}`, 'Reabrir tarea');
+  if (!res) { toast('No se pudo reabrir', 'var(--rojo)'); return; }
+  await cargarTareas();
+  const updated = _tarTodas.find(x => x.id === tareaId);
+  if (updated) _tarRenderDetalle(updated);
+  _tarRenderLista();
+}
+
+// ── Eliminar tarjeta ──────────────────────────────────────────────────────────
+async function tarEliminar(tareaId) {
+  if (!confirm('¿Eliminar esta tarea y todos sus pasos y compras?')) return;
+  const res = await _sbW('DELETE', 'tareas', null, `?id=eq.${tareaId}`, 'Eliminar tarea');
+  if (!res) { toast('No se pudo eliminar', 'var(--rojo)'); return; }
+  _tarSelId = null;
+  tarVolverLista();
+  await cargarTareas();
+}
+
+// ── Layout responsive ─────────────────────────────────────────────────────────
+function _tarAjustarLayout() {
+  const isMobile = window.innerWidth <= 768;
+  const fab = document.getElementById('tar-fab');
+  const btnDesk = document.getElementById('tar-btn-nueva-desk');
+  const backRow = document.getElementById('tar-back-row-mobile');
+  if (fab) fab.style.display = isMobile ? '' : 'none';
+  if (btnDesk) btnDesk.style.display = isMobile ? 'none' : '';
+  if (backRow) backRow.style.display = isMobile ? '' : 'none';
+}
+window.addEventListener('resize', _tarAjustarLayout);
+
+// stub T2 — se implementa en T2
+function tarAbrirCompras() {
+  toast('Lista de compras: próximamente en T2', 'var(--tierra)');
+}
+
+// ── Recarga al volver a la pestaña (T3, hook básico) ─────────────────────────
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden && document.getElementById('section-tareas')?.classList?.contains('active')) {
+    cargarTareas();
+  }
+});

@@ -18,7 +18,7 @@
   ```sql
   select bloquear_tabla('<tabla>', '<módulo>');
   ```
-  Módulos disponibles: `admin`, `ganaderia`, `lluvias`.
+  Módulos disponibles: `admin`, `ganaderia`, `lluvias`, `tareas`.
   Una tabla nueva sin esto queda abierta a cualquiera.
 
 ## Antes de pushear
@@ -60,6 +60,9 @@ npm test             # corre test_margenes.js y test_alquileres.js
 - `sql/23_trabajos_created_at.sql` — agrega `created_at` a la tabla `trabajos`.
   Requerido por `cargarTrabajos` (desempate de orden estable por fecha).
   Correr en el SQL Editor de Supabase antes de deployar C5.
+- `sql/24_tareas.sql` — crea tablas `tareas`, `tarea_pasos`, `tarea_compras`,
+  columna `secciones_tareas` en `permisos_usuario`, da acceso a `juanw` y `marcos`.
+  Juan ya lo corrió. Dejar anotado para referencia.
 
 ## Permisos de pantallas
 - Toda sección nueva se agrega a `SECCION_MODULO` en `js/auth.js`.

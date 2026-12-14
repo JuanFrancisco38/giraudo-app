@@ -244,6 +244,11 @@ tr:hover td{background:var(--gris)}
     <div class="nav-item" onclick="showSection('lluvias',this)">🌧️ Lluvias</div>
   </div>
 
+  <div class="sidebar-section" onclick="toggleNav(this)">Operativo <span class="nav-chevron">▾</span></div>
+  <div class="sidebar-group">
+    <div class="nav-item" onclick="showSection('tareas',this)">✅ Tareas</div>
+  </div>
+
   <div class="sidebar-footer">
     <div style="font-weight:600;margin-bottom:2px">Francisco Giraudo</div>
     <div style="opacity:0.6">Administrador</div>
@@ -2788,6 +2793,179 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
       </div>
     </div>
 
+    <!-- TAREAS -->
+    <div id="section-tareas" class="section">
+      <style>
+        :root {
+          --tar-bg: #F7F3EE;
+          --tar-card: #FFFFFF;
+          --tar-borde: #E6DED5;
+          --tar-sep: #EFE8E0;
+          --tar-txt: #1F1A1A;
+          --tar-txt-sec: #6B625E;
+          --tar-acento: #7A1F2B;
+          --tar-rojo: #B42318;
+        }
+        .tar-layout { display:flex; gap:0; height:100%; min-height:calc(100vh - 56px); background:var(--tar-bg); }
+        .tar-col-lista { flex:1; min-width:0; display:flex; flex-direction:column; }
+        .tar-col-detalle { width:460px; flex-shrink:0; border-left:1px solid var(--tar-borde); display:flex; flex-direction:column; background:#fff; }
+        @media(max-width:768px){
+          .tar-col-detalle { display:none; }
+          .tar-panel-mobile { display:flex !important; flex-direction:column; position:fixed; inset:0; z-index:200; background:#fff; overflow-y:auto; }
+        }
+        @media(min-width:769px){
+          .tar-panel-detalle-wrap { position:sticky; top:0; height:calc(100vh - 56px); overflow-y:auto; }
+        }
+        /* Header de lista */
+        .tar-lista-header { display:flex; align-items:center; justify-content:space-between; padding:16px 16px 8px; gap:8px; flex-wrap:wrap; }
+        .tar-titulo-pant { font-size:26px; font-weight:700; color:var(--tar-txt); }
+        .tar-btn-compras { background:var(--tar-acento); color:#fff; border:none; border-radius:20px; padding:8px 16px; font-size:13px; font-weight:600; cursor:pointer; min-height:44px; }
+        .tar-btn-nueva { background:var(--tar-acento); color:#fff; border:none; border-radius:14px; padding:8px 16px; font-size:13px; font-weight:600; cursor:pointer; min-height:44px; }
+        /* Tabs sección */
+        .tar-tabs-wrap { overflow-x:auto; padding:0 16px 8px; display:flex; gap:6px; scrollbar-width:none; }
+        .tar-tabs-wrap::-webkit-scrollbar { display:none; }
+        .tar-tab { background:#fff; border:1px solid var(--tar-borde); border-radius:20px; padding:6px 14px; font-size:13px; font-weight:500; cursor:pointer; white-space:nowrap; min-height:36px; color:var(--tar-txt); }
+        .tar-tab-activa { background:var(--tar-txt); color:#fff; border-color:var(--tar-txt); }
+        .tar-tab-cnt { background:rgba(255,255,255,0.3); border-radius:10px; padding:1px 6px; font-size:11px; margin-left:4px; }
+        .tar-tab-activa .tar-tab-cnt { background:rgba(255,255,255,0.3); }
+        .tar-tab:not(.tar-tab-activa) .tar-tab-cnt { background:var(--tar-sep); color:var(--tar-txt-sec); }
+        /* Vista pendientes/realizadas */
+        .tar-vista-row { display:flex; padding:0 16px 8px; }
+        .tar-vista-seg { display:flex; background:var(--tar-sep); border-radius:10px; overflow:hidden; }
+        .tar-vista-btn { flex:1; border:none; background:transparent; padding:9px 20px; font-size:14px; font-weight:500; cursor:pointer; color:var(--tar-txt-sec); min-height:44px; }
+        .tar-vista-activa { background:#fff; color:var(--tar-txt); font-weight:600; border-radius:8px; margin:3px; }
+        /* Cards */
+        .tar-lista { padding:0 12px 100px; display:flex; flex-direction:column; gap:8px; }
+        .tar-card { background:#fff; border:1px solid var(--tar-borde); border-radius:16px; padding:14px 16px; cursor:pointer; transition:box-shadow 0.15s; }
+        .tar-card:hover { box-shadow:0 2px 8px rgba(0,0,0,0.08); }
+        .tar-card-sel { border:2px solid var(--tar-acento); }
+        .tar-card-hecha { opacity:0.65; }
+        .tar-card-top { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:6px; align-items:center; }
+        .tar-card-titulo { font-size:17px; font-weight:600; color:var(--tar-txt); margin-bottom:6px; }
+        .tar-card-meta { display:flex; gap:10px; flex-wrap:wrap; font-size:13px; color:var(--tar-txt-sec); }
+        /* Chips */
+        .tar-chip { font-size:12px; font-weight:600; border-radius:20px; padding:3px 10px; }
+        .tar-chip-urgente { background:#FEE2E2; color:#B42318; }
+        /* Botón flotante */
+        .tar-fab { position:fixed; bottom:24px; right:20px; width:60px; height:60px; border-radius:50%; background:var(--tar-acento); color:#fff; font-size:28px; border:none; cursor:pointer; box-shadow:0 4px 16px rgba(122,31,43,0.4); display:flex; align-items:center; justify-content:center; z-index:50; }
+        /* Detalle */
+        .tar-detalle-header { padding:16px; border-bottom:1px solid var(--tar-borde); }
+        .tar-detalle-chips { display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px; }
+        .tar-detalle-titulo { font-size:24px; font-weight:700; color:var(--tar-txt); margin-bottom:10px; }
+        .tar-detalle-fichas { display:flex; gap:8px; flex-wrap:wrap; }
+        .tar-ficha-chip { background:var(--tar-sep); border-radius:20px; padding:4px 12px; font-size:13px; font-weight:500; color:var(--tar-txt); }
+        .tar-detalle-body { padding:12px 16px 120px; overflow-y:auto; flex:1; }
+        .tar-bloque { background:#fff; border:1px solid var(--tar-borde); border-radius:12px; margin-bottom:12px; overflow:hidden; }
+        .tar-bloque-header { display:flex; justify-content:space-between; align-items:center; padding:12px 16px 8px; font-size:15px; font-weight:600; color:var(--tar-txt); }
+        .tar-bloque-cnt { font-size:12px; font-weight:500; color:var(--tar-txt-sec); }
+        /* Items (pasos/compras) */
+        .tar-item { display:flex; align-items:flex-start; gap:10px; padding:14px 14px; min-height:56px; border-top:1px solid var(--tar-sep); }
+        .tar-item:first-child { border-top:none; }
+        .tar-check-wrap { display:flex; align-items:center; cursor:pointer; flex-shrink:0; margin-top:2px; }
+        .tar-check-wrap input[type=checkbox] { display:none; }
+        .tar-check-box { width:28px; height:28px; border:2px solid #8A7F7A; border-radius:8px; display:flex; align-items:center; justify-content:center; flex-shrink:0; transition:background 0.15s,border-color 0.15s; }
+        .tar-check-wrap input:checked + .tar-check-box { background:var(--tar-acento); border-color:var(--tar-acento); }
+        .tar-check-wrap input:checked + .tar-check-box::after { content:'✓'; color:#fff; font-size:16px; font-weight:700; }
+        .tar-item-hecho .tar-item-txt { text-decoration:line-through; color:var(--tar-txt-sec); }
+        .tar-item-body { flex:1; min-width:0; }
+        .tar-item-txt { font-size:16px; color:var(--tar-txt); display:block; }
+        .tar-item-meta { font-size:12px; color:var(--tar-txt-sec); display:block; margin-top:2px; }
+        .tar-item-del { background:none; border:none; color:var(--tar-txt-sec); font-size:18px; cursor:pointer; padding:4px 6px; min-width:32px; min-height:32px; align-self:center; }
+        /* Agregar */
+        .tar-add-row { display:flex; align-items:center; gap:8px; padding:10px 14px; border-top:1px solid var(--tar-sep); }
+        .tar-add-icon { font-size:18px; color:var(--tar-txt-sec); flex-shrink:0; }
+        .tar-add-input { flex:1; border:none; outline:none; font-size:16px; color:var(--tar-txt); background:transparent; min-height:36px; }
+        .tar-add-btn { background:var(--tar-acento); color:#fff; border:none; border-radius:8px; padding:4px 10px; cursor:pointer; font-size:14px; min-height:36px; }
+        .tar-compra-extra { padding:8px 14px; gap:8px; border-top:1px solid var(--tar-sep); }
+        /* Pie detalle */
+        .tar-detalle-pie { position:sticky; bottom:0; background:#fff; border-top:1px solid var(--tar-borde); padding:14px 16px; padding-bottom:calc(14px + env(safe-area-inset-bottom)); }
+        .tar-btn-realizada { width:100%; background:var(--tar-acento); color:#fff; border:none; border-radius:14px; padding:16px; font-size:16px; font-weight:600; cursor:pointer; min-height:52px; }
+        .tar-btn-reabrir { background:transparent; border:1px solid var(--tar-acento); color:var(--tar-acento); border-radius:14px; padding:12px 20px; font-size:14px; font-weight:600; cursor:pointer; min-height:44px; }
+        .tar-btn-eliminar { background:transparent; border:none; color:var(--tar-rojo); font-size:13px; cursor:pointer; padding:8px; min-height:44px; }
+        /* Back mobile */
+        .tar-back-row { display:flex; align-items:center; gap:8px; padding:12px 16px; border-bottom:1px solid var(--tar-borde); }
+        .tar-back-btn { background:none; border:none; color:var(--tar-acento); font-size:16px; cursor:pointer; min-height:44px; padding:0 8px 0 0; }
+        /* Nueva tarea overlay */
+        .tar-overlay { display:none; position:fixed; inset:0; background:rgba(0,0,0,0.5); z-index:300; align-items:flex-end; justify-content:center; }
+        @media(min-width:769px){ .tar-overlay { align-items:center; } }
+        .tar-form-nueva { background:#fff; border-radius:20px 20px 0 0; width:100%; max-width:600px; display:flex; flex-direction:column; max-height:95vh; }
+        @media(min-width:769px){ .tar-form-nueva { border-radius:16px; max-height:90vh; } }
+        .tar-form-header { display:flex; justify-content:space-between; align-items:center; padding:16px 20px; border-bottom:1px solid var(--tar-borde); }
+        .tar-btn-cerrar { background:none; border:none; font-size:22px; cursor:pointer; color:var(--tar-txt-sec); min-width:44px; min-height:44px; }
+        .tar-form-grupo { margin-bottom:20px; }
+        .tar-form-label { display:block; font-size:12px; font-weight:600; color:var(--tar-txt-sec); margin-bottom:8px; text-transform:uppercase; letter-spacing:.5px; }
+        .tar-form-input { width:100%; border:1px solid var(--tar-borde); border-radius:10px; padding:12px 14px; font-size:16px; color:var(--tar-txt); background:#fff; box-sizing:border-box; }
+        .tar-titulo-input:focus { border-color:var(--tar-acento); outline:none; }
+        .tar-chips-sec { display:grid; grid-template-columns:1fr 1fr; gap:8px; }
+        .tar-chip-sec { background:#fff; border:1px solid var(--tar-borde); border-radius:12px; padding:0 14px; font-size:14px; cursor:pointer; min-height:48px; text-align:left; color:var(--tar-txt); }
+        .tar-chip-sec-sel { border-color:var(--tar-acento); background:#F6E6E8; color:var(--tar-acento); font-weight:600; }
+        .tar-chips-fecha { display:flex; gap:6px; flex-wrap:wrap; }
+        .tar-chip-fecha { background:#fff; border:1px solid var(--tar-borde); border-radius:20px; padding:8px 14px; font-size:13px; cursor:pointer; min-height:40px; color:var(--tar-txt); }
+        .tar-chip-fecha-sel { background:var(--tar-acento); color:#fff; border-color:var(--tar-acento); }
+        .tar-chips-persona { display:flex; gap:6px; flex-wrap:wrap; }
+        .tar-chip-persona { background:#fff; border:1px solid var(--tar-borde); border-radius:20px; padding:8px 16px; font-size:14px; cursor:pointer; min-height:44px; color:var(--tar-txt); }
+        .tar-chip-persona-sel { background:var(--tar-acento); color:#fff; border-color:var(--tar-acento); }
+        .tar-urgente-row { display:flex; justify-content:space-between; align-items:center; }
+        .tar-switch { position:relative; display:inline-block; width:48px; height:28px; }
+        .tar-switch input { display:none; }
+        .tar-switch-track { position:absolute; cursor:pointer; inset:0; background:#ccc; border-radius:14px; transition:background 0.2s; }
+        .tar-switch-track::before { content:''; position:absolute; width:22px; height:22px; left:3px; bottom:3px; background:#fff; border-radius:50%; transition:transform 0.2s; }
+        .tar-switch input:checked + .tar-switch-track { background:var(--tar-acento); }
+        .tar-switch input:checked + .tar-switch-track::before { transform:translateX(20px); }
+        .tar-form-footer { padding:14px 20px; border-top:1px solid var(--tar-borde); }
+        .tar-btn-crear { width:100%; background:var(--tar-acento); color:#fff; border:none; border-radius:14px; padding:16px; font-size:16px; font-weight:600; cursor:pointer; min-height:52px; }
+        .tar-empty { text-align:center; padding:60px 20px; color:var(--tar-txt-sec); font-size:15px; }
+      </style>
+
+      <div class="tar-layout">
+        <!-- Columna lista -->
+        <div class="tar-col-lista">
+          <div class="tar-lista-header">
+            <span class="tar-titulo-pant">Tareas</span>
+            <div style="display:flex;gap:8px">
+              <button class="tar-btn-compras" id="tar-btn-compras" onclick="tarAbrirCompras()">🛒 Lista de compras</button>
+              <button class="tar-btn-nueva" onclick="tarAbrirNueva()" style="display:none" id="tar-btn-nueva-desk">+ Nueva tarea</button>
+            </div>
+          </div>
+
+          <div class="tar-tabs-wrap" id="tar-tabs"></div>
+
+          <div class="tar-vista-row">
+            <div class="tar-vista-seg">
+              <button class="tar-vista-btn tar-vista-activa" data-vista="pendientes" onclick="tarCambiarVista('pendientes')">Pendientes</button>
+              <button class="tar-vista-btn" data-vista="realizadas" onclick="tarCambiarVista('realizadas')">Realizadas</button>
+            </div>
+          </div>
+
+          <div class="tar-lista" id="tar-lista"></div>
+        </div>
+
+        <!-- Panel de detalle (escritorio) -->
+        <div class="tar-col-detalle" id="tar-panel-detalle">
+          <div class="tar-back-row" id="tar-back-row-mobile" style="display:none">
+            <button class="tar-back-btn" onclick="tarVolverLista()">‹ Tareas</button>
+          </div>
+          <div id="tar-detalle-cont" style="flex:1;display:flex;flex-direction:column">
+            <div style="display:flex;flex:1;align-items:center;justify-content:center;color:var(--tar-txt-sec);font-size:14px;padding:40px">
+              Seleccioná una tarea para ver el detalle
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Botón flotante (mobile) -->
+      <button class="tar-fab" onclick="tarAbrirNueva()" id="tar-fab">＋</button>
+
+      <!-- Overlay nueva tarea -->
+      <div class="tar-overlay" id="tar-overlay-nueva" onclick="if(event.target===this)tarCerrarNueva()">
+        <div class="tar-form-nueva" id="tar-form-nueva" onclick="event.stopPropagation()"></div>
+      </div>
+
+      <!-- Datalist lugares de compra -->
+      <datalist id="tar-lugares-dl"></datalist>
+    </div>
+    <!-- FIN TAREAS -->
+
   </div>
 </main>
 </div>
@@ -2842,6 +3020,8 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
 <script src="js/dashboard.js"></script>
 <script src="js/clima/lluvias.js"></script>
 <script src="js/clima/reporte_lluvias.js"></script>
+<script src="js/tareas/tareas_calc.js"></script>
+<script src="js/tareas/tareas.js"></script>
 
 <!-- Modal Cargar Trabajo -->
 <div id="modal-trabajo-overlay" style="display:none;position:fixed;top:0;left:0;width:100vw;height:100vh;background:rgba(0,0,0,0.6);z-index:9998" onclick="cerrarModalTrabajo()"></div>

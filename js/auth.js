@@ -103,6 +103,7 @@ async function headersClaude() {
 const SECCION_MODULO = {
   lotes:         'admin',
   lluvias:       'lluvias',
+  tareas:        'tareas',
   manga:         'ganaderia',
   pastoreos:     'ganaderia',
   'indices-repro': 'ganaderia',
@@ -196,12 +197,13 @@ async function _arrancarConSesion(ses, mensajeVencida) {
   }
 
   USUARIO = {
-    id:            ses.user_id,
-    usuario:       perm[0].usuario,
-    nombre:        perm[0].nombre,
-    modulos:       perm[0].modulos,
-    landing:       perm[0].landing,
-    campo_default: perm[0].campo_default,
+    id:               ses.user_id,
+    usuario:          perm[0].usuario,
+    nombre:           perm[0].nombre,
+    modulos:          perm[0].modulos,
+    landing:          perm[0].landing,
+    campo_default:    perm[0].campo_default,
+    secciones_tareas: perm[0].secciones_tareas || null,
   };
 
   _filtrarMenu();
