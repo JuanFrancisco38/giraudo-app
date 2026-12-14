@@ -32,6 +32,9 @@ let _mgRollosData    = [];    // filas de margen_rollos del ciclo/campaña actua
 let _mgCarneCache    = [];    // filas de margen_carne de todos los ciclos cargados
 let _mgContratosLotes = [];   // filas de alquiler_contrato_lotes
 let _mgPreciosCache  = [];    // filas de margen_precios (precios de referencia)
+let _mgFichaTodasLiq = [];   // todasLiquidaciones de la última ficha cargada
+let _mgFichaTablaPrecios = []; // tabla_precios de la última ficha cargada
+let _mgFichaBoletas  = [];   // boletas de la última ficha cargada
 
 // mgNombreCanonCampo está definida en margenes_calc.js (cargada antes)
 
@@ -803,9 +806,10 @@ function _mgCalcularLineasDeCiclo(ciclo, dc) {
     if (lineaImpl) lineas.push(lineaImpl);
   }
 
-  // Rollos y pastaje (C2-2) — mismos helpers que usa la ficha
+  // Rollos, pastaje y carne — mismos helpers que usa la ficha
   _mgAgregarLineasRollos(lineas, cicloParaCalc, campN, trabajosCiclo, dc);
   _mgAgregarLineasPastaje(lineas, cicloParaCalc, campN, dc);
+  _mgAgregarLineasCarne(lineas, cicloParaCalc, campN, dc);
 
   return { lineas, estado, kgCosecha, sinPrecioEstimado, ocupacion };
 }
@@ -829,9 +833,10 @@ async function mgCalcularCampania() {
     // IDs de ciclos que necesitan rollos (alfalfa/pastura)
     const ciclosAlfalfa = sinCalc.filter(c => mgEsAlfalfa(c.cultivo) || mgEsPasturaPermanente(c.cultivo));
     const cicloIdsAlfalfa = ciclosAlfalfa.map(c => `"${c.id}"`).join(',');
+    const cicloIdsGan = sinCalc.filter(c => c.hectareas_ganaderia || mgEsPasturaPermanente(c.cultivo)).map(c => `"${c.id}"`).join(',');
     const [todasLiquidaciones, todosPrecios, tarifas, tablaPrecios,
            alqContratos, alqCuotas, alqIndices, alqManuales, boletasRaw,
-           rollosRowsAll, contratosLotesRows] = await Promise.all([
+           rollosRowsAll, contratosLotesRows, carneRowsAll] = await Promise.all([
       _mgGet('liquidaciones_granos', '?order=fecha.asc'),
       _mgGet('margen_precios', '?order=campania.desc,producto.asc'),
       _mgGet('tarifas_trabajos', ''),
@@ -845,6 +850,9 @@ async function mgCalcularCampania() {
         ? _mgGet('margen_rollos', `?ciclo_id=in.(${cicloIdsAlfalfa})`)
         : Promise.resolve([]),
       _mgGet('alquiler_contrato_lotes', ''),
+      cicloIdsGan
+        ? _mgGet('margen_carne', `?ciclo_id=in.(${cicloIdsGan})`)
+        : Promise.resolve([]),
     ]);
     const boletas = (boletasRaw || []).filter(b => {
       try { return JSON.parse(b.observaciones || '{}').tipo_factura === 'recibida'; } catch(e) { return false; }
@@ -853,6 +861,7 @@ async function mgCalcularCampania() {
     const dc = { todasLiquidaciones, todosPrecios, tarifas, tablaPrecios,
                  alqContratos, alqCuotas, alqIndices, alqManuales, boletas,
                  rollosRows: rollosRowsAll || [],
+                 carne: carneRowsAll || [],
                  contratosLotesRows: contratosLotesRows || [] };
 
     let done = 0;
@@ -1641,11 +1650,13 @@ function _mgAgregarLineasPastaje(out, ciclo, campN, dc) {
 }
 
 // Agrega línea de ingreso de carne para el ciclo y campaña dados.
-// Fuente: _mgCarneCache (filas de margen_carne), _mgPreciosCache (producto='carne', tipo='referencia')
+// Fuente: dc.carne (si está disponible, para resumen/campaña) o _mgCarneCache global (ficha).
 function _mgAgregarLineasCarne(out, ciclo, campN, dc) {
-  const registros = (_mgCarneCache || []).filter(r => r.ciclo_id === ciclo.id);
+  const fuente = (dc && dc.carne) ? dc.carne : (_mgCarneCache || []);
+  const registros = fuente.filter(r => r.ciclo_id === ciclo.id);
   if (!registros.length) return;
-  const precioRow = (_mgPreciosCache || []).find(p =>
+  const fuentePrecios = (dc && dc.todosPrecios) ? dc.todosPrecios : (_mgPreciosCache || []);
+  const precioRow = fuentePrecios.find(p =>
     p.producto === 'carne' && p.tipo === 'referencia' &&
     mgNormalizarCampania(p.campania) === campN
   );
@@ -1661,18 +1672,47 @@ function _mgAgregarLineasCarne(out, ciclo, campN, dc) {
 // Funciones usadas por reporte_margenes.js para datos plurianuales del ciclo
 function _mgValsCampanias(ciclo) {
   if (!ciclo || !ciclo.plurianual) return [];
-  const cultNorm = mgNormalizarCultivo(ciclo.cultivo);
-  const camps = (_mgCampaniasFicha ? _mgCampaniasFicha(ciclo) : []);
+  const camps = _mgCampaniasFicha(ciclo);
+  // Construir dc desde los caches globales (ya cargados al abrir la ficha)
+  const dc = {
+    todasLiquidaciones: _mgFichaTodasLiq || [],
+    todosPrecios: _mgPreciosCache || [],
+    tarifas: _mgTarifasCache || [],
+    tablaPrecios: _mgFichaTablaPrecios || [],
+    alqContratos: _mgAlqContratosCache || [],
+    alqCuotas: _mgAlqCuotasCache || [],
+    alqIndices: _mgAlqIndicesCache || [],
+    alqManuales: _mgAlqManualesCache || [],
+    boletas: _mgFichaBoletas || [],
+    rollosRows: _mgRollosData || [],
+    carne: _mgCarneCache || [],
+    contratosLotesRows: _mgContratosLotes || [],
+  };
   return camps.map(campN => {
-    const v = _mgValoresCiclo ? _mgValoresCiclo(ciclo.id, campN) : null;
+    // Buscar margen guardado de esta campaña
+    const guardado = (_mgMargenesGuardados || []).find(m =>
+      m.ciclo_id === ciclo.id && mgNormalizarCampania(m.campania) === campN
+    );
+    if (guardado) {
+      return {
+        campania: campN,
+        ingresoArs: guardado.ingreso_ars,
+        costoArs:   guardado.costo_ars,
+        margenArs:  guardado.margen_ars,
+        aporteAgricola: null, aporteGanadero: null, aporteOtros: null,
+      };
+    }
+    // Calcular en vivo con la misma función que usa la ficha
+    const { lineas } = _mgComputarLineasFicha(ciclo, campN, dc);
+    const activas  = lineas.filter(l => !l.excluida && !l.tercero);
+    const conMonto = activas.filter(l => l.monto_ars != null);
+    const ingreso  = conMonto.filter(l => l.tipo === 'ingreso').reduce((s, l) => s + l.monto_ars, 0);
+    const costo    = conMonto.filter(l => l.tipo === 'costo').reduce((s, l) => s + l.monto_ars, 0);
+    const aportes  = mgAportesMargen(activas);
     return {
       campania: campN,
-      ingresoArs:     v ? (v.ingreso || 0) : null,
-      costoArs:       v ? (v.costo || 0)   : null,
-      margenArs:      v ? (v.margen || 0)  : null,
-      aporteAgricola: v && v.aportes ? v.aportes.agricola : null,
-      aporteGanadero: v && v.aportes ? v.aportes.ganadero : null,
-      aporteOtros:    v && v.aportes ? v.aportes.otros    : null,
+      ingresoArs: ingreso, costoArs: costo, margenArs: ingreso - costo,
+      aporteAgricola: aportes.agricola, aporteGanadero: aportes.ganadero, aporteOtros: aportes.otros,
     };
   });
 }
@@ -1701,9 +1741,19 @@ function _mgImplantacionResumen(ciclo) {
   const campImpl = ciclo.campania_implantacion;
   const vidaUtil = ciclo.vida_util_campanias;
   if (!vidaUtil) return null;
-  const costoImpl = ciclo.implantacion_manual_ars || 0;
-  if (!costoImpl) return null;
-  return { totalArs: costoImpl, vidaUtil, cuotaArs: costoImpl / vidaUtil };
+  const cultNorm = mgNormalizarCultivo(ciclo.cultivo);
+  const todosLoteTrabj = (_mgTrabajos || []).filter(t =>
+    t.lote_id === ciclo.lote_id && mgNormalizarCultivo(t.cultivo) === cultNorm
+  );
+  const trabajosImpl = campImpl ? mgTrabajosImplantacion(todosLoteTrabj, campImpl) : [];
+  const costoImpl = mgCostoTotalImplantacion(trabajosImpl, _mgTarifasCache || [], ciclo.hectareas || 1, _mgTcUsd);
+  const costoManual = ciclo.implantacion_manual_ars || 0;
+  const totalArs = (costoImpl.costoTotal || 0) + costoManual;
+  if (!totalArs) return null;
+  return {
+    totalArs, vidaUtil, cuotaArs: totalArs / vidaUtil,
+    nTrabajos: trabajosImpl.length, costoManual,
+  };
 }
 
 // ── Tab Margen bruto ──────────────────────────────────────────────────────────
@@ -1846,6 +1896,9 @@ async function _mgRenderTabMargen(cont, ciclo, lote, headerHtml) {
   _mgCarneCache        = carneRows || [];
   _mgContratosLotes    = contratosLotesRows || [];
   _mgPreciosCache      = todosPrecios || [];
+  _mgFichaTodasLiq     = todasLiquidaciones || [];
+  _mgFichaTablaPrecios = tablaPrecios || [];
+  _mgFichaBoletas      = boletas;
 
   _mgMargenData = margenRows[0] || null;
   let lineasGuardadas = [];
@@ -1857,7 +1910,8 @@ async function _mgRenderTabMargen(cont, ciclo, lote, headerHtml) {
 
   const dc = { todasLiquidaciones, todosPrecios, tarifas, tablaPrecios,
                alqContratos, alqCuotas, alqIndices, alqManuales, boletas,
-               rollosRows, contratosLotesRows };
+               rollosRows, carne: carneRows || [],
+               contratosLotesRows };
   const { lineas: lineasCalc, estado, kgCosecha, sinPrecioEstimado } =
     _mgComputarLineasFicha(ciclo, campSel, dc);
 
@@ -2690,13 +2744,17 @@ async function mgRecalcularMargen() {
   _mgCarneCache        = carneRows2 || [];
   _mgContratosLotes    = contratosLotesRows2 || [];
   _mgPreciosCache      = todosPrecios || [];
-  _mgTarifasCache = tarifas || [];
+  _mgTarifasCache      = tarifas || [];
+  _mgFichaTodasLiq     = todasLiquidaciones || [];
+  _mgFichaTablaPrecios = tablaPrecios2 || [];
+  _mgFichaBoletas      = boletas2;
 
   const campSel = campSel2;
   const dc = { todasLiquidaciones, todosPrecios, tarifas, tablaPrecios: tablaPrecios2,
                alqContratos: alqContratos2, alqCuotas: alqCuotas2,
                alqIndices: alqIndices2, alqManuales: alqManuales2, boletas: boletas2,
-               rollosRows: rollosRows2, contratosLotesRows: contratosLotesRows2 };
+               rollosRows: rollosRows2, carne: carneRows2 || [],
+               contratosLotesRows: contratosLotesRows2 };
   const { lineas: lineasCalc, estado, kgCosecha, sinPrecioEstimado } =
     _mgComputarLineasFicha(ciclo, campSel, dc);
 

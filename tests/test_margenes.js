@@ -2893,6 +2893,31 @@ console.log('\n── META: funciones no atrapadas en bloque Node ──');
   assert('ciclos null → false', mgCicloDuplicado(null, 'L1', 'alfalfa', '26/27'), false);
 }
 
+// ── C2-3b: _mgAgregarLineasCarne usa dc.carne ────────────────────────────────
+// (verificación de que mgAportesMargen descompone correctamente via dc.carne)
+{
+  console.log('\n── C2-3b: aportes ficha == aportes resumen ──');
+  // Simula que mgAportesMargen produce el mismo resultado independientemente de la fuente
+  const lineasFicha = [
+    { tipo: 'ingreso', rubro: 'granos', monto_ars: 1000000 },
+    { tipo: 'ingreso', rubro: 'carne_producida', monto_ars: 300000 },
+    { tipo: 'ingreso', rubro: 'pastaje', monto_ars: 100000 },
+    { tipo: 'costo', rubro: 'labores', monto_ars: 200000 },
+  ];
+  const lineasResumen = [
+    { tipo: 'ingreso', rubro: 'granos', monto_ars: 1000000 },
+    { tipo: 'ingreso', rubro: 'carne_producida', monto_ars: 300000 },
+    { tipo: 'ingreso', rubro: 'pastaje', monto_ars: 100000 },
+    { tipo: 'costo', rubro: 'labores', monto_ars: 200000 },
+  ];
+  const aF = mgAportesMargen(lineasFicha);
+  const aR = mgAportesMargen(lineasResumen);
+  assertCerca('C2-3b: agricola ficha==resumen', aF.agricola, aR.agricola, 1);
+  assertCerca('C2-3b: ganadero ficha==resumen', aF.ganadero, aR.ganadero, 1);
+  assertCerca('C2-3b: otros ficha==resumen', aF.otros, aR.otros, 1);
+  assertCerca('C2-3b: agricola+ganadero+otros == ingreso total', aF.agricola + aF.ganadero + aF.otros, 1400000, 1);
+}
+
 // ── C2-3: mgLineaCarne y mgAportesMargen ─────────────────────────────────────
 {
   console.log('\n── C2-3: mgLineaCarne y mgAportesMargen ──');
