@@ -2832,7 +2832,9 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
         .tar-tab-activa .tar-tab-cnt { background:rgba(255,255,255,0.3); }
         .tar-tab:not(.tar-tab-activa) .tar-tab-cnt { background:var(--tar-sep); color:var(--tar-txt-sec); }
         /* Vista pendientes/realizadas */
-        .tar-vista-row { display:flex; padding:0 16px 8px; }
+        .tar-vista-row { display:flex; padding:0 16px 8px; align-items:center; justify-content:space-between; gap:8px; }
+        .tar-chip-mias { background:#fff; border:1px solid var(--tar-borde); border-radius:20px; padding:8px 14px; font-size:13px; font-weight:500; cursor:pointer; min-height:40px; color:var(--tar-txt-sec); flex-shrink:0; }
+        .tar-chip-mias-activo { background:var(--tar-acento); color:#fff; border-color:var(--tar-acento); font-weight:600; }
         .tar-vista-seg { display:flex; background:var(--tar-sep); border-radius:10px; overflow:hidden; }
         .tar-vista-btn { flex:1; border:none; background:transparent; padding:9px 20px; font-size:14px; font-weight:500; cursor:pointer; color:var(--tar-txt-sec); min-height:44px; }
         .tar-vista-activa { background:#fff; color:var(--tar-txt); font-weight:600; border-radius:8px; margin:3px; }
@@ -2963,6 +2965,7 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
               <button class="tar-vista-btn tar-vista-activa" data-vista="pendientes" onclick="tarCambiarVista('pendientes')">Pendientes</button>
               <button class="tar-vista-btn" data-vista="realizadas" onclick="tarCambiarVista('realizadas')">Realizadas</button>
             </div>
+            <button id="tar-btn-mias" class="tar-chip-mias" onclick="tarToggleMias()">👤 Mías</button>
           </div>
 
           <div class="tar-lista" id="tar-lista"></div>

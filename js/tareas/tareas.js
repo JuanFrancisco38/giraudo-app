@@ -1,17 +1,38 @@
-// tareas.js — Módulo Tareas (T1b)
+// tareas.js — Módulo Tareas (T3)
 'use strict';
 
 // ── Estado ────────────────────────────────────────────────────────────────────
-let _tarTodas       = [];
+let _tarTodas         = [];
 let _tarSeccionActiva = 'todas';
 let _tarVistaActiva   = 'pendientes';
+let _tarFiltraMias    = false;
 let _tarSelId         = null;
 let _tarUltimaSeccion = 'mantenimiento';
 let _tarLugaresUsados = [];
 
+// ── Secciones visibles para el usuario actual ─────────────────────────────────
+function _tarSeccionesVisibles() {
+  return tareaSeccionesVisibles(USUARIO?.secciones_tareas || null, esAdmin());
+}
+
+// Solo las tareas de secciones que el usuario puede ver
+function _tarTareasVisibles() {
+  const ids = new Set(_tarSeccionesVisibles().map(s => s.id));
+  return _tarTodas.filter(t => ids.has(t.seccion));
+}
+
 // ── Cargar ────────────────────────────────────────────────────────────────────
 async function cargarTareas() {
-  const data = await sb('GET', 'tareas', '', '?select=*,tarea_pasos(*),tarea_compras(*)&order=created_at.desc');
+  let qs = '?select=*,tarea_pasos(*),tarea_compras(*)&order=created_at.desc';
+  // Para no admin, filtrar en el servidor sólo las secciones visibles
+  if (!esAdmin()) {
+    const secs = _tarSeccionesVisibles();
+    if (secs.length) {
+      const ids = secs.map(s => s.id).join(',');
+      qs += `&seccion=in.(${ids})`;
+    }
+  }
+  const data = await sb('GET', 'tareas', '', qs);
   _tarTodas = data || [];
   _tarActualizarLugares();
   _tarAjustarLayout();
@@ -38,12 +59,15 @@ function _tarRenderLista() {
   _tarRenderContadorCompras();
 
   const hoy = hoyISO();
-  let lista = _tarTodas;
+  const seccionesIds = new Set(_tarSeccionesVisibles().map(s => s.id));
+  let lista = _tarTodas.filter(t => seccionesIds.has(t.seccion));
 
+  // Filtrar por sección activa
   if (_tarSeccionActiva !== 'todas') {
     lista = lista.filter(t => t.seccion === _tarSeccionActiva);
   }
 
+  // Filtrar por estado
   if (_tarVistaActiva === 'pendientes') {
     lista = lista.filter(t => t.estado === 'pendiente');
     lista = tareasOrdenar(lista, hoy);
@@ -52,13 +76,18 @@ function _tarRenderLista() {
     lista = tareasOrdenarRealizadas(lista);
   }
 
+  // Filtro "Mías"
+  if (_tarFiltraMias) {
+    lista = lista.filter(t => t.asignado_a === USUARIO?.usuario);
+  }
+
   const cont = document.getElementById('tar-lista');
   if (!cont) return;
 
   if (!lista.length) {
     cont.innerHTML = `<div class="tar-empty">
       <div style="font-size:40px;margin-bottom:12px">${_tarVistaActiva === 'pendientes' ? '✅' : '📋'}</div>
-      <p>${_tarVistaActiva === 'pendientes' ? 'No hay tareas pendientes' : 'No hay tareas realizadas'}</p>
+      <p>${_tarFiltraMias ? 'No tenés tareas asignadas' : (_tarVistaActiva === 'pendientes' ? 'No hay tareas pendientes' : 'No hay tareas realizadas')}</p>
     </div>`;
     return;
   }
@@ -102,13 +131,15 @@ function _tarHtmlCard(t, hoy) {
 function _tarRenderTabs() {
   const cont = document.getElementById('tar-tabs');
   if (!cont) return;
-  const pendientes = _tarTodas.filter(t => t.estado === 'pendiente');
+  const seccionesVisibles = _tarSeccionesVisibles();
+  const seccionesIds = new Set(seccionesVisibles.map(s => s.id));
+  const pendientes = _tarTodas.filter(t => t.estado === 'pendiente' && seccionesIds.has(t.seccion));
   const counts = { todas: pendientes.length };
-  TAREAS_SECCIONES.forEach(s => {
+  seccionesVisibles.forEach(s => {
     counts[s.id] = pendientes.filter(t => t.seccion === s.id).length;
   });
 
-  const tabs = [{ id: 'todas', label: 'Todas' }, ...TAREAS_SECCIONES.map(s => ({ id: s.id, label: s.label }))];
+  const tabs = [{ id: 'todas', label: 'Todas' }, ...seccionesVisibles.map(s => ({ id: s.id, label: s.label }))];
   cont.innerHTML = tabs.map(tab => {
     const activa = tab.id === _tarSeccionActiva;
     const n = counts[tab.id] ?? 0;
@@ -121,8 +152,9 @@ function _tarRenderTabs() {
 function _tarRenderContadorCompras() {
   const btn = document.getElementById('tar-btn-compras');
   if (!btn) return;
+  const seccionesIds = new Set(_tarSeccionesVisibles().map(s => s.id));
   const total = _tarTodas
-    .filter(t => t.estado === 'pendiente')
+    .filter(t => t.estado === 'pendiente' && seccionesIds.has(t.seccion))
     .reduce((s, t) => s + (t.tarea_compras || []).filter(c => !c.comprado).length, 0);
   btn.textContent = `🛒 Lista de compras${total ? ' · ' + total : ''}`;
 }
@@ -139,6 +171,13 @@ function tarCambiarVista(vista) {
   document.querySelectorAll('.tar-vista-btn').forEach(b => {
     b.classList.toggle('tar-vista-activa', b.dataset.vista === vista);
   });
+  _tarRenderLista();
+}
+
+function tarToggleMias() {
+  _tarFiltraMias = !_tarFiltraMias;
+  const btn = document.getElementById('tar-btn-mias');
+  if (btn) btn.classList.toggle('tar-chip-mias-activo', _tarFiltraMias);
   _tarRenderLista();
 }
 
@@ -187,7 +226,14 @@ function _tarRenderFormNueva() {
   const cont = document.getElementById('tar-form-nueva');
   if (!cont) return;
 
-  const secDefault = _tarSeccionActiva !== 'todas' ? _tarSeccionActiva : _tarUltimaSeccion;
+  const seccionesVisibles = _tarSeccionesVisibles();
+  // Sección preseleccionada: la activa si es visible, si no la última visible, si no la primera
+  let secDefault = seccionesVisibles[0]?.id || 'mantenimiento';
+  if (_tarSeccionActiva !== 'todas' && seccionesVisibles.some(s => s.id === _tarSeccionActiva)) {
+    secDefault = _tarSeccionActiva;
+  } else if (seccionesVisibles.some(s => s.id === _tarUltimaSeccion)) {
+    secDefault = _tarUltimaSeccion;
+  }
 
   cont.innerHTML = `
     <div class="tar-form-header">
@@ -204,7 +250,7 @@ function _tarRenderFormNueva() {
       <div class="tar-form-grupo">
         <label class="tar-form-label">Sección</label>
         <div class="tar-chips-sec">
-          ${TAREAS_SECCIONES.map(s => `
+          ${seccionesVisibles.map(s => `
             <button type="button" class="tar-chip-sec${s.id === secDefault ? ' tar-chip-sec-sel' : ''}"
               data-sec="${s.id}" onclick="tarToggleSecNueva('${s.id}')">
               ${s.emoji} ${_esc(s.label)}
@@ -289,12 +335,11 @@ async function tarCrearTarea() {
   const titulo = (document.getElementById('tar-nv-titulo')?.value || '').trim();
   if (!titulo) { toast('El título es obligatorio', 'var(--tierra)'); return; }
 
-  // Deshabilitar botón para evitar duplicados
   const btnCrear = document.getElementById('tar-btn-crear');
   if (btnCrear) { btnCrear.disabled = true; btnCrear.textContent = 'Creando…'; }
 
   const secBtn = document.querySelector('.tar-chip-sec-sel');
-  const seccion = secBtn?.dataset?.sec || 'mantenimiento';
+  const seccion = secBtn?.dataset?.sec || _tarSeccionesVisibles()[0]?.id || 'mantenimiento';
   const fecha_limite = _tarFechaDeChips() || null;
   const personaBtn = document.querySelector('.tar-chip-persona-sel');
   const asignado_a = personaBtn?.dataset?.usr || null;
@@ -310,7 +355,6 @@ async function tarCrearTarea() {
     estado: 'pendiente',
   };
 
-  // Usar return=representation para obtener el id directamente del POST
   const res = await _sbW('POST', 'tareas', payload, '?select=id', 'Crear tarea');
   if (!res) {
     toast('No se pudo crear la tarea, probá de nuevo', 'var(--rojo)');
@@ -321,14 +365,11 @@ async function tarCrearTarea() {
   tarCerrarNueva();
   await cargarTareas();
 
-  // Usar el id que devolvió el POST (return=representation)
   const nuevaId = Array.isArray(res) ? res[0]?.id : res?.id;
   if (nuevaId) tarSeleccionar(nuevaId);
 }
 
 // ── Detalle de tarjeta ────────────────────────────────────────────────────────
-
-// Guarda los valores de los campos de texto del detalle antes de re-renderizar
 function _tarGuardarInputsDetalle() {
   return {
     paso: document.getElementById('tar-add-paso')?.value || '',
@@ -345,7 +386,6 @@ function _tarRestaurarInputsDetalle(vals) {
   const item = document.getElementById('tar-add-item');
   if (item && vals.item) {
     item.value = vals.item;
-    // Mostrar extras si había texto
     const extra = document.getElementById('tar-compra-extra');
     if (extra && vals.item.trim()) extra.style.display = 'flex';
   }
@@ -359,7 +399,6 @@ function _tarRenderDetalle(t, optsExtra) {
   const cont = document.getElementById('tar-detalle-cont');
   if (!cont) return;
 
-  // Preservar lo escrito en los campos de texto antes de reemplazar el DOM
   const savedInputs = optsExtra?.preserveInputs ? _tarGuardarInputsDetalle() : null;
 
   const hoy = hoyISO();
@@ -461,7 +500,6 @@ function _tarRenderDetalle(t, optsExtra) {
     });
   }
 
-  // Restaurar lo que estaba escrito
   if (savedInputs) _tarRestaurarInputsDetalle(savedInputs);
 }
 
@@ -516,7 +554,7 @@ async function tarAgregarPaso() {
   const t = _tarTodas.find(x => x.id === _tarSelId);
   const orden = (t?.tarea_pasos?.length || 0);
   const payload = { tarea_id: _tarSelId, texto, orden, creado_por: USUARIO?.usuario || null };
-  if (inp) inp.value = '';  // Limpiar antes del fetch para UX fluida
+  if (inp) inp.value = '';
   const res = await _sbW('POST', 'tarea_pasos', payload, '', 'Agregar paso');
   if (!res) { toast('No se pudo agregar el paso', 'var(--rojo)'); return; }
   await cargarTareas();
@@ -535,7 +573,7 @@ async function tarTogglePaso(pasoId, checked) {
   paso.hecho_at = checked ? new Date().toISOString() : null;
   paso.hecho_por = checked ? (USUARIO?.usuario || null) : null;
   _tarRenderDetalle(t, { preserveInputs: true });
-  _tarRenderLista(); // actualizar contadores en lista
+  _tarRenderLista();
 
   const payload = {
     hecho: checked,
@@ -570,7 +608,6 @@ async function tarAgregarCompra() {
   const orden = (t?.tarea_compras?.length || 0);
   const payload = { tarea_id: _tarSelId, item, cantidad, lugar_compra: lugar, orden, creado_por: USUARIO?.usuario || null };
 
-  // Limpiar campos antes del fetch
   const inp = document.getElementById('tar-add-item');
   if (inp) inp.value = '';
   const extra = document.getElementById('tar-compra-extra');
@@ -594,7 +631,7 @@ async function tarToggleCompra(compraId, checked) {
   const prev = compra.comprado;
   compra.comprado = checked;
   _tarRenderDetalle(t, { preserveInputs: true });
-  _tarRenderLista(); // actualizar contador del carrito
+  _tarRenderLista();
 
   const payload = {
     comprado: checked,
@@ -679,12 +716,7 @@ function _tarAjustarLayout() {
 }
 window.addEventListener('resize', _tarAjustarLayout);
 
-// stub T2 — se implementa en T2
-function tarAbrirCompras() {
-  toast('Lista de compras: próximamente en T2', 'var(--tierra)');
-}
-
-// ── Recarga al volver a la pestaña (T3, hook básico) ─────────────────────────
+// ── Recarga al volver a la pestaña ────────────────────────────────────────────
 document.addEventListener('visibilitychange', () => {
   if (!document.hidden && document.getElementById('section-tareas')?.classList?.contains('active')) {
     cargarTareas();

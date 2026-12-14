@@ -98,9 +98,12 @@ function comprasTextoWhatsApp(grupos, fechaTxt) {
   return txt.trim();
 }
 
-function tareaSeccionesVisibles(secciones_tareas) {
-  if (!secciones_tareas || !secciones_tareas.length) return TAREAS_SECCIONES;
-  return TAREAS_SECCIONES.filter(s => secciones_tareas.includes(s.id));
+function tareaSeccionesVisibles(secciones_tareas, esAdminBool) {
+  if (esAdminBool) return TAREAS_SECCIONES;
+  // No admin: nunca ve 'administracion'
+  const base = TAREAS_SECCIONES.filter(s => s.id !== 'administracion');
+  if (!secciones_tareas || !secciones_tareas.length) return base;
+  return base.filter(s => secciones_tareas.includes(s.id));
 }
 
 function hoyISO() {

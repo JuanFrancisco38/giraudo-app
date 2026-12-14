@@ -121,11 +121,19 @@ ok('fechaLabel: futura con fecha específica', () => {
   ok('whatsapp: contiene nombre de tarjeta', () => txt.includes('Bebedero'));
 }
 
-// tareaSeccionesVisibles
-ok('secciones: null → todas', () => tareaSeccionesVisibles(null).length === 5);
-ok('secciones: filtro 1', () => {
-  const v = tareaSeccionesVisibles(['mantenimiento']);
-  return v.length === 1 && v[0].id === 'mantenimiento';
+// tareaSeccionesVisibles (firma: secciones_tareas, esAdminBool)
+ok('secciones: admin null → 5 (ve administracion)', () => tareaSeccionesVisibles(null, true).length === 5);
+ok('secciones: no admin null → 4 sin administracion', () => {
+  const v = tareaSeccionesVisibles(null, false);
+  return v.length === 4 && !v.some(s => s.id === 'administracion');
+});
+ok('secciones: no admin [ganaderia] → solo ganaderia', () => {
+  const v = tareaSeccionesVisibles(['ganaderia'], false);
+  return v.length === 1 && v[0].id === 'ganaderia';
+});
+ok('secciones: no admin [administracion,campo] → solo campo (administracion bloqueada)', () => {
+  const v = tareaSeccionesVisibles(['administracion', 'campo'], false);
+  return v.length === 1 && v[0].id === 'campo';
 });
 
 // tarPersonaNombre

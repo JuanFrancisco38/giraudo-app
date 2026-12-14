@@ -23,7 +23,7 @@ function _tcRender() {
   const cont = document.getElementById('tc-cont');
   if (!cont) return;
 
-  const grupos = comprasAgrupar(_tarTodas);
+  const grupos = comprasAgrupar(_tarTareasVisibles());
   const totalItems = grupos.reduce((s, g) => s + g.items.length, 0);
 
   if (!totalItems) {
@@ -120,7 +120,7 @@ async function tcToggleItem(compraId, checked) {
 
 // ── Mandar por WhatsApp ───────────────────────────────────────────────────────
 function tcMandarWhatsApp() {
-  const grupos = comprasAgrupar(_tarTodas);
+  const grupos = comprasAgrupar(_tarTareasVisibles());
   if (!grupos.length) return;
   const hoy = new Date();
   const fechaTxt = `${String(hoy.getDate()).padStart(2,'0')}/${String(hoy.getMonth()+1).padStart(2,'0')}/${hoy.getFullYear()}`;
@@ -131,7 +131,7 @@ function tcMandarWhatsApp() {
 
 // ── Copiar al portapapeles ────────────────────────────────────────────────────
 async function tcCopiar() {
-  const grupos = comprasAgrupar(_tarTodas);
+  const grupos = comprasAgrupar(_tarTareasVisibles());
   if (!grupos.length) return;
   const hoy = new Date();
   const fechaTxt = `${String(hoy.getDate()).padStart(2,'0')}/${String(hoy.getMonth()+1).padStart(2,'0')}/${hoy.getFullYear()}`;
@@ -150,16 +150,20 @@ async function tcAnotarItem() {
   const item = (inp?.value || '').trim();
   if (!item) return;
 
-  // Buscar tarjeta "Compras varias" en sección compras, estado pendiente
-  let tarjeta = _tarTodas.find(t =>
-    t.seccion === 'compras' && t.titulo === 'Compras varias' && t.estado === 'pendiente'
+  // Elegir sección para "Compras varias": compras si visible, si no la primera visible
+  const secsVis = _tarSeccionesVisibles();
+  const secParaCompras = secsVis.find(s => s.id === 'compras')?.id || secsVis[0]?.id || 'compras';
+
+  // Buscar tarjeta "Compras varias" entre las tareas visibles, estado pendiente
+  let tarjeta = _tarTareasVisibles().find(t =>
+    t.seccion === secParaCompras && t.titulo === 'Compras varias' && t.estado === 'pendiente'
   );
 
   if (!tarjeta) {
     // Crear la tarjeta
     const res = await _sbW('POST', 'tareas', {
       titulo: 'Compras varias',
-      seccion: 'compras',
+      seccion: secParaCompras,
       prioridad: 'normal',
       estado: 'pendiente',
       creado_por: USUARIO?.usuario || null,
