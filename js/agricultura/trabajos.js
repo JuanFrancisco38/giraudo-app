@@ -1517,6 +1517,111 @@ function _saveColConfig(cols) {
 
 let _trabColsActivas = _loadColConfig();
 
+// Estado de orden: NO persiste en localStorage (siempre vuelve a fecha desc al recargar)
+let _trabOrden = { key: 'fecha', dir: 'desc' };
+
+// Extrae el valor comparable de un trabajo para una columna dada
+function _trabValorOrden(t, key) {
+  const tl = t.tipo_labor || '';
+  const tha = t.tarifa_ha
+    || (tarifasTrabajos || []).find(r => normTipoTrab(r.tipo) === normTipoTrab(tl))?.tarifa_ha
+    || 0;
+  switch (key) {
+    case 'fecha':          return t.fecha || null;
+    case 'campania':       return t.campania || null;
+    case 'tipo_labor':     return TIPO_LABEL_TRAB[tl] || tl || null;
+    case 'campo':          return t.lotes?.campo || null;
+    case 'lote':           return t.lotes?.lote || null;
+    case 'cultivo':        return t.cultivo || null;
+    case 'propietario':    return t.lotes?.partes?.nombre || null;
+    case 'contratista':    return t.trabajo_contratista?.[0]?.partes?.nombre || null;
+    case 'operario':       return t.trabajo_maquinaria?.[0]?.empleados?.nombre || null;
+    case 'insumos':        return (t.trabajo_insumos || []).map(i => i.insumo || '').join(', ') || null;
+    case 'hectareas':      return t.hectareas != null ? Number(t.hectareas) : null;
+    case 'cantidad_rollos':return t.cantidad_rollos != null ? Number(t.cantidad_rollos) : null;
+    case 'rendimiento':    return t.rendimiento != null ? Number(t.rendimiento) : null;
+    case 'rendimiento_ha': return (t.rendimiento && t.hectareas) ? t.rendimiento / t.hectareas : null;
+    case 'tarifa_ha': {
+      const esPorRolloOrd = MTR_TIPOS_POR_ROLLO.has(tl);
+      return tha || null;
+    }
+    case 'tarifa_total': {
+      const esPorRolloOrd2 = MTR_TIPOS_POR_ROLLO.has(tl);
+      const baseOrd = esPorRolloOrd2 ? (t.cantidad_rollos || 0) : (t.hectareas || 0);
+      return tha && baseOrd ? Math.round(tha * baseOrd) : null;
+    }
+    case 'costo_ha': {
+      const ins = t.trabajo_insumos || [];
+      const cosIns = ins.reduce((s, i) => s + (i.costo_total || 0), 0);
+      const contC = t.trabajo_contratista?.[0]?.costo || 0;
+      const esPorRolloC2 = MTR_TIPOS_POR_ROLLO.has(tl);
+      const baseC2 = esPorRolloC2 ? (t.cantidad_rollos || 0) : (t.hectareas || 0);
+      const tar = contC || (tha && baseC2 ? tha * baseC2 : 0);
+      const tot = cosIns + tar;
+      return tot && t.hectareas ? tot / t.hectareas : null;
+    }
+    case 'total': {
+      const ins2 = t.trabajo_insumos || [];
+      const cosIns2 = ins2.reduce((s, i) => s + (i.costo_total || 0), 0);
+      const contC2 = t.trabajo_contratista?.[0]?.costo || 0;
+      const esPorRolloT2 = MTR_TIPOS_POR_ROLLO.has(tl);
+      const baseT2 = esPorRolloT2 ? (t.cantidad_rollos || 0) : (t.hectareas || 0);
+      const tar2 = contC2 || (tha && baseT2 ? tha * baseT2 : 0);
+      return cosIns2 + tar2 || null;
+    }
+    case 'dosis_ha':    return (t.trabajo_insumos || [])[0]?.dosis_ha || null;
+    case 'dosis_total': return (t.trabajo_insumos || [])[0]?.cantidad || null;
+    case 'porcentaje':  return t.porcentaje != null ? Number(t.porcentaje) : null;
+    default:            return null;
+  }
+}
+
+// Columnas numéricas (comparar como número)
+const _TRAB_COLS_NUM = new Set([
+  'hectareas','cantidad_rollos','rendimiento','rendimiento_ha',
+  'tarifa_ha','tarifa_total','costo_ha','total','dosis_ha','dosis_total','porcentaje'
+]);
+
+// Función pura de comparación para ordenar trabajos
+// Desempate estable: fecha desc, luego created_at/id desc
+function _trabComparar(a, b, key, dir) {
+  const va = _trabValorOrden(a, key);
+  const vb = _trabValorOrden(b, key);
+  // Nulos siempre al final (en ambos sentidos)
+  if (va == null && vb == null) return _trabDesempate(a, b);
+  if (va == null) return 1;
+  if (vb == null) return -1;
+  let cmp;
+  if (_TRAB_COLS_NUM.has(key)) {
+    cmp = va - vb;
+  } else {
+    cmp = String(va).localeCompare(String(vb), 'es', { numeric: true, sensitivity: 'base' });
+  }
+  if (cmp !== 0) return dir === 'asc' ? cmp : -cmp;
+  return _trabDesempate(a, b);
+}
+
+function _trabDesempate(a, b) {
+  // fecha desc
+  const fd = (b.fecha || '').localeCompare(a.fecha || '');
+  if (fd !== 0) return fd;
+  // created_at desc (si existe), si no id desc
+  const ca = b.created_at || b.id || '';
+  const cb = a.created_at || a.id || '';
+  return String(ca).localeCompare(String(cb));
+}
+
+function _trabOrdenar(key) {
+  if (_trabOrden.key === key) {
+    _trabOrden.dir = _trabOrden.dir === 'asc' ? 'desc' : 'asc';
+  } else {
+    // Al cambiar de columna: fecha empieza desc, resto asc
+    _trabOrden = { key, dir: key === 'fecha' ? 'desc' : 'asc' };
+  }
+  trabajosPagina = 1;
+  renderTrabajos();
+}
+
 function toggleColPicker() {
   const panel = document.getElementById('col-picker-panel');
   if (!panel) return;
@@ -1613,7 +1718,7 @@ async function resolverParteId(nombre) {
 
 async function cargarTrabajos() {
   const [rows] = await Promise.all([
-    sb('GET', 'trabajos', '', '?select=id,fecha,tipo_labor,hectareas,tarifa_ha,cultivo,campania,cantidad_rollos,rendimiento,origen_id,trabajo_origen_id,lotes(campo,lote,partes(nombre)),trabajo_insumos(*),trabajo_contratista(costo,partes(nombre)),trabajo_maquinaria(tarifa_gasoil,cobro_total_pesos,maquinaria(nombre),empleados(nombre))&order=fecha.desc'),
+    sb('GET', 'trabajos', '', '?select=id,fecha,created_at,tipo_labor,hectareas,tarifa_ha,cultivo,campania,cantidad_rollos,rendimiento,origen_id,trabajo_origen_id,lotes(campo,lote,partes(nombre)),trabajo_insumos(*),trabajo_contratista(costo,partes(nombre)),trabajo_maquinaria(tarifa_gasoil,cobro_total_pesos,maquinaria(nombre),empleados(nombre))&order=fecha.desc,id.desc'),
     cargarDatosCostosInsumos()
   ]);
   trabajosTodos = rows || [];
@@ -1754,10 +1859,13 @@ function _buildTrabHead(cols, filterOptions) {
     return `<th colspan="${g.count}" style="background:${cfg.color};color:${cfg.text};font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.5px;padding:5px 8px;text-align:center;border-right:2px solid rgba(255,255,255,.3)">${g.name || ''}</th>`;
   }).join('') + `<th style="background:#222;padding:5px 4px"></th>`;
 
-  // Fila 2: labels + filtro (select o text) en cada columna
+  // Fila 2: labels clickeables (orden) + filtro en cada columna
   const row2 = cols.map(k => {
     const col = TRAB_COLS_ALL.find(c => c.key === k);
     const lbl = col?.label || k;
+    const isActive = _trabOrden.key === k;
+    const indic = isActive ? ((_trabOrden.dir === 'asc') ? ' ▲' : ' ▼') : '';
+    const lblStyle = `font-size:11px;font-weight:700;color:var(--texto-principal);margin-bottom:3px;cursor:pointer;user-select:none;${isActive ? 'text-decoration:underline dotted' : ''}`;
     let filtro;
     if (col?.filterType === 'select') {
       const opts = (filterOptions?.[k] || []);
@@ -1767,7 +1875,7 @@ function _buildTrabHead(cols, filterOptions) {
       filtro = `<input type="text" data-col-filter="${k}" placeholder="Filtrar…" oninput="filtrarTrabajosReset()" style="width:80px;max-width:100%;border:1px solid var(--gris-borde);border-radius:4px;padding:2px 4px;font-size:10px;font-weight:400">`;
     }
     return `<th style="white-space:nowrap;padding:4px 6px;vertical-align:bottom">
-      <div style="font-size:11px;font-weight:700;color:var(--texto-principal);margin-bottom:3px">${lbl}</div>
+      <div style="${lblStyle}" onclick="_trabOrdenar('${k}')">${lbl}${indic}</div>
       ${filtro}
     </th>`;
   }).join('') + `<th style="padding:4px 6px"></th>`;
@@ -1855,6 +1963,9 @@ function renderTrabajos() {
     }
     return true;
   });
+
+  // Ordenar antes de paginar
+  rows.sort((a, b) => _trabComparar(a, b, _trabOrden.key, _trabOrden.dir));
 
   const pag = document.getElementById('trab-paginador');
   if (!rows.length) {

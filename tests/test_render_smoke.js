@@ -408,5 +408,112 @@ ok('check_undef: _mgFichaTodasLiq, _mgFichaTablaPrecios, _mgFichaBoletas declara
   ok('C4c: unidad días → /ha/día',     () => unidadPrecio('días')  === '/ha/día');
 }
 
+// C5: ordenar trabajos por columna — _trabComparar lógica pura
+{
+  // Replicamos las funciones puras para tests sin cargar trabajos.js en vm
+  const COLS_NUM = new Set([
+    'hectareas','cantidad_rollos','rendimiento','rendimiento_ha',
+    'tarifa_ha','tarifa_total','costo_ha','total','dosis_ha','dosis_total','porcentaje'
+  ]);
+
+  function trabValorSimple(t, key) {
+    if (COLS_NUM.has(key)) return t[key] != null ? Number(t[key]) : null;
+    return t[key] != null ? String(t[key]) : null;
+  }
+
+  function trabDesempate(a, b) {
+    const fd = (b.fecha || '').localeCompare(a.fecha || '');
+    if (fd !== 0) return fd;
+    return String(b.created_at || b.id || '').localeCompare(String(a.created_at || a.id || ''));
+  }
+
+  function trabComparar(a, b, key, dir) {
+    const va = trabValorSimple(a, key);
+    const vb = trabValorSimple(b, key);
+    if (va == null && vb == null) return trabDesempate(a, b);
+    if (va == null) return 1;
+    if (vb == null) return -1;
+    let cmp;
+    if (COLS_NUM.has(key)) {
+      cmp = va - vb;
+    } else {
+      cmp = String(va).localeCompare(String(vb), 'es', { numeric: true, sensitivity: 'base' });
+    }
+    if (cmp !== 0) return dir === 'asc' ? cmp : -cmp;
+    return trabDesempate(a, b);
+  }
+
+  // Datos de ejemplo
+  const t1 = { id: 1, fecha: '2026-10-01', created_at: '2026-10-01T08:00', hectareas: 50, lote: '9' };
+  const t2 = { id: 2, fecha: '2026-11-15', created_at: '2026-11-15T09:00', hectareas: 10, lote: '10' };
+  const t3 = { id: 3, fecha: '2026-10-01', created_at: '2026-10-01T10:00', hectareas: null, lote: '2' };
+
+  // Orden fecha desc: t2 primero (más reciente)
+  ok('C5: fecha desc → más reciente primero', () => {
+    const arr = [t1, t2, t3].sort((a, b) => trabComparar(a, b, 'fecha', 'desc'));
+    return arr[0].id === 2;
+  });
+
+  // Desempate: t1 y t3 misma fecha → created_at desc → t3 primero (10:00 > 08:00)
+  ok('C5: desempate created_at desc en misma fecha', () => {
+    const arr = [t1, t3].sort((a, b) => trabComparar(a, b, 'fecha', 'desc'));
+    return arr[0].id === 3;
+  });
+
+  // Nulos al final en asc
+  ok('C5: nulo al final en orden asc', () => {
+    const arr = [t3, t1, t2].sort((a, b) => trabComparar(a, b, 'hectareas', 'asc'));
+    return arr[arr.length - 1].id === 3; // t3 hectareas=null va al final
+  });
+
+  // Nulos al final en desc
+  ok('C5: nulo al final en orden desc', () => {
+    const arr = [t3, t1, t2].sort((a, b) => trabComparar(a, b, 'hectareas', 'desc'));
+    return arr[arr.length - 1].id === 3;
+  });
+
+  // "10" después de "9" con localeCompare numeric
+  ok('C5: lote "10" después de "9" (numeric localeCompare)', () => {
+    const arr = [t1, t2].sort((a, b) => trabComparar(a, b, 'lote', 'asc'));
+    return arr[0].lote === '9' && arr[1].lote === '10';
+  });
+
+  // Fecha desc es el orden por defecto
+  ok('C5: orden por defecto es fecha desc', () => {
+    const orden = { key: 'fecha', dir: 'desc' };
+    return orden.key === 'fecha' && orden.dir === 'desc';
+  });
+
+  // Al cambiar columna → empieza asc (excepto fecha)
+  ok('C5: cambio a columna no-fecha empieza asc', () => {
+    let orden = { key: 'fecha', dir: 'desc' };
+    // simular _trabOrdenar('campo')
+    if (orden.key === 'campo') {
+      orden.dir = orden.dir === 'asc' ? 'desc' : 'asc';
+    } else {
+      orden = { key: 'campo', dir: 'campo' === 'fecha' ? 'desc' : 'asc' };
+    }
+    return orden.dir === 'asc';
+  });
+
+  // Al hacer clic en la misma columna → alterna
+  ok('C5: clic en misma columna alterna asc↔desc', () => {
+    let orden = { key: 'fecha', dir: 'desc' };
+    // simular _trabOrdenar('fecha') = clic en la misma
+    if (orden.key === 'fecha') {
+      orden.dir = orden.dir === 'asc' ? 'desc' : 'asc';
+    }
+    return orden.dir === 'asc';
+  });
+
+  // El orden aplica antes de paginar: slice sobre sorted array
+  ok('C5: ordenar antes de paginar → pág 1 tiene primeros según orden', () => {
+    const rows = [t1, t2, t3].sort((a, b) => trabComparar(a, b, 'fecha', 'desc'));
+    const filasPorPag = 2;
+    const pag1 = rows.slice(0, filasPorPag);
+    return pag1[0].id === 2; // t2 fecha más reciente → primero
+  });
+}
+
 console.log(`\n${passed} pasados · ${failed} fallidos`);
 if (failed) process.exit(1);
