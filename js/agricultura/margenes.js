@@ -485,14 +485,38 @@ function _mgRenderCargando() {
 
 // ── Resumen de campaña ────────────────────────────────────────────────────────
 
-// Obtiene valores de un ciclo: desde cache calculado > guardado en DB > null
+// Actualiza _mgResumenCalc desde las líneas calculadas de un ciclo (ficha o campaña).
+function _mgActualizarResumenCalc(cicloId, lineas) {
+  const activas   = lineas.filter(l => !l.excluida && !l.tercero);
+  const conMonto  = activas.filter(l => l.monto_ars != null);
+  const ingreso   = conMonto.filter(l => l.tipo === 'ingreso').reduce((s, l) => s + l.monto_ars, 0);
+  const costo     = conMonto.filter(l => l.tipo === 'costo').reduce((s, l) => s + l.monto_ars, 0);
+  const lsIng     = conMonto.filter(l => l.tipo === 'ingreso');
+  const lsCos     = conMonto.filter(l => l.tipo === 'costo');
+  const ingresoUsd = lsIng.some(l => l.monto_usd == null) ? null : lsIng.reduce((s,l) => s+(l.monto_usd||0), 0);
+  const costoUsd   = lsCos.some(l => l.monto_usd == null) ? null : lsCos.reduce((s,l) => s+(l.monto_usd||0), 0);
+  _mgResumenCalc[cicloId] = {
+    ingreso, costo, margen: ingreso - costo,
+    ingresoUsd, costoUsd,
+    margenUsd: (ingresoUsd != null && costoUsd != null) ? ingresoUsd - costoUsd : null,
+    incompleto: activas.some(l => !l._aviso_implicito && l.monto_ars == null),
+    nEstimados: activas.filter(l => l.es_estimado).length,
+    nIngresosEst: activas.filter(l => l.es_estimado && l.tipo === 'ingreso').length,
+    nAlquilerEst: activas.filter(l => l.es_estimado && l.rubro === 'alquiler').length,
+    aportes: mgAportesMargen(activas),
+    origen: 'calculado',
+  };
+}
+
+// Obtiene valores de un ciclo: desde cache calculado > solo guardado CERRADO en DB
+// (un guardado sin cerrar puede estar desactualizado y no debe usarse para el resumen)
 function _mgValoresCiclo(cicloId) {
   if (_mgResumenCalc[cicloId]) return _mgResumenCalc[cicloId];
-  const g = _mgMargenesGuardados.find(m => m.ciclo_id === cicloId);
+  const g = _mgMargenesGuardados.find(m => m.ciclo_id === cicloId && m.estado === 'cerrado');
   if (!g) return null;
   return { ingreso: g.ingreso_ars, costo: g.costo_ars, margen: g.margen_ars,
            ingresoUsd: g.ingreso_usd, costoUsd: g.costo_usd, margenUsd: g.margen_usd,
-           incompleto: !!g.incompleto, nEstimados: 0, origen: 'guardado' };
+           incompleto: !!g.incompleto, nEstimados: 0, origen: 'cerrado' };
 }
 
 function _mgRenderResumen() {
@@ -661,7 +685,8 @@ function _mgRenderResumen() {
     </div>` : '';
 
   const hayTrabSinCiclo = _mgTrabajosSinCiclo().length > 0;
-  const hayPorCalcular = ciclosCamp.length > 0 && ciclosCamp.some(c => !_mgValoresCiclo(c.id));
+  const hayCalculados = ciclosCamp.some(c => _mgValoresCiclo(c.id));
+  const btnCalcLabel  = hayCalculados ? '↻ Recalcular campaña' : '📊 Calcular campaña';
 
   cont.innerHTML = `
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px">
@@ -675,7 +700,7 @@ function _mgRenderResumen() {
         <option value="USD"${moneda==='USD'?' selected':''}>Dólares</option>
       </select>
       <span style="flex:1"></span>
-      ${hayPorCalcular ? '<button class="btn btn-secondary" style="font-size:13px" onclick="mgCalcularCampania()">📊 Calcular campaña</button>' : ''}
+      ${ciclosCamp.length > 0 ? `<button class="btn btn-secondary" style="font-size:13px" onclick="mgCalcularCampania()">${btnCalcLabel}</button>` : ''}
       <button class="btn btn-outline" style="font-size:13px" onclick="mgReporteCampania('pdf')">🖨️ PDF</button>
       <button class="btn btn-outline" style="font-size:13px" onclick="mgReporteCampania('excel')">📊 Excel</button>
       <button class="btn btn-primary" style="font-size:13px" onclick="mgDetectarCiclos()">🔍 Detectar ciclos</button>
@@ -818,8 +843,12 @@ function _mgCalcularLineasDeCiclo(ciclo, dc) {
 async function mgCalcularCampania() {
   _mgCargarTc();
   const ciclosCamp = _mgCiclos.filter(c => mgNormalizarCampania(c.campania) === _mgCampSel || c.plurianual);
-  const sinCalc = ciclosCamp.filter(c => !_mgValoresCiclo(c.id));
-  if (!sinCalc.length) { toast('Todos los ciclos ya están calculados', 'var(--verde)'); return; }
+  // Calcular siempre todos los ciclos no cerrados (nunca saltar un ciclo con valor en caché o guardado sin cerrar)
+  const sinCalc = ciclosCamp.filter(c => {
+    const guardado = _mgMargenesGuardados.find(m => m.ciclo_id === c.id);
+    return !guardado || guardado.estado !== 'cerrado';
+  });
+  if (!sinCalc.length) { toast('Todos los ciclos están cerrados', 'var(--verde)'); return; }
 
   // Barra de progreso
   const bar = document.createElement('div');
@@ -867,31 +896,8 @@ async function mgCalcularCampania() {
     let done = 0;
     for (const ciclo of sinCalc) {
       try {
-        const { lineas, sinPrecioEstimado } = _mgCalcularLineasDeCiclo(ciclo, dc);
-        const activas   = lineas.filter(l => !l.excluida && !l.tercero);
-        const conMonto  = activas.filter(l => l.monto_ars != null);
-        const ingreso   = conMonto.filter(l => l.tipo === 'ingreso').reduce((s, l) => s + l.monto_ars, 0);
-        const costo     = conMonto.filter(l => l.tipo === 'costo').reduce((s, l) => s + l.monto_ars, 0);
-        const lsIngreso = conMonto.filter(l => l.tipo === 'ingreso');
-        const lsCosto   = conMonto.filter(l => l.tipo === 'costo');
-        const ingresoUsd = lsIngreso.some(l => l.monto_ars != null && l.monto_usd == null)
-          ? null
-          : lsIngreso.reduce((s, l) => s + (l.monto_usd || 0), 0);
-        const costoUsd = lsCosto.some(l => l.monto_ars != null && l.monto_usd == null)
-          ? null
-          : lsCosto.reduce((s, l) => s + (l.monto_usd || 0), 0);
-        const aportes = mgAportesMargen(activas);
-        _mgResumenCalc[ciclo.id] = {
-          ingreso, costo, margen: ingreso - costo,
-          ingresoUsd, costoUsd,
-          margenUsd: (ingresoUsd != null && costoUsd != null) ? ingresoUsd - costoUsd : null,
-          incompleto: activas.some(l => !l._aviso_implicito && l.monto_ars == null),
-          nEstimados: activas.filter(l => l.es_estimado).length,
-          nIngresosEst: activas.filter(l => l.es_estimado && l.tipo === 'ingreso').length,
-          nAlquilerEst: activas.filter(l => l.es_estimado && l.rubro === 'alquiler').length,
-          aportes,
-          origen: 'calculado',
-        };
+        const { lineas } = _mgCalcularLineasDeCiclo(ciclo, dc);
+        _mgActualizarResumenCalc(ciclo.id, lineas);
       } catch(e) {
         console.error('Error calculando ciclo', ciclo.id, e);
       }
@@ -906,6 +912,7 @@ async function mgCalcularCampania() {
 
   const progEl = document.getElementById('mg-calc-progreso');
   if (progEl) progEl.remove();
+  toast(`${done} ciclo${done !== 1 ? 's' : ''} recalculado${done !== 1 ? 's' : ''}`, 'var(--verde)');
   _mgRenderResumen();
 }
 
@@ -1906,6 +1913,8 @@ async function _mgRenderTabMargen(cont, ciclo, lote, headerHtml) {
   _mgMargenLineas = _mgMergeLineas(lineasCalc, lineasGuardadas);
   _mgKgCosechaActual = kgCosecha;
   _mgSinPrecioActual = sinPrecioEstimado;
+  // Punto 3: sincronizar _mgResumenCalc con lo que muestra la ficha
+  _mgActualizarResumenCalc(ciclo.id, _mgMargenLineas);
 
   _mgRenderMargenContenido(mc, ciclo, lote, estado, kgCosecha, sinPrecioEstimado);
   } catch(e) {
@@ -2758,6 +2767,8 @@ async function mgRecalcularMargen() {
   _mgMargenLineas = lineasActualizadas;
   _mgKgCosechaActual = kgCosecha;
   _mgSinPrecioActual = sinPrecioEstimado;
+  // Punto 3: sincronizar _mgResumenCalc con lo que muestra la ficha
+  _mgActualizarResumenCalc(ciclo.id, _mgMargenLineas);
   if (cambios.length) toast(`Recalculado. Cambios: ${cambios.slice(0,3).join('; ')}${cambios.length>3?'…':''}`, 'var(--azul,#2980b9)');
   else toast('Recalculado. Sin cambios en las líneas.');
   _mgRenderMargenContenido(mc, ciclo, {}, estado, kgCosecha, sinPrecioEstimado);
@@ -3168,6 +3179,7 @@ async function mgGuardarPrecio(id) {
     }
   }
   if (ok === null) return; // error ya mostrado por _sbW
+  _mgResumenCalc = {}; // precios cambiaron: invalidar todo el resumen
   cerrarModalGeneric();
   mgAbrirPreciosEstimados();
 }
@@ -3176,6 +3188,7 @@ async function mgBorrarPrecio(id) {
   if (!confirm('¿Borrar este precio estimado?')) return;
   const rd = await _sbW('DELETE', 'margen_precios', null, `?id=eq.${id}`, 'borrar precio');
   if (rd === null) return;
+  _mgResumenCalc = {}; // precios cambiaron: invalidar todo el resumen
   mgAbrirPreciosEstimados();
 }
 
@@ -3352,6 +3365,7 @@ async function mgGuardarCiclo(id) {
 
   cerrarModalGeneric();
   toast(id ? 'Ciclo actualizado' : '✅ Ciclo creado');
+  if (id) delete _mgResumenCalc[id]; // invalidar solo el ciclo modificado
   await cargarMargenes();
   // Si había ficha abierta, refrescarla
   if (_mgCicloFicha && _mgCicloFicha.id === id) {

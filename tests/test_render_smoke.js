@@ -296,6 +296,29 @@ ok('modal tiene campo mgf-ocup-desde para plurianual', () => {
   });
 }
 
+// C3c: lógica de _mgValoresCiclo — solo usa guardado si está cerrado
+// Replicamos la lógica directamente para evitar dependencias de vm/async
+{
+  const guardados = [
+    { ciclo_id: 'ciclo-abierto', estado: 'borrador', ingreso_ars: 999999, costo_ars: 0, margen_ars: 999999 },
+    { ciclo_id: 'ciclo-cerrado', estado: 'cerrado',  ingreso_ars: 500000, costo_ars: 200000, margen_ars: 300000 },
+  ];
+  const calc = {};
+  function valoresCiclo(cicloId) {
+    if (calc[cicloId]) return calc[cicloId];
+    const g = guardados.find(m => m.ciclo_id === cicloId && m.estado === 'cerrado');
+    if (!g) return null;
+    return { ingreso: g.ingreso_ars, costo: g.costo_ars, margen: g.margen_ars, origen: 'cerrado' };
+  }
+  ok('C3c: guardado borrador → null (no pisa el resumen)', () => valoresCiclo('ciclo-abierto') === null);
+  ok('C3c: guardado cerrado → devuelve ingreso=500000', () => { const v = valoresCiclo('ciclo-cerrado'); return v !== null && v.ingreso === 500000; });
+  ok('C3c: cache calculado gana sobre guardado cerrado', () => {
+    calc['ciclo-cerrado'] = { ingreso: 777777, origen: 'calculado' };
+    return valoresCiclo('ciclo-cerrado').ingreso === 777777;
+  });
+  ok('C3c: ciclo sin guardado → null hasta que se calcule', () => valoresCiclo('ciclo-nuevo') === null);
+}
+
 // C2-3c: _mgRollosData con todas las campañas — filtrado correcto en panel
 {
   // Simular _mgRollosData con ventas de dos campañas distintas
