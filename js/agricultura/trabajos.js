@@ -987,6 +987,8 @@ async function editarTrabajo(id) {
   setVal('mtr-rollos',      t.cantidad_rollos);
   setVal('mtr-rendimiento', t.rendimiento);
   if (t.rendimiento && t.hectareas) mtrCalcRindeHa();
+  mtrOnTarifaChange(); // recalcular total de tarifa con rollos ya cargados (enrollado)
+  mtrCalcCobro();      // recalcular cobro gasoil con rollos ya cargados
 
   // 6. Ejecutor
   const contRow = t.trabajo_contratista?.[0];

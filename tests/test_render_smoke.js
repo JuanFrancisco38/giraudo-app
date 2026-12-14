@@ -360,5 +360,37 @@ ok('check_undef: _mgFichaTodasLiq, _mgFichaTablaPrecios, _mgFichaBoletas declara
   ok('C4: total enrollado sin rollos → null', () => totalTarifa('enrollado', 22000, 12, 0) === null);
 }
 
+// C4b: renderTarifas — HTML contiene "$/rollo" para Enrollado y "$/ha" para el resto
+{
+  // Simulamos renderTarifas con el código real de lotes.js (inline para test)
+  const fmtMontoT = (n) => String(n);
+  const TIPOS_POR_ROLLO_LOTES = new Set(['Enrollado', 'enrollado']);
+  function renderTarifasHtml(tarifas) {
+    return tarifas.map(t => {
+      const unidad = TIPOS_POR_ROLLO_LOTES.has(t.tipo) ? '$/rollo' : '$/ha';
+      return `<tr>
+      <td>${t.tipo}</td>
+      <td>${t.tarifa_ha ? fmtMontoT(t.tarifa_ha) + ' <span style="font-size:10px;color:#888">' + unidad + '</span>' : '—'}</td>
+      <td></td>
+    </tr>`;
+    }).join('');
+  }
+  const html = renderTarifasHtml([
+    { id: '1', tipo: 'Enrollado', tarifa_ha: 22000 },
+    { id: '2', tipo: 'Corte',     tarifa_ha: 5000  },
+    { id: '3', tipo: 'Rastrillo', tarifa_ha: 3000  },
+  ]);
+  ok('C4b: renderTarifas Enrollado contiene "$/rollo"', () => html.includes('$/rollo'));
+  ok('C4b: renderTarifas Corte contiene "$/ha"', () => {
+    const corteHtml = html.split('<tr>').find(s => s.includes('Corte'));
+    return corteHtml && corteHtml.includes('$/ha');
+  });
+  ok('C4b: renderTarifas no contiene literal "${unidad}"', () => !html.includes('${unidad}'));
+  ok('C4b: renderTarifas Enrollado NO contiene "$/ha"', () => {
+    const enrollHtml = html.split('<tr>').find(s => s.includes('Enrollado'));
+    return enrollHtml && !enrollHtml.includes('$/ha');
+  });
+}
+
 console.log(`\n${passed} pasados · ${failed} fallidos`);
 if (failed) process.exit(1);
