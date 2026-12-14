@@ -52,6 +52,17 @@ function mgReporteCiclo(formato) {
     subtituloCampania,
   });
 
+  // Para alfalfas plurianuales: añadir datos de todas las campañas vividas al rpt
+  if (ciclo.plurianual && _mgValsCampanias) {
+    rpt.campanias = _mgValsCampanias(ciclo);
+  }
+  if (ciclo.plurianual && _mgRollosPorCampania) {
+    rpt.rollosPorCampania = _mgRollosPorCampania(ciclo);
+  }
+  if (ciclo.plurianual && _mgImplantacionResumen) {
+    rpt.implantacion = _mgImplantacionResumen(ciclo);
+  }
+
   if (formato === 'excel') {
     _mgReporteCicloExcel(rpt, cicloParaRpt);
   } else {
@@ -152,18 +163,32 @@ function mgHtmlTablaReporte(rpt) {
   const secIngreso = secciones.filter(s => s.tipo === 'ingreso');
   const secCosto   = secciones.filter(s => s.tipo === 'costo');
 
-  // ── INGRESOS ──────────────────────────────────────────────────────────────
+  // ── INGRESOS (tres aportes: Agrícola / Ganadero / Otros) ─────────────────
   if (secIngreso.length) {
-    tbody += `<tr><td colspan="5" style="padding:6px 9px;font-size:11px;font-weight:700;color:#fff;background:#3b3b3b;border-top:2px solid ${BORDO}">INGRESOS</td></tr>`;
-    const ingresoLabels = { ingresos: null, rollos: 'ROLLOS', pastaje: 'PASTAJE' };
-    secIngreso.forEach(s => {
-      if (!s.lineas.length) return;
-      const subLabel = ingresoLabels[s.id] !== undefined ? ingresoLabels[s.id] : s.label.toUpperCase();
-      if (subLabel) {
-        tbody += `<tr><td colspan="5" style="padding:4px 9px;font-size:11px;font-weight:700;color:${BORDO};background:#f3e6e9;border-top:1px solid ${BORDO}">${subLabel}</td></tr>`;
-      }
-      s.lineas.forEach(l => { tbody += trLinea(l); });
-    });
+    // Aporte agrícola = granos + rollos
+    const secAgricola = secIngreso.filter(s => ['ingresos','rollos'].includes(s.id));
+    // Aporte ganadero = carne_producida
+    const secGanadero = secIngreso.filter(s => s.id === 'carne');
+    // Otros ingresos = pastaje y cualquier otra
+    const secOtros    = secIngreso.filter(s => !['ingresos','rollos','carne'].includes(s.id));
+
+    const aportes = rpt.totales && rpt.totales.aportes ? rpt.totales.aportes : null;
+
+    function bloqueAporte(label, secs, sumArs) {
+      if (!secs.some(s => s.lineas.length)) return '';
+      let h = `<tr><td colspan="5" style="padding:5px 9px;font-size:11px;font-weight:700;color:#fff;background:#555;border-top:2px solid ${BORDO}">${label}${sumArs != null ? ` <span style="font-size:10px;font-weight:400;margin-left:8px">${fmtArs(sumArs)}</span>` : ''}</td></tr>`;
+      secs.forEach(s => {
+        if (!s.lineas.length) return;
+        const subLabel = { ingresos: null, rollos: 'ROLLOS', carne: 'CARNE', pastaje: 'PASTAJE' }[s.id];
+        if (subLabel) h += `<tr><td colspan="5" style="padding:4px 9px;font-size:11px;font-weight:700;color:${BORDO};background:#f3e6e9;border-top:1px solid ${BORDO}">${subLabel}</td></tr>`;
+        s.lineas.forEach(l => { h += trLinea(l); });
+      });
+      return h;
+    }
+
+    tbody += bloqueAporte('APORTE AGRÍCOLA', secAgricola, aportes ? aportes.agricola : null);
+    tbody += bloqueAporte('APORTE GANADERO', secGanadero, aportes ? aportes.ganadero : null);
+    tbody += bloqueAporte('OTROS INGRESOS',  secOtros,    aportes ? aportes.otros    : null);
   }
 
   // ── COSTOS ────────────────────────────────────────────────────────────────
@@ -354,6 +379,84 @@ function _mgReporteCicloPDF(rpt) {
     <th style="${TH}">%</th>
   </tr>`;
 
+  // ── Bloque alfalfa: Campañas vividas ─────────────────────────────────────
+  let bloqueAlfalfaHtml = '';
+  if (rpt.campanias && rpt.campanias.length > 0) {
+    const THA = 'padding:5px 8px;font-size:10px;text-align:right;white-space:nowrap;background:#3b3b3b;color:#fff';
+    const THA1 = 'padding:5px 8px;font-size:10px;background:#3b3b3b;color:#fff';
+    const campRows = rpt.campanias.map(c => {
+      const esCurr = c.campania === meta.campania;
+      const bg = esCurr ? ';background:#f9f1f3' : '';
+      const td0 = `<td style="padding:4px 8px;font-size:10px;border-bottom:1px solid #efefef${bg}${esCurr?';font-weight:700':''}">` + esc(c.campania) + `</td>`;
+      function tdV(v, neg) { const col = neg&&v!=null&&v<0?';color:#7f1d1d':''; return `<td style="padding:4px 8px;font-size:10px;text-align:right;border-bottom:1px solid #efefef${bg}${col}">${v!=null?fmtArs(v):'—'}</td>`; }
+      return `<tr>${td0}${tdV(c.ingresoArs)}${tdV(c.costoArs)}${tdV(c.margenArs,true)}${tdV(c.aporteAgricola)}${tdV(c.aporteGanadero)}${tdV(c.aporteOtros)}<td style="padding:4px 8px;font-size:10px;text-align:right;border-bottom:1px solid #efefef${bg}">${c.margenArs!=null&&c.ingresoArs?((c.margenArs/c.ingresoArs*100).toFixed(1).replace('.',',')+' %'):'—'}</td></tr>`;
+    });
+    const acumInc = rpt.campanias.reduce((s,c) => s + (c.ingresoArs||0), 0);
+    const acumCos = rpt.campanias.reduce((s,c) => s + (c.costoArs||0), 0);
+    const acumMgn = acumInc - acumCos;
+    const acumAgr = rpt.campanias.reduce((s,c) => s + (c.aporteAgricola||0), 0);
+    const acumGan = rpt.campanias.reduce((s,c) => s + (c.aporteGanadero||0), 0);
+    const acumOtr = rpt.campanias.reduce((s,c) => s + (c.aporteOtros||0), 0);
+    const bgM = `background:${acumMgn>=0?BORDO:C_NEG};color:#fff`;
+    const acumRow = `<tr style="${bgM}"><td style="padding:4px 8px;font-size:10px;font-weight:700">Acumulado</td><td style="padding:4px 8px;font-size:10px;text-align:right;font-weight:700">${fmtArs(acumInc)}</td><td style="padding:4px 8px;font-size:10px;text-align:right;font-weight:700">${fmtArs(acumCos)}</td><td style="padding:4px 8px;font-size:10px;text-align:right;font-weight:700">${fmtArs(acumMgn)}</td><td style="padding:4px 8px;font-size:10px;text-align:right;font-weight:700">${fmtArs(acumAgr)}</td><td style="padding:4px 8px;font-size:10px;text-align:right;font-weight:700">${fmtArs(acumGan)}</td><td style="padding:4px 8px;font-size:10px;text-align:right;font-weight:700">${fmtArs(acumOtr)}</td><td style="padding:4px 8px;font-size:10px;text-align:right;font-weight:700">${acumInc?((acumMgn/acumInc*100).toFixed(1).replace('.',',')+' %'):'—'}</td></tr>`;
+
+    bloqueAlfalfaHtml = `
+    <div style="margin-top:20px;page-break-inside:avoid">
+      <div style="font-size:13px;font-weight:700;color:${BORDO};border-bottom:2px solid ${BORDO};padding-bottom:4px;margin-bottom:8px">Campañas vividas</div>
+      <table style="width:100%;border-collapse:collapse;font-size:10px">
+        <thead><tr>
+          <th style="${THA1}">Campaña</th><th style="${THA}">Ingresos</th><th style="${THA}">Costos</th><th style="${THA}">Margen</th>
+          <th style="${THA}">Agrícola</th><th style="${THA}">Ganadero</th><th style="${THA}">Otros</th><th style="${THA}">% Mgn</th>
+        </tr></thead>
+        <tbody>${campRows.join('')}${acumRow}</tbody>
+      </table>
+    </div>`;
+
+    if (rpt.rollosPorCampania && rpt.rollosPorCampania.length > 0) {
+      const rolRows = rpt.rollosPorCampania.map(r => `<tr>
+        <td style="padding:3px 8px;font-size:10px;border-bottom:1px solid #efefef">${esc(r.campania)}</td>
+        <td style="padding:3px 8px;font-size:10px;text-align:right;border-bottom:1px solid #efefef">${r.hechos!=null?r.hechos:'—'}</td>
+        <td style="padding:3px 8px;font-size:10px;text-align:right;border-bottom:1px solid #efefef">${r.vendidos!=null?r.vendidos:'—'}</td>
+        <td style="padding:3px 8px;font-size:10px;text-align:right;border-bottom:1px solid #efefef">${r.consumo!=null?r.consumo:'—'}</td>
+        <td style="padding:3px 8px;font-size:10px;border-bottom:1px solid #efefef">${esc(r.tandas||'')}</td>
+      </tr>`).join('');
+      bloqueAlfalfaHtml += `
+      <div style="margin-top:16px;page-break-inside:avoid">
+        <div style="font-size:13px;font-weight:700;color:${BORDO};border-bottom:2px solid ${BORDO};padding-bottom:4px;margin-bottom:8px">Rollos</div>
+        <table style="width:100%;border-collapse:collapse;font-size:10px">
+          <thead><tr>
+            <th style="${THA1}">Campaña</th><th style="${THA}">Hechos</th><th style="${THA}">Vendidos</th><th style="${THA}">Consumo</th><th style="${THA1}">Tandas</th>
+          </tr></thead>
+          <tbody>${rolRows}</tbody>
+        </table>
+      </div>`;
+    }
+
+    if (rpt.implantacion) {
+      const imp = rpt.implantacion;
+      bloqueAlfalfaHtml += `
+      <div style="margin-top:16px;page-break-inside:avoid">
+        <div style="font-size:13px;font-weight:700;color:${BORDO};border-bottom:2px solid ${BORDO};padding-bottom:4px;margin-bottom:8px">Implantación</div>
+        <div style="font-size:11px;color:#444;line-height:1.6">
+          Total: <strong>${fmtArs(imp.totalArs)}</strong> ·
+          Vida útil: <strong>${imp.vidaUtil} campaña${imp.vidaUtil>1?'s':''}</strong> ·
+          Cuota/campaña: <strong>${fmtArs(imp.cuotaArs)}</strong>
+        </div>
+      </div>`;
+    }
+  }
+
+  // ── Fila de aportes (debajo de tarjetas) ─────────────────────────────────
+  let aportesRow = '';
+  const ap = totales.aportes;
+  if (ap && (ap.agricola || ap.ganadero || ap.otros)) {
+    aportesRow = `<div style="display:flex;gap:8px;flex-wrap:wrap;font-size:11px;color:#555;background:#f9f9f9;border:1px solid #e8e8e8;border-radius:6px;padding:7px 14px;margin-bottom:12px">
+      <span>Agrícola: <strong>${fmtArs(ap.agricola)}</strong></span>
+      ${ap.ganadero ? `<span>· Ganadero: <strong>${fmtArs(ap.ganadero)}</strong></span>` : ''}
+      ${ap.otros    ? `<span>· Otros: <strong>${fmtArs(ap.otros)}</strong></span>` : ''}
+    </div>`;
+  }
+
   const html = `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8">
   <title>Margen — ${esc(meta.campo||'')} ${esc(meta.cultivo||'')} ${esc(meta.campania||'')}</title>
   <style>
@@ -389,11 +492,13 @@ function _mgReporteCicloPDF(rpt) {
   </div>
   ${avisoIncompleto}${avisoEstimados}
   ${tarjetas}
+  ${aportesRow}
   ${rendRow}
   <table>
     <thead>${thead}</thead>
     <tbody>${mgHtmlTablaReporte(rpt)}</tbody>
   </table>
+  ${bloqueAlfalfaHtml}
   <div style="margin-top:16px;font-size:10px;color:#888;border-top:1px solid #e0e0e0;padding-top:8px">
     Labores propias valuadas a tarifa de referencia (costo de oportunidad).
     Los porcentajes de cada costo son sobre el total de costos.
@@ -482,7 +587,9 @@ function mgHtmlTablaCampania(rpt) {
     <th style="${TH}">ha</th>
     <th style="${TH}">Ingresos</th><th style="${TH}">Costos</th>
     <th style="${TH}">Margen</th><th style="${TH}">Margen %</th>
-    <th style="${TH}">Margen/ha</th><th style="${TH1}">Estado</th>
+    <th style="${TH}">Margen/ha</th>
+    <th style="${TH}">Agrícola</th><th style="${TH}">Ganadero</th>
+    <th style="${TH1}">Estado</th>
   </tr>`;
 
   function td(s, extra) { return `<td style="padding:4px 8px;font-size:11px;border-bottom:1px solid #efefef${extra||''}">${s}</td>`; }
@@ -496,7 +603,7 @@ function mgHtmlTablaCampania(rpt) {
 
     // Barra de campo (gris oscuro, con page-break-after:avoid para no quedar sola)
     html += `<tr style="break-after:avoid;page-break-after:avoid">
-      <td colspan="9" style="padding:6px 9px;font-size:11px;font-weight:700;color:#fff;background:#3b3b3b;border-top:2px solid #555">
+      <td colspan="11" style="padding:6px 9px;font-size:11px;font-weight:700;color:#fff;background:#3b3b3b;border-top:2px solid #555">
         ${esc(campo.toUpperCase())}
       </td>
     </tr>`;
@@ -504,15 +611,18 @@ function mgHtmlTablaCampania(rpt) {
     filas.forEach(l => {
       const margenPct = l.ingreso ? l.margen / l.ingreso : null;
       const margenCol = l.margen == null ? '' : l.margen >= 0 ? '' : `;color:${C_NEG}`;
+      const pBadge    = l.plurianual ? `<span style="font-size:9px;background:#ede8ea;color:#8B1A2F;padding:1px 4px;border-radius:3px;margin-left:3px">∞</span>` : '';
       html += `<tr style="break-inside:avoid;page-break-inside:avoid">
         ${td(esc(l.lote))}
-        ${td(esc(l.cultivo))}
+        ${td(esc(l.cultivo)+pBadge)}
         ${tdR(fmtInt(l.ha))}
         ${tdR(priV(l.ingreso, l.ingresoUsd))}
         ${tdR(priV(l.costo, l.costoUsd))}
         ${tdR(`<span style="${margenCol}">${priV(l.margen, l.margenUsd)}</span>`)}
         ${tdR(fmtPct(margenPct))}
         ${tdR(fmtHa(isUsd ? l.margenUsd : l.margen, l.ha))}
+        ${tdR(l.aporteAgricola != null ? priV(l.aporteAgricola, null) : '—')}
+        ${tdR(l.aporteGanadero != null && l.aporteGanadero > 0 ? priV(l.aporteGanadero, null) : '—')}
         ${td(estadoBadge(l.estado, l.incompleto))}
       </tr>`;
     });
@@ -529,6 +639,8 @@ function mgHtmlTablaCampania(rpt) {
         ${tdR(`<strong><span style="${colC}">${priV(totC.margen, totC.margenUsd)}</span></strong>`, ';background:#e4e4e4')}
         ${tdR(`<strong>${fmtPct(pctC)}</strong>`, ';background:#e4e4e4')}
         ${tdR(fmtHa(isUsd ? totC.margenUsd : totC.margen, totC.ha), ';background:#e4e4e4')}
+        ${tdR('', ';background:#e4e4e4')}
+        ${tdR('', ';background:#e4e4e4')}
         ${td('', ';background:#e4e4e4')}
       </tr>`;
     }
@@ -551,6 +663,8 @@ function mgHtmlTablaCampania(rpt) {
     <td style="${tdG}">${priV(gen.margen, gen.margenUsd)}</td>
     <td style="${tdG}">${fmtPct(pctGen)}</td>
     <td style="${tdG}">${fmtHa(isUsd ? gen.margenUsd : gen.margen, gen.ha)}</td>
+    <td style="${tdG}"></td>
+    <td style="${tdG}"></td>
     <td style="${tdG}"></td>
   </tr>`;
 
@@ -854,23 +968,74 @@ function _mgExcelHojasCiclo(rpt, _ciclo) {
     },
   };
 
-  // ── Hoja 5: Rollos (si hay) ──────────────────────────────────────────────
-  const rollosSecL = secciones.filter(s => s.id === 'rollos' || s.id === 'pastaje').flatMap(s => s.lineas);
+  // ── Hoja 5: Rollos y Pastaje (si hay) ───────────────────────────────────
+  const rollosSecL = secciones.filter(s => ['rollos','pastaje','carne'].includes(s.id)).flatMap(s => s.lineas);
   const hojas = [resHoja, icHoja, labHoja, insHoja];
   if (rollosSecL.length) {
-    const CAB_ROL = ['Concepto','Rubro','Cantidad','Unidad','Precio unit.','Monto ARS','Monto USD','Nota'];
+    const CAB_ROL = ['Sección','Concepto','Rubro','Cantidad','Unidad','Precio unit.','Monto ARS','Monto USD','Nota'];
     const NC_ROL = CAB_ROL.length;
-    const rolFilas = [[titulo],[],CAB_ROL,...rollosSecL.map(l=>[l.concepto||'',l.rubro||'',l.cantidad!=null?l.cantidad:null,l.unidad||'',l.precio_unitario!=null?l.precio_unitario:null,l.monto_ars,l.monto_usd,l.nota||''])];
-    hojas.push({ nombre: 'Rollos y Pastaje', filas: rolFilas,
+    const rolFilas = [[titulo],[],CAB_ROL];
+    secciones.filter(s => ['rollos','pastaje','carne'].includes(s.id)).forEach(s => {
+      if (!s.lineas.length) return;
+      rolFilas.push([s.label.toUpperCase(),'','','','','','','','']);
+      s.lineas.forEach(l => rolFilas.push([s.label,l.concepto||'',l.rubro||'',l.cantidad!=null?l.cantidad:null,l.unidad||'',l.precio_unitario!=null?l.precio_unitario:null,l.monto_ars,l.monto_usd,l.nota||'']));
+    });
+    hojas.push({ nombre: 'Rollos Pastaje Carne', filas: rolFilas,
       config: {
-        anchos: [{wch:36},{wch:16},{wch:11},{wch:10},{wch:15},{wch:14},{wch:12},{wch:24}],
-        formats: ['','',FMT_NUM,'',FMT_ARS,FMT_ARS,FMT_USD,''],
+        anchos: [{wch:16},{wch:36},{wch:16},{wch:11},{wch:10},{wch:15},{wch:14},{wch:12},{wch:24}],
+        formats: ['','','',FMT_NUM,'',FMT_ARS,FMT_ARS,FMT_USD,''],
         estilos: { 0: _XL.cTitulo(NC_ROL), 2: _XL.cHdr(NC_ROL) },
         autofilterRow: 2,
         merges: [{ s:{r:0,c:0}, e:{r:0,c:NC_ROL-1} }],
       },
     });
   }
+
+  // ── Hoja 6: Campañas vividas (solo plurianual) ───────────────────────────
+  if (_ciclo && _ciclo.plurianual && rpt && rpt.campanias && rpt.campanias.length > 0) {
+    const CAB_CAMP = ['Campaña','Ingresos ARS','Costos ARS','Margen ARS','Agrícola','Ganadero','Otros','% Margen'];
+    const NC_CAMP = CAB_CAMP.length;
+    const campFilas = [[titulo],[],CAB_CAMP];
+    for (const c of rpt.campanias) {
+      campFilas.push([c.campania, c.ingresoArs, c.costoArs, c.margenArs, c.aporteAgricola||0, c.aporteGanadero||0, c.aporteOtros||0, c.ingresoArs ? c.margenArs/c.ingresoArs : null]);
+    }
+    // Fila acumulado
+    const sumIngr = rpt.campanias.reduce((s,c)=>s+(c.ingresoArs||0),0);
+    const sumCost = rpt.campanias.reduce((s,c)=>s+(c.costoArs||0),0);
+    const sumMgn  = sumIngr - sumCost;
+    campFilas.push(['Acumulado', sumIngr, sumCost, sumMgn,
+      rpt.campanias.reduce((s,c)=>s+(c.aporteAgricola||0),0),
+      rpt.campanias.reduce((s,c)=>s+(c.aporteGanadero||0),0),
+      rpt.campanias.reduce((s,c)=>s+(c.aporteOtros||0),0),
+      sumIngr ? sumMgn/sumIngr : null]);
+    const campEst = { 0: _XL.cTitulo(NC_CAMP), 2: _XL.cHdr(NC_CAMP) };
+    campEst[campFilas.length - 1] = _XL.cMargen(NC_CAMP);
+    hojas.push({ nombre: 'Campañas', filas: campFilas,
+      config: {
+        anchos: [{wch:12},{wch:14},{wch:14},{wch:14},{wch:14},{wch:14},{wch:14},{wch:10}],
+        formats: ['',FMT_ARS,FMT_ARS,FMT_ARS,FMT_ARS,FMT_ARS,FMT_ARS,FMT_PCT],
+        estilos: campEst,
+        merges: [{ s:{r:0,c:0}, e:{r:0,c:NC_CAMP-1} }],
+      },
+    });
+  }
+
+  // ── Hoja 7: Rollos por campaña (solo plurianual, si hay datos) ────────────
+  if (_ciclo && _ciclo.plurianual && rpt && rpt.rollosPorCampania && rpt.rollosPorCampania.length > 0) {
+    const CAB_RCAMP = ['Campaña','Hechos','Vendidos','Consumo propio','Tandas (fecha·cant)'];
+    const NC_RCAMP = CAB_RCAMP.length;
+    const rcFilas = [[titulo],[],CAB_RCAMP,
+      ...rpt.rollosPorCampania.map(r=>[r.campania,r.hechos,r.vendidos,r.consumo,r.tandas||''])];
+    hojas.push({ nombre: 'Rollos por Campaña', filas: rcFilas,
+      config: {
+        anchos: [{wch:12},{wch:10},{wch:10},{wch:14},{wch:40}],
+        formats: ['',FMT_NUM,FMT_NUM,FMT_NUM,''],
+        estilos: { 0: _XL.cTitulo(NC_RCAMP), 2: _XL.cHdr(NC_RCAMP) },
+        merges: [{ s:{r:0,c:0}, e:{r:0,c:NC_RCAMP-1} }],
+      },
+    });
+  }
+
   return hojas;
 }
 

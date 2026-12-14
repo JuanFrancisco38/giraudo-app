@@ -715,6 +715,75 @@ function mgLineaPastaje(opts) {
   return null;
 }
 
+// ── Carne producida ───────────────────────────────────────────────────────────
+// Genera línea de ingreso de carne para un ciclo en una campaña.
+// opts: { registros, campania, haGanaderia, precioKg, tcUsd }
+//   registros:    filas de margen_carne filtradas para este ciclo y campaña
+//   precioKg:     { precio, unidad } de margen_precios (producto='carne', tipo='referencia')
+//                 unidad puede ser 'usd_kg_vivo' o 'ars_kg_vivo'
+//   haGanaderia:  ha ganaderas del ciclo (para mostrar kg/ha)
+//   tcUsd:        TC ARS/USD
+function mgLineaCarne(opts) {
+  const { registros, campania, haGanaderia, precioKg, tcUsd } = opts || {};
+  const registrosArr = registros || [];
+  const campN = mgNormalizarCampania(campania);
+
+  const kgTotal = registrosArr
+    .filter(r => mgNormalizarCampania(r.campania) === campN)
+    .reduce((s, r) => s + (r.kg_producidos || 0), 0);
+
+  if (!kgTotal) return null;
+
+  if (!precioKg || precioKg.precio == null) {
+    return {
+      id_ref: 'carne_sin_precio',
+      tipo: 'ingreso', rubro: 'carne_producida',
+      concepto: `Carne producida — ${kgTotal.toLocaleString('es-AR')} kg (falta precio del kilo vivo)`,
+      cantidad: kgTotal, unidad: 'kg',
+      monto_ars: null, monto_usd: null,
+      origen: 'calculado', es_estimado: false, ajustada: false, excluida: false,
+      faltante: true,
+      nota: haGanaderia ? `${(kgTotal / haGanaderia).toFixed(1)} kg/ha ganadera` : null,
+    };
+  }
+
+  const esUsd = (precioKg.unidad || '').toLowerCase().includes('usd');
+  let montoArs = null, montoUsd = null;
+  if (esUsd) {
+    montoUsd = kgTotal * precioKg.precio;
+    montoArs = tcUsd ? montoUsd * tcUsd : null;
+  } else {
+    montoArs = kgTotal * precioKg.precio;
+    montoUsd = tcUsd ? montoArs / tcUsd : null;
+  }
+
+  return {
+    id_ref: 'carne_producida',
+    tipo: 'ingreso', rubro: 'carne_producida',
+    concepto: `Carne producida — ${kgTotal.toLocaleString('es-AR')} kg × ${esUsd ? 'US$' : '$'}${precioKg.precio}/kg`,
+    cantidad: kgTotal, unidad: 'kg',
+    precio_unitario: precioKg.precio,
+    monto_ars: montoArs, monto_usd: montoUsd,
+    origen: 'calculado', es_estimado: false, ajustada: false, excluida: false,
+    nota: haGanaderia && kgTotal ? `${(kgTotal / haGanaderia).toFixed(1)} kg/ha ganadera` : null,
+  };
+}
+
+// Descompone las líneas de ingreso en tres aportes:
+//   agricola: granos + rollos_vendidos + rollos_consumo
+//   ganadero: carne_producida
+//   otros:    pastaje y cualquier otro ingreso
+// Devuelve { agricola, ganadero, otros } en ARS (sum de monto_ars con valor)
+function mgAportesMargen(lineas) {
+  const activas = (lineas || []).filter(l => l.tipo === 'ingreso' && !l.excluida && !l._aviso_implicito && l.monto_ars != null);
+  const RUBROS_AGRICOLA = ['granos', 'rollos_vendidos', 'rollos_consumo'];
+  const RUBROS_GANADERO = ['carne_producida'];
+  const agricola = activas.filter(l => RUBROS_AGRICOLA.includes((l.rubro||'').toLowerCase())).reduce((s,l) => s + l.monto_ars, 0);
+  const ganadero = activas.filter(l => RUBROS_GANADERO.includes((l.rubro||'').toLowerCase())).reduce((s,l) => s + l.monto_ars, 0);
+  const otros    = activas.filter(l => !RUBROS_AGRICOLA.includes((l.rubro||'').toLowerCase()) && !RUBROS_GANADERO.includes((l.rubro||'').toLowerCase())).reduce((s,l) => s + l.monto_ars, 0);
+  return { agricola, ganadero, otros };
+}
+
 // ── Margen bruto ──────────────────────────────────────────────────────────────
 
 // Calcula el margen a partir de las líneas.
@@ -1588,10 +1657,12 @@ function mgArmarReporteCiclo(ciclo, lineas, opts) {
   const esImplantacion = r => (r||'').toLowerCase() === 'implantacion';
   const esRollos       = r => ['rollos_vendidos','rollos_consumo'].includes((r||'').toLowerCase());
   const esPastaje      = r => (r||'').toLowerCase() === 'pastaje';
+  const esCarne        = r => (r||'').toLowerCase() === 'carne_producida';
   const esOtroManual   = l => l.tipo === 'costo' && l.origen === 'manual' && !esImplantacion(l.rubro);
 
-  const ingresos       = activas.filter(l => l.tipo === 'ingreso' && !esRollos(l.rubro) && !esPastaje(l.rubro));
+  const ingresos       = activas.filter(l => l.tipo === 'ingreso' && !esRollos(l.rubro) && !esPastaje(l.rubro) && !esCarne(l.rubro));
   const rollosL        = activas.filter(l => l.tipo === 'ingreso' && esRollos(l.rubro));
+  const carneL         = activas.filter(l => l.tipo === 'ingreso' && esCarne(l.rubro));
   const pastajeL       = activas.filter(l => l.tipo === 'ingreso' && esPastaje(l.rubro));
   const insumosL       = activas.filter(l => l.tipo === 'costo' && esRubroInsumo(l.rubro) && l.origen !== 'manual');
   const laboresL       = activas.filter(l => l.tipo === 'costo' && esLabores(l.rubro));
@@ -1638,6 +1709,7 @@ function mgArmarReporteCiclo(ciclo, lineas, opts) {
   const secciones = [
     seccion('ingresos',      'Ingresos',        'ingreso', ingresos),
     seccion('rollos',        'Rollos',          'ingreso', rollosL),
+    seccion('carne',         'Carne producida', 'ingreso', carneL),
     seccion('pastaje',       'Pastaje',         'ingreso', pastajeL),
     seccion('insumos',       'Insumos',         'costo',   insumosL),
     seccion('labores',       'Labores propias', 'costo',   laboresL),
@@ -1647,6 +1719,8 @@ function mgArmarReporteCiclo(ciclo, lineas, opts) {
     seccion('comercial',     'Comercialización','costo',   comercialL),
     seccion('otros',         'Otros',           'costo',   otrosL),
   ].filter(s => s.lineas.length > 0);
+
+  const aportes = mgAportesMargen(activas);
 
   return {
     meta: {
@@ -1668,6 +1742,7 @@ function mgArmarReporteCiclo(ciclo, lineas, opts) {
       incompleto,
       nEstimados,
       nFaltantes: faltantes.length,
+      aportes,
     },
     secciones,
     lineasFaltantes: faltantes,
@@ -1715,6 +1790,11 @@ function mgArmarReporteCampania(ciclosData, opts) {
     desde:      d.ciclo.fecha_inicio || null,
     hasta:      d.ciclo.fecha_fin    || null,
     estado:     mgEstadoMargenCiclo(d.vals, d.ciclo),
+    // aportes desglosados (si el caller los incluye en vals)
+    aporteAgricola: d.vals.aportes ? d.vals.aportes.agricola : null,
+    aporteGanadero: d.vals.aportes ? d.vals.aportes.ganadero : null,
+    aporteOtros:    d.vals.aportes ? d.vals.aportes.otros    : null,
+    plurianual: !!d.ciclo.plurianual,
   }));
 
   // Totales por campo y general usando las funciones existentes
@@ -1801,6 +1881,7 @@ if (typeof module !== 'undefined') {
     mgTrabajosImplantacion, mgCostoTotalImplantacion, mgCostoImplantacionPorCampania, mgLineaImplantacion,
     mgCicloVivoEnCampania, mgCicloDuplicado,
     mgRollosHechos, mgLineasRollos, mgLineaPastaje,
+    mgLineaCarne, mgAportesMargen,
     mgPorcentajesCiclo, mgArmarReporteCiclo,
     mgTotalesPorCampo, mgTotalGeneral,
     mgArmarReporteCampania, mgEstadoMargenCiclo,

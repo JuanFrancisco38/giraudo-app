@@ -17,6 +17,7 @@ const {
   mgPorcentajesCiclo, mgArmarReporteCiclo,
   mgTotalesPorCampo, mgTotalGeneral, mgArmarReporteCampania, mgEstadoMargenCiclo,
   mgCicloVivoEnCampania, mgCicloDuplicado,
+  mgLineaCarne, mgAportesMargen,
 } = require('../js/agricultura/margenes_calc.js');
 const { mgHtmlTablaReporte, mgHtmlTablaCampania, _mgFmtFechaPdf, _mgExcelHojasCiclo, _mgExcelHojasCampania } = require('../js/agricultura/reporte_margenes.js');
 
@@ -2890,6 +2891,49 @@ console.log('\n── META: funciones no atrapadas en bloque Node ──');
   assert('cultivo normalizado (mayúsculas) → true', mgCicloDuplicado(ciclos, 'L1', 'ALFALFA', '26/27'), true);
   assert('ciclos vacíos → false', mgCicloDuplicado([], 'L1', 'alfalfa', '26/27'), false);
   assert('ciclos null → false', mgCicloDuplicado(null, 'L1', 'alfalfa', '26/27'), false);
+}
+
+// ── C2-3: mgLineaCarne y mgAportesMargen ─────────────────────────────────────
+{
+  console.log('\n── C2-3: mgLineaCarne y mgAportesMargen ──');
+  const TC = 1050;
+
+  // Test 1: grama rhodes 40ha, 4800 kg × ARS 2500/kg → ingreso 12000000
+  const registrosGrama = [{ ciclo_id: 'CG1', campania: '26/27', kg_producidos: 4800 }];
+  const precioArs = { precio: 2500, unidad: 'ars_kg_vivo' };
+  const lineaGrama = mgLineaCarne({ registros: registrosGrama, campania: '26/27', haGanaderia: 40, precioKg: precioArs, tcUsd: TC });
+  assertCerca('C2-3: grama 4800kg × $2500 = $12.000.000', lineaGrama.monto_ars, 12000000, 1);
+  assert('C2-3: grama rubro = carne_producida', lineaGrama.rubro, 'carne_producida');
+  assert('C2-3: grama tipo = ingreso', lineaGrama.tipo, 'ingreso');
+
+  // Test 2: US$2.1/kg con TC=1050 → 10080 USD; ARS = 10080 * 1050
+  const precioUsd = { precio: 2.1, unidad: 'usd_kg_vivo' };
+  const registrosUsd = [{ ciclo_id: 'CU1', campania: '26/27', kg_producidos: 4800 }];
+  const lineaUsd = mgLineaCarne({ registros: registrosUsd, campania: '26/27', haGanaderia: 40, precioKg: precioUsd, tcUsd: TC });
+  assertCerca('C2-3: 4800kg × US$2.1 × TC1050 = $10.584.000', lineaUsd.monto_ars, 4800 * 2.1 * 1050, 1);
+  assertCerca('C2-3: monto_usd = 10080', lineaUsd.monto_usd, 4800 * 2.1, 0.01);
+
+  // Test 3: sin precio → faltante=true, monto_ars=null
+  const lineaSinPrecio = mgLineaCarne({ registros: registrosGrama, campania: '26/27', haGanaderia: 40, precioKg: null, tcUsd: TC });
+  assert('C2-3: sin precio → faltante=true', lineaSinPrecio.faltante, true);
+  assert('C2-3: sin precio → monto_ars=null', lineaSinPrecio.monto_ars, null);
+
+  // Test 4: sin kg → null
+  const lineaSinKg = mgLineaCarne({ registros: [], campania: '26/27', haGanaderia: 40, precioKg: precioArs, tcUsd: TC });
+  assert('C2-3: sin kg → null', lineaSinKg, null);
+
+  // Test 5: mgAportesMargen descompone correctamente
+  const lineas = [
+    { tipo: 'ingreso', rubro: 'granos', monto_ars: 500000 },
+    { tipo: 'ingreso', rubro: 'rollos_vendidos', monto_ars: 200000 },
+    { tipo: 'ingreso', rubro: 'carne_producida', monto_ars: 300000 },
+    { tipo: 'ingreso', rubro: 'pastaje', monto_ars: 100000 },
+    { tipo: 'costo', rubro: 'labores', monto_ars: 150000 },
+  ];
+  const aportes = mgAportesMargen(lineas);
+  assertCerca('C2-3: agricola = granos+rollos = 700000', aportes.agricola, 700000, 1);
+  assertCerca('C2-3: ganadero = carne = 300000', aportes.ganadero, 300000, 1);
+  assertCerca('C2-3: otros = pastaje = 100000', aportes.otros, 100000, 1);
 }
 
 console.log(`\n${passed} pasados · ${failed} fallidos`);
