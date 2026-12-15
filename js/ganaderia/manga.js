@@ -797,6 +797,7 @@ function renderTabNovedades(novedades) {
           <td>${det}${n.descripcion || '—'}</td>
           <td>${n.cantidad ?? '—'}</td>
           <td style="white-space:nowrap">
+            <button class="btn btn-secondary" style="padding:2px 8px;font-size:11px" onclick="abrirResumenNovedad('${n.id}')">👁️</button>
             <button class="btn btn-secondary" style="padding:2px 8px;font-size:11px" onclick="abrirModalInforme('${n.id}')">📄</button>
             <button class="btn btn-secondary" style="padding:2px 8px;font-size:11px" onclick="verEditarNovedad('${n.id}')">✏️</button>
             <button class="btn btn-danger" style="padding:2px 8px;font-size:11px" onclick="borrarNovedadManga('${n.id}')">🗑️</button>
@@ -1089,6 +1090,7 @@ function renderVistaGlobal() {
           <td>${det}${n.descripcion || '—'}</td>
           <td>${n.cantidad ?? '—'}</td>
           <td style="white-space:nowrap">
+            <button class="btn btn-secondary" style="padding:2px 8px;font-size:11px" onclick="abrirResumenNovedad('${n.id}')">👁️</button>
             <button class="btn btn-secondary" style="padding:2px 8px;font-size:11px" onclick="abrirModalInforme('${n.id}')">📄</button>
             <button class="btn btn-secondary" style="padding:2px 8px;font-size:11px" onclick="verEditarNovedad('${n.id}')">✏️</button>
             <button class="btn btn-danger" style="padding:2px 8px;font-size:11px" onclick="borrarNovedadManga('${n.id}')">🗑️</button>

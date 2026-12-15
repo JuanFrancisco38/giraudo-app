@@ -2017,12 +2017,14 @@ function _renderFilaTrabajo(t, cols) {
   const insList = t.trabajo_insumos || [];
   const N = insList.length;
   const btnTd = (rs) => `<td${rs ? ` rowspan="${rs}"` : ''} style="white-space:nowrap;vertical-align:top">
-    <button class="btn btn-secondary" style="padding:4px 8px;font-size:12px;margin-right:4px" onclick="editarTrabajo('${t.id}')">✏️</button>
+    <button class="btn btn-secondary" style="padding:4px 8px;font-size:12px;margin-right:2px" onclick="abrirResumenTrabajo('${t.id}')">👁️</button>
+    <button class="btn btn-secondary" style="padding:4px 8px;font-size:12px;margin-right:2px" onclick="editarTrabajo('${t.id}')">✏️</button>
     <button class="btn btn-secondary" style="padding:4px 8px;font-size:12px" onclick="borrarTrabajo('${t.id}')">🗑️</button>
   </td>`;
 
+  const trClick = `style="cursor:pointer" onclick="if(!event.target.closest('button'))abrirResumenTrabajo('${t.id}')"`;
   if (N <= 1) {
-    return `<tr>${cols.map(k => `<td>${_celda(t, k)}</td>`).join('')}${btnTd()}</tr>`;
+    return `<tr ${trClick}>${cols.map(k => `<td>${_celda(t, k)}</td>`).join('')}${btnTd()}</tr>`;
   }
 
   // Multi-insumo: N sub-renglones de insumo + 1 fila de total = N+1 filas totales
@@ -2032,7 +2034,7 @@ function _renderFilaTrabajo(t, cols) {
   const cellBorder = 'border-bottom:1px solid #f0f0f0';
 
   // Fila 1: columnas estáticas con rowspan + primer insumo
-  const firstRow = `<tr style="${borderTop}">` +
+  const firstRow = `<tr style="${borderTop};cursor:pointer" onclick="if(!event.target.closest('button'))abrirResumenTrabajo('${t.id}')">` +
     cols.map(k => INSUMO_COLS.has(k)
       ? `<td style="${cellBorder}">${_celdaInsumo(insList[0], k, t)}</td>`
       : `<td rowspan="${rowspan}" style="vertical-align:top;${bgStripe}">${_celda(t, k)}</td>`

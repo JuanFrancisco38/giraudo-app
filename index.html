@@ -2946,6 +2946,51 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
         .tc-btn-copiar { flex:0 0 auto; background:transparent; border:1px solid var(--tar-borde); color:var(--tar-txt); border-radius:14px; padding:14px 20px; font-size:15px; font-weight:600; cursor:pointer; min-height:52px; }
         .tc-empty { text-align:center; padding:60px 20px; color:var(--tar-txt-sec); }
       </style>
+      <style>
+        /* ── Modales de resumen (trabajo y novedad) ── */
+        .rt-modal, .rn-modal {
+          background:var(--blanco);border:1px solid var(--gris-borde);border-radius:12px;
+          display:flex;flex-direction:column;width:90%;max-width:600px;max-height:90vh;
+          box-shadow:0 8px 32px rgba(0,0,0,.25);overflow:hidden;
+        }
+        @media(max-width:768px){
+          .rt-modal, .rn-modal { width:100%;max-width:100%;max-height:100vh;border-radius:0; }
+        }
+        .rt-modal-header, .rn-modal-header {
+          display:flex;justify-content:space-between;align-items:center;
+          padding:14px 18px;border-bottom:1px solid var(--gris-borde);flex-shrink:0;
+        }
+        .rt-modal-titulo, .rn-modal-titulo { font-size:15px;font-weight:700;color:var(--bordo); }
+        .rt-modal-cerrar, .rn-modal-cerrar {
+          background:none;border:none;font-size:20px;cursor:pointer;color:var(--texto-suave);line-height:1;
+        }
+        .rt-modal-body, .rn-modal-body { overflow-y:auto;flex:1;padding:0; }
+        .rt-modal-footer, .rn-modal-footer {
+          display:flex;gap:8px;padding:12px 18px;border-top:1px solid var(--gris-borde);
+          justify-content:flex-end;flex-shrink:0;flex-wrap:wrap;
+        }
+        .rt-tabla, .rn-tabla { width:100%;border-collapse:collapse; }
+        .rt-tabla td, .rn-tabla td { padding:5px 12px;border-bottom:1px solid var(--gris-borde);font-size:14px;vertical-align:top; }
+        .rt-lbl, .rn-lbl { color:var(--texto-suave);width:38%;font-weight:600;font-size:13px; }
+        .rt-val, .rn-val { font-size:14px; }
+        .rt-sec td, .rn-sec td {
+          background:var(--bordo);color:#fff;font-size:11px;font-weight:700;
+          letter-spacing:.4px;text-transform:uppercase;padding:5px 12px;
+        }
+        .rn-sec td { background:#1E4E79; }
+        .rt-ins-table, .rn-anim-table {
+          width:100%;border-collapse:collapse;font-size:13px;
+        }
+        .rt-ins-table th, .rn-anim-table th {
+          background:#f0f0f0;padding:4px 8px;text-align:left;font-size:11px;white-space:nowrap;
+        }
+        .rt-ins-table td, .rn-anim-table td { padding:3px 8px;border-bottom:1px solid #f0f0f0; }
+        .rt-ins-table tfoot td { font-weight:700;background:#f8f8f8; }
+        @media(max-width:768px){
+          .rt-tabla td, .rn-tabla td { font-size:15px;padding:6px 10px; }
+          .rt-lbl, .rn-lbl { font-size:13px; }
+        }
+      </style>
 
       <div class="tar-layout">
         <!-- Columna lista -->
@@ -3036,12 +3081,14 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
 <script src="js/ganaderia/planillas.js"></script>
 <script src="js/ganaderia/reporte_animales.js"></script>
 <script src="js/ganaderia/informe_trabajo.js"></script>
+<script src="js/ganaderia/resumen_novedad.js"></script>
 <script src="js/ganaderia/eventos.js"></script>
 <script src="js/ganaderia/pesadas.js"></script>
 <script src="js/ganaderia/hoteleria.js"></script>
 <script src="js/ganaderia/alimentacion.js"></script>
 <script src="js/agricultura/trabajos.js"></script>
 <script src="js/agricultura/reporte_trabajos.js"></script>
+<script src="js/agricultura/resumen_trabajo.js"></script>
 <script src="js/agricultura/tabla-precios.js"></script>
 <script src="js/agricultura/agro-dashboard.js"></script>
 <script src="js/agricultura/margenes_calc.js"></script>
