@@ -442,9 +442,14 @@ function mtrSetTercero(esTercero) {
     ? 'padding:9px 22px;border:2px solid #8B1A2F;border-radius:8px;background:#8B1A2F;color:#fff;cursor:pointer;font-size:13px;font-weight:600'
     : 'padding:9px 22px;border:2px solid #ddd;border-radius:8px;background:#fff;color:#333;cursor:pointer;font-size:13px;font-weight:600';
 
-  // Panel ejecutor: solo visible en campo propio
-  const wrapEj = document.getElementById('mtr-wrap-ejecutor');
-  if (wrapEj) wrapEj.style.display = esTercero ? 'none' : '';
+  // A terceros el servicio se hace siempre con máquinas propias
+  const titulo = document.getElementById('mtr-ejecutor-titulo');
+  if (titulo) titulo.textContent = esTercero ? '6. ¿Con qué maquinaria lo hicimos?' : '6. ¿Quién lo ejecuta?';
+  const optCont = document.getElementById('mtr-ejecutor-cont-label');
+  if (optCont) optCont.style.display = esTercero ? 'none' : 'flex';
+  const radioPropio = document.querySelector('input[name="mtr-ejecutor"][value="propio"]');
+  if (esTercero && radioPropio) radioPropio.checked = true;
+  mtrEjecutorChange();
 
   // Limpiar campo/lote al cambiar modo
   const campoEl = document.getElementById('mtr-campo-txt');
@@ -853,12 +858,12 @@ async function abrirModalTrabajo() {
         </div>
 
         <div id="mtr-wrap-ejecutor" style="margin-bottom:14px">
-          <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#8B1A2F;letter-spacing:.5px;margin-bottom:10px">6. ¿Quién lo ejecuta?</div>
+          <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#8B1A2F;letter-spacing:.5px;margin-bottom:10px" id="mtr-ejecutor-titulo">6. ¿Quién lo ejecuta?</div>
           <div style="display:flex;gap:20px;margin-bottom:12px">
             <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;font-weight:500">
               <input type="radio" name="mtr-ejecutor" value="propio" checked onchange="mtrEjecutorChange()"> Maquinaria propia
             </label>
-            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;font-weight:500">
+            <label id="mtr-ejecutor-cont-label" style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:13px;font-weight:500">
               <input type="radio" name="mtr-ejecutor" value="contratista" onchange="mtrEjecutorChange()"> Contratista externo
             </label>
           </div>
@@ -1033,6 +1038,8 @@ async function editarTrabajo(id) {
   const contRow = t.trabajo_contratista?.[0];
   const maqRow  = t.trabajo_maquinaria?.[0];
   if (contRow?.partes?.nombre) {
+    // Trabajo viejo a tercero con contratista: mostrarlo para no borrarlo al guardar
+    document.getElementById('mtr-ejecutor-cont-label').style.display = 'flex';
     document.querySelector('input[name="mtr-ejecutor"][value="contratista"]').checked = true;
     mtrEjecutorChange();
     setVal('mtr-contratista-nombre', contRow.partes.nombre);
@@ -1050,6 +1057,13 @@ async function editarTrabajo(id) {
       const sel = document.getElementById('mtr-operario-id');
       if (sel) [...sel.options].forEach(o => { if (o.text === maqRow.empleados.nombre) sel.value = o.value; });
     }
+  }
+
+  // Cobro en gasoil guardado (no la tarifa sugerida de hoy)
+  if (propietario && MTR_TIPO_GASOIL.has(t.tipo_labor)) {
+    document.getElementById('mtr-tarifa-lts').value = maqRow?.tarifa_gasoil ?? '';
+    document.getElementById('mtr-precio-gasoil').value = maqRow?.precio_gasoil_ars ?? '';
+    mtrCalcCobro();
   }
 
   // 7. Rastrillado vinculado (solo enrollado)
@@ -1165,6 +1179,10 @@ async function guardarTrabajoModal() {
     costo_total: monedaAPesos(i.total, i.moneda, dolar),
   }));
 
+  // El cobro en gasoil viaja en trabajo_maquinaria, aunque no se elija máquina
+  const cobraGasoil = esTercero && MTR_TIPO_GASOIL.has(_mtrTipo);
+  const guardaMaq = ejecutor === 'propio' && !!(maquinaId || operarioId || (cobraGasoil && (tarifaLts || cobroPesos)));
+
   const hayUsd = (tarifaMoneda === 'USD' && tarifaIngreso)
     || (ejecutor === 'contratista' && contMoneda === 'USD' && contIngreso)
     || insumos.some(i => i.moneda === 'USD' && (i.precio || i.total));
@@ -1186,12 +1204,12 @@ async function guardarTrabajoModal() {
     await sb('DELETE', 'trabajo_contratista',null, `?trabajo_id=eq.${tid}`);
     await sb('DELETE', 'trabajo_maquinaria', null, `?trabajo_id=eq.${tid}`);
 
-    if (ejecutor === 'propio' && (maquinaId || operarioId)) {
+    if (guardaMaq) {
       await sb('POST', 'trabajo_maquinaria', {
         trabajo_id: tid, maquina_id: maquinaId || undefined, operario_id: operarioId || undefined,
-        tarifa_gasoil: esTercero ? tarifaLts : null,
-        precio_gasoil_ars: esTercero ? precioGasoil : null,
-        cobro_total_pesos: esTercero ? cobroPesos : null,
+        tarifa_gasoil: cobraGasoil ? tarifaLts : null,
+        precio_gasoil_ars: cobraGasoil ? precioGasoil : null,
+        cobro_total_pesos: cobraGasoil ? cobroPesos : null,
       });
     } else if (ejecutor === 'contratista' && contratistaNombre) {
       const contId = await resolverParteId(contratistaNombre);
@@ -1351,14 +1369,14 @@ async function guardarTrabajoModal() {
     const tid = tRes[0].id;
 
     // 2. Ejecutor
-    if (ejecutor === 'propio' && (maquinaId || operarioId)) {
+    if (guardaMaq) {
       await sb('POST', 'trabajo_maquinaria', {
         trabajo_id: tid,
         maquina_id:   maquinaId || undefined,
         operario_id:  operarioId || undefined,
-        tarifa_gasoil:      esTercero ? tarifaLts    : null,
-        precio_gasoil_ars:  esTercero ? precioGasoil : null,
-        cobro_total_pesos:  esTercero ? entryPesos   : null,
+        tarifa_gasoil:      cobraGasoil ? tarifaLts    : null,
+        precio_gasoil_ars:  cobraGasoil ? precioGasoil : null,
+        cobro_total_pesos:  cobraGasoil ? entryPesos   : null,
       });
     } else if (contId) {
       await sb('POST', 'trabajo_contratista', { trabajo_id: tid, contratista_id: contId, costo: entryCostCont,
@@ -1788,7 +1806,7 @@ async function resolverParteId(nombre) {
 
 async function cargarTrabajos() {
   const [rows] = await Promise.all([
-    sb('GET', 'trabajos', '', '?select=id,fecha,created_at,tipo_labor,hectareas,tarifa_ha,cultivo,campania,cantidad_rollos,rendimiento,origen_id,trabajo_origen_id,tarifa_moneda,tarifa_ingreso,tarifa_tc,lotes(campo,lote,partes(nombre)),trabajo_insumos(*),trabajo_contratista(costo,moneda_ingreso,costo_ingreso,tc_ingreso,partes(nombre)),trabajo_maquinaria(horas,tarifa_gasoil,cobro_total_pesos,maquinaria(nombre),empleados(nombre))&order=fecha.desc,id.desc'),
+    sb('GET', 'trabajos', '', '?select=id,fecha,created_at,tipo_labor,hectareas,tarifa_ha,cultivo,campania,cantidad_rollos,rendimiento,origen_id,trabajo_origen_id,tarifa_moneda,tarifa_ingreso,tarifa_tc,lotes(campo,lote,partes(nombre)),trabajo_insumos(*),trabajo_contratista(costo,moneda_ingreso,costo_ingreso,tc_ingreso,partes(nombre)),trabajo_maquinaria(horas,tarifa_gasoil,precio_gasoil_ars,cobro_total_pesos,maquinaria(nombre),empleados(nombre))&order=fecha.desc,id.desc'),
     cargarDatosCostosInsumos()
   ]);
   trabajosTodos = rows || [];
@@ -1837,7 +1855,12 @@ function _celda(t, key) {
     case 'campania':
       return `<span style="font-size:13px">${_trabTxt(t.campania || '—')}</span>`;
     case 'contratista':
-      return `<span style="font-size:13px">${_trabTxt(t.trabajo_contratista?.[0]?.partes?.nombre || 'Propio')}</span>`;
+    {
+      // A terceros, mostrar con qué máquina se hizo
+      const maq = t.lotes?.partes?.nombre ? t.trabajo_maquinaria?.[0]?.maquinaria?.nombre : null;
+      return `<span style="font-size:13px">${_trabTxt(t.trabajo_contratista?.[0]?.partes?.nombre || 'Propio')}</span>`
+        + (maq ? `<div style="font-size:11px;color:#777">${_trabTxt(maq)}</div>` : '');
+    }
     case 'tarifa_ha': {
       const val = t.tarifa_ha
         || (tarifasTrabajos || []).find(r => normTipoTrab(r.tipo) === normTipoTrab(tl))?.tarifa_ha
