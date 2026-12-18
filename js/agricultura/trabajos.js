@@ -3,8 +3,8 @@ let _acCache = {};
 
 async function cargarCacheAutocomplete() {
   if (_acCache._cargado) return;
-  const rows = await sb('GET', 'trabajos_agricolas', '', '?order=fecha.desc&limit=500') || [];
-  const boletas = await sb('GET', 'boletas', '', '?order=fecha.desc&limit=500') || [];
+  const rows = await sbTodo('trabajos_agricolas', '?order=fecha.desc') || [];
+  const boletas = await sbTodo('boletas', '?order=fecha.desc') || [];
   const uniq = (arr) => [...new Set(arr.filter(Boolean))].sort();
   _acCache.contratista  = uniq(rows.map(r => r.contratista).filter(c => c && c !== 'Propio'));
   _acCache.cultivo      = uniq(rows.map(r => r.cultivo));
@@ -250,7 +250,7 @@ let _rubroActivoPanel = 'Agroquímicos';
 async function cargarPanelPreciosInsumos() {
   if (!_boletasInsumos) {
     const rubros = ['Agroquímicos', 'Semillas', 'Fertilizantes'];
-    const todas = await sb('GET', 'boletas', '', '?order=fecha.desc') || [];
+    const todas = await sbTodo('boletas', '?order=fecha.desc') || [];
     _boletasInsumos = todas.filter(b => rubros.includes(b.categoria)).map(b => {
       let obs = {};
       try { obs = JSON.parse(b.observaciones || '[]'); } catch(e) {}
@@ -1806,7 +1806,7 @@ async function resolverParteId(nombre) {
 
 async function cargarTrabajos() {
   const [rows] = await Promise.all([
-    sb('GET', 'trabajos', '', '?select=id,fecha,created_at,tipo_labor,hectareas,tarifa_ha,cultivo,campania,cantidad_rollos,rendimiento,origen_id,trabajo_origen_id,tarifa_moneda,tarifa_ingreso,tarifa_tc,lotes(campo,lote,partes(nombre)),trabajo_insumos(*),trabajo_contratista(costo,moneda_ingreso,costo_ingreso,tc_ingreso,partes(nombre)),trabajo_maquinaria(horas,tarifa_gasoil,precio_gasoil_ars,cobro_total_pesos,maquinaria(nombre),empleados(nombre))&order=fecha.desc,id.desc'),
+    sbTodo('trabajos', '?select=id,fecha,created_at,tipo_labor,hectareas,tarifa_ha,cultivo,campania,cantidad_rollos,rendimiento,origen_id,trabajo_origen_id,tarifa_moneda,tarifa_ingreso,tarifa_tc,lotes(campo,lote,partes(nombre)),trabajo_insumos(*),trabajo_contratista(costo,moneda_ingreso,costo_ingreso,tc_ingreso,partes(nombre)),trabajo_maquinaria(horas,tarifa_gasoil,precio_gasoil_ars,cobro_total_pesos,maquinaria(nombre),empleados(nombre))&order=fecha.desc,id.desc'),
     cargarDatosCostosInsumos()
   ]);
   trabajosTodos = rows || [];

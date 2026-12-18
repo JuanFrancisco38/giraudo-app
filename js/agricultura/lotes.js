@@ -54,7 +54,7 @@ let liqGranosParaLotes = [];
 
 async function cargarDatosCostosInsumos() {
   if (boletasParaLotes.length) return;
-  const boletas = await sb('GET', 'boletas', '');
+  const boletas = await sbTodo('boletas');
   boletasParaLotes = (boletas || []).filter(b => {
     try { return JSON.parse(b.observaciones || '{}').tipo_factura === 'recibida'; } catch(e) { return false; }
   });
@@ -68,9 +68,9 @@ async function cargarLotes() {
 
   const [lotes, trabajos, boletas, liqs, precios] = await Promise.all([
     sb('GET', 'lotes', '', '?propietario_id=is.null&activo=eq.true&order=campo,lote'),
-    sb('GET', 'trabajos_agricolas', '', '?tipo=neq.alimentacion'),
-    sb('GET', 'boletas', ''),
-    sb('GET', 'liquidaciones_granos', ''),
+    sbTodo('trabajos_agricolas', '?tipo=neq.alimentacion'),
+    sbTodo('boletas'),
+    sbTodo('liquidaciones_granos'),
     sb('GET', 'tabla_precios', '', '')
   ]);
   lotesData = lotes || [];

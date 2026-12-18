@@ -157,7 +157,7 @@ async function guardarBoleta() {
 
   const numero = document.getElementById('bol-num').value;
   if (numero) {
-    const todas = await sb('GET', 'boletas', '', '?order=fecha.desc');
+    const todas = await sbTodo('boletas', '?order=fecha.desc');
     const dup = (todas || []).some(b => {
       try { const e = JSON.parse(b.observaciones || '{}'); return (!e.tipo_factura || e.tipo_factura === 'recibida') && e.numero_comprobante === numero; } catch(err) { return false; }
     });
@@ -350,14 +350,8 @@ function _boletasFiltradas({ sinAnio = false, sinFechas = false } = {}) {
 async function cargarBoletas() {
   const btnArca = document.getElementById('btn-control-arca');
   if (btnArca) btnArca.style.display = esAdmin() ? '' : 'none';
-  // De a 1000: Supabase corta ahí y los totales por año quedarían incompletos
-  const todas = [];
-  for (let desde = 0; ; desde += 1000) {
-    const pag = await sb('GET', 'boletas', '', `?order=fecha.desc,id&limit=1000&offset=${desde}`);
-    if (!pag) { toast('❌ No se pudieron cargar las boletas', 'var(--rojo)'); return; }
-    todas.push(...pag);
-    if (pag.length < 1000) break;
-  }
+  const todas = await sbTodo('boletas', '?order=fecha.desc');
+  if (!todas) { toast('❌ No se pudieron cargar las boletas', 'var(--rojo)'); return; }
   boletasTodas = todas.filter(r => {
     try { const t = JSON.parse(r.observaciones || '{}').tipo_factura; return !t || t === 'recibida'; } catch(e) { return true; }
   });

@@ -135,7 +135,7 @@ async function guardarFacturaEmitida() {
 
   const numero = document.getElementById('fe-num').value;
   if (numero) {
-    const todas = await sb('GET', 'boletas', '', '?order=fecha.desc');
+    const todas = await sbTodo('boletas', '?order=fecha.desc');
     const dup = (todas || []).some(b => {
       try { const e = JSON.parse(b.observaciones || '{}'); return e.tipo_factura === 'emitida' && e.numero_comprobante === numero; } catch(err) { return false; }
     });
@@ -251,7 +251,7 @@ function filtrarFemitReset() { femitPagina = 1; renderFacturasEmitidas(); }
 function irPaginaFemit(p) { femitPagina = p; renderFacturasEmitidas(); window.scrollTo({ top: document.getElementById('section-facturas_emitidas').offsetTop, behavior: 'smooth' }); }
 
 async function cargarFacturasEmitidas() {
-  const rows = await sb('GET', 'boletas', '', '?order=fecha.desc');
+  const rows = await sbTodo('boletas', '?order=fecha.desc');
   femitTodas = (rows || []).filter(r => {
     try { return JSON.parse(r.observaciones || '{}').tipo_factura === 'emitida'; } catch(e) { return false; }
   });

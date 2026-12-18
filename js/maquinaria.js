@@ -20,7 +20,7 @@ async function cargarMaquinaria() {
   const [maq, mant, trab] = await Promise.all([
     sb('GET', 'maquinaria', null, '?order=categoria,nombre'),
     sb('GET', 'mantenimiento', null, '?order=fecha.desc'),
-    sb('GET', 'trabajos', null, '?select=id,fecha,tipo_labor,hectareas,cultivo,campania,cantidad_rollos,rendimiento,tarifa_ha,lotes(lote,campo,partes(nombre)),trabajo_maquinaria(maquina_id,operario_id,tarifa_gasoil,cobro_total_pesos,empleados(nombre)),trabajo_factura(tarifa_ha,subtotal,iva_pct,iva_monto,total,tipo_cambio,total_usd)&order=fecha.desc')
+    sbTodo('trabajos', '?select=id,fecha,tipo_labor,hectareas,cultivo,campania,cantidad_rollos,rendimiento,tarifa_ha,lotes(lote,campo,partes(nombre)),trabajo_maquinaria(maquina_id,operario_id,tarifa_gasoil,cobro_total_pesos,empleados(nombre)),trabajo_factura(tarifa_ha,subtotal,iva_pct,iva_monto,total,tipo_cambio,total_usd)&order=fecha.desc')
   ]);
   maquinas = maq || [];
   mantenimientos = mant || [];

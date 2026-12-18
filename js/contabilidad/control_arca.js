@@ -192,13 +192,8 @@ async function arcaLeerArchivo(file) {
 
 // null = falló la consulta (no es lo mismo que "no hay nada cargado")
 async function _arcaLeerCargado() {
-  const boletas = [];
-  for (let desde = 0; ; desde += 1000) {
-    const pag = await sb('GET', 'boletas', '', `?select=id,fecha,proveedor,monto,observaciones&order=id&limit=1000&offset=${desde}`);
-    if (!pag) return null;
-    boletas.push(...pag);
-    if (pag.length < 1000) break;
-  }
+  const boletas = await sbTodo('boletas', '?select=id,fecha,proveedor,monto,observaciones');
+  if (!boletas) return null;
   const ignorados = await sb('GET', 'arca_ignorados', '', '?order=created_at');
   if (!ignorados) return null;
   return { boletas, ignorados };

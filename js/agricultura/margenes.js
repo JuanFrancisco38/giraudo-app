@@ -3,8 +3,11 @@
 // ── Helpers de acceso a Supabase ──────────────────────────────────────────────
 
 // Lectura segura: siempre devuelve array (nunca null).
+// Las tablas que crecen se leen enteras; el resto (y lo que ya pide limit) de una vez
+const MG_TABLAS_GRANDES = ['boletas', 'liquidaciones_granos', 'lote_ciclos', 'margenes_lote', 'alquiler_cuotas'];
 async function _mgGet(table, query) {
-  return (await sb('GET', table, null, query)) || [];
+  const entera = MG_TABLAS_GRANDES.includes(table) && !/[?&](limit=|id=eq\.)/.test(query);
+  return (await (entera ? sbTodo(table, query) : sb('GET', table, null, query))) || [];
 }
 
 // Escritura con error visible: si sb() devuelve null muestra toast rojo.
@@ -40,16 +43,7 @@ let _mgFichaBoletas  = [];   // boletas de la última ficha cargada
 
 // Carga todos los trabajos con paginación (Supabase limita a 1000 por request)
 async function _mgCargarTodosTrabajos(selectStr) {
-  const PAGE = 900;
-  let offset = 0, todos = [];
-  while (true) {
-    const qs = `${selectStr}&order=fecha.asc&offset=${offset}&limit=${PAGE}`;
-    const pagina = await sb('GET', 'trabajos', '', qs) || [];
-    todos = todos.concat(pagina);
-    if (pagina.length < PAGE) break;
-    offset += PAGE;
-  }
-  return todos;
+  return (await sbTodo('trabajos', `${selectStr}&order=fecha.asc`)) || [];
 }
 
 // ── Carga principal ───────────────────────────────────────────────────────────
@@ -127,15 +121,8 @@ function _mgResolverLoteId(campoTexto, loteTexto) {
 
 async function _mgCargarDiagnosticoLegacy() {
   // Cargar todos los registros legacy con paginación
-  const PAGE = 900;
-  let legAll = [], offset = 0;
-  while (true) {
-    const p = await sb('GET', 'trabajos_agricolas', '',
-      `?select=id,campo,lote,contratista,cliente,campania,tipo,cultivo,fecha,hectareas&order=campania.asc,fecha.asc&offset=${offset}&limit=${PAGE}`) || [];
-    legAll = legAll.concat(p);
-    if (p.length < PAGE) break;
-    offset += PAGE;
-  }
+  const legAll = (await sbTodo('trabajos_agricolas',
+    '?select=id,campo,lote,contratista,cliente,campania,tipo,cultivo,fecha,hectareas&order=campania.asc,fecha.asc')) || [];
 
   // Propios = campo coincide con alias de campo propio
   const propios = legAll.filter(r => _MG_CAMPOS_PROPIOS_RE.test(r.campo || ''));

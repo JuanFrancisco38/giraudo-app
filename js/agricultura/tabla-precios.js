@@ -172,7 +172,7 @@ async function sincronizarDesdeFacturas() {
   btn.disabled = true; btn.textContent = '⏳ Sincronizando...';
 
   // Leer todas las boletas recibidas
-  const boletas = await sb('GET', 'boletas', '', '');
+  const boletas = await sbTodo('boletas');
   const recibidas = (boletas || []).filter(b => {
     try {
       const e = JSON.parse(b.observaciones || '{}');

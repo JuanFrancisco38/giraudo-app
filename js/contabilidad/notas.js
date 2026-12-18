@@ -119,7 +119,7 @@ async function guardarNota(tipo) {
 
   const numero = g('num').value;
   if (numero) {
-    const todas = await sb('GET', 'boletas', '', '?order=fecha.desc');
+    const todas = await sbTodo('boletas', '?order=fecha.desc');
     const dup = (todas || []).some(b => {
       try { const e = JSON.parse(b.observaciones || '{}'); return e.tipo_factura === tipo && e.numero_comprobante === numero; } catch(err) { return false; }
     });
@@ -202,7 +202,7 @@ function irPaginaNota_nc(p) { irPaginaNota('nota_credito', p); }
 function irPaginaNota_nd(p) { irPaginaNota('nota_debito', p); }
 
 async function cargarNotas(tipo) {
-  const rows = await sb('GET', 'boletas', '', '?order=fecha.desc');
+  const rows = await sbTodo('boletas', '?order=fecha.desc');
   notaState[tipo].todas = (rows || []).filter(r => {
     try { return JSON.parse(r.observaciones || '{}').tipo_factura === tipo; } catch(e) { return false; }
   });

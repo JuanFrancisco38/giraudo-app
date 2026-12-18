@@ -1620,7 +1620,7 @@ async function _alqSincronizarBoleta(cuota, contrato, docs) {
   // Buscar duplicados antes de crear
   const numNorm = (docFact.numero || '').replace(/\D/g, '');
   const fechaDoc = datosFactura.fecha ? datosFactura.fecha.slice(0, 10) : null;
-  const todasBoletas = await sb('GET', 'boletas', '', '?order=fecha.desc&limit=200') || [];
+  const todasBoletas = await sbTodo('boletas', '?order=fecha.desc') || [];
 
   let boletaDup = null;
   if (numNorm && parte) {

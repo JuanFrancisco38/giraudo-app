@@ -30,7 +30,7 @@ async function cargarProyecciones() {
   }
 
   const [boletas, cheques, costosFijos, creditosActivos] = await Promise.all([
-    sb('GET', 'boletas', '', '?order=fecha.desc') || [],
+    sbTodo('boletas', '?order=fecha.desc') || [],
     sb('GET', 'cheques', '', '?tipo=eq.emitido&estado=eq.cartera&order=fecha_cobro.desc') || [],
     sb('GET', 'costos_fijos', '', '?activo=eq.true&order=nombre') || [],
     sb('GET', 'creditos', '', '?activo=eq.true') || [],

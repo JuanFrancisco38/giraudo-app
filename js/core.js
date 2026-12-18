@@ -98,6 +98,23 @@ async function sb(method, table, data=null, query='') {
   return text ? JSON.parse(text) : [];
 }
 
+// Lee la tabla entera de a 1000 (Supabase corta ahí sin avisar). null si falla alguna página.
+// El orden termina en id para que no se repitan ni se salteen filas entre páginas.
+async function sbTodo(table, query = '') {
+  const partes = query.replace(/^\?/, '').split('&').filter(Boolean);
+  const i = partes.findIndex(p => p.startsWith('order='));
+  const orden = i < 0 ? [] : partes.splice(i, 1)[0].slice(6).split(',');
+  if (!orden.some(c => c.split('.')[0] === 'id')) orden.push('id');
+  partes.push('order=' + orden.join(','), 'limit=1000');
+  const filas = [];
+  for (let desde = 0; ; desde += 1000) {
+    const pag = await sb('GET', table, '', `?${partes.join('&')}&offset=${desde}`);
+    if (!pag) return null;
+    filas.push(...pag);
+    if (pag.length < 1000) return filas;
+  }
+}
+
 function _mostrarLoginVencido() {
   if (typeof USUARIO !== 'undefined') {
     localStorage.removeItem(typeof SESION_KEY !== 'undefined' ? SESION_KEY : 'giraudo_sesion');

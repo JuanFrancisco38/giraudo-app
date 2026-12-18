@@ -1,6 +1,6 @@
 async function cargarAgroDashboard() {
   const [trabajos, liqGranos] = await Promise.all([
-    sb('GET', 'trabajos_agricolas', '', '?tipo=neq.alimentacion&order=fecha.desc'),
+    sbTodo('trabajos_agricolas', '?tipo=neq.alimentacion&order=fecha.desc'),
     sb('GET', 'liquidaciones_granos', '', '?campania=eq.25/26')
   ]);
 
