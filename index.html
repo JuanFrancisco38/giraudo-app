@@ -39,6 +39,7 @@ body{font-family:'Segoe UI',system-ui,sans-serif;background:var(--gris);color:va
 .sidebar-logo{padding:20px 16px 16px;border-bottom:1px solid rgba(255,255,255,0.15)}
 .sidebar-logo h1{font-size:16px;font-weight:700;letter-spacing:0.5px}
 .sidebar-logo p{font-size:11px;opacity:0.7;margin-top:2px}
+.sidebar-logo-img{display:block;width:100%;max-width:200px;height:auto;margin:0 0 6px}
 .sidebar-section{padding:12px 16px 6px 16px;font-size:10px;text-transform:uppercase;letter-spacing:1px;opacity:0.5;font-weight:600;display:flex;align-items:center;justify-content:space-between;cursor:pointer;user-select:none}
 .sidebar-section:hover{opacity:0.8}
 .sidebar-section .nav-chevron{font-size:10px;transition:transform 0.2s}
@@ -159,9 +160,8 @@ tr:hover td{background:var(--gris)}
 <div id="login-overlay" style="position:fixed;inset:0;z-index:99999;background:var(--bordo);display:flex;align-items:center;justify-content:center;padding:16px">
   <div style="background:#fff;border-radius:16px;padding:32px 28px;width:100%;max-width:380px;box-shadow:0 8px 40px rgba(0,0,0,0.3)">
     <div style="text-align:center;margin-bottom:24px">
-      <div style="font-size:36px;margin-bottom:8px">🌾</div>
-      <div style="font-size:20px;font-weight:700;color:var(--bordo)">Grupo Giraudo</div>
-      <div style="font-size:13px;color:var(--texto-suave);margin-top:4px">Sistema de gestión agropecuaria</div>
+      <img src="img/logo-giraudo.png" alt="Agropecuaria Giraudo" style="width:100%;max-width:300px;height:auto;display:block;margin:0 auto 10px">
+      <div style="font-size:13px;color:var(--texto-suave)">Sistema de gestión agropecuaria</div>
     </div>
     <form onsubmit="event.preventDefault();iniciarSesion(document.getElementById('login-usuario').value,document.getElementById('login-clave').value)">
       <div style="margin-bottom:14px">
@@ -194,7 +194,7 @@ tr:hover td{background:var(--gris)}
 <!-- SIDEBAR -->
 <aside class="sidebar" id="sidebar">
   <div class="sidebar-logo">
-    <h1>🌾 Grupo Giraudo</h1>
+    <img src="img/logo-giraudo-blanco.png" alt="Agropecuaria Giraudo" class="sidebar-logo-img">
     <p>Sistema de gestión agropecuaria</p>
   </div>
   <div class="sidebar-section" onclick="toggleNav(this)">Principal <span class="nav-chevron">▾</span></div>
