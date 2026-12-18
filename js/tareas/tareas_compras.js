@@ -145,10 +145,23 @@ async function tcCopiar() {
 }
 
 // ── Anotar algo para comprar (crea/usa tarjeta "Compras varias") ──────────────
+let _tcAnotando = false;
+
 async function tcAnotarItem() {
   const inp = document.getElementById('tc-anotar-input');
   const item = (inp?.value || '').trim();
-  if (!item) return;
+  if (!item || _tcAnotando) return;
+  inp.value = '';
+  inp.focus();
+  _tcAnotando = true;
+  try {
+    if (!await _tcGuardarItem(item) && !inp.value) inp.value = item;
+  } finally {
+    _tcAnotando = false;
+  }
+}
+
+async function _tcGuardarItem(item) {
 
   // Elegir sección para "Compras varias": compras si visible, si no la primera visible
   const secsVis = _tarSeccionesVisibles();
@@ -168,11 +181,11 @@ async function tcAnotarItem() {
       estado: 'pendiente',
       creado_por: USUARIO?.usuario || null,
     }, '?select=id', 'Crear tarjeta Compras varias');
-    if (!res) { toast('No se pudo crear la tarjeta', 'var(--rojo)'); return; }
+    if (!res) { toast('No se pudo crear la tarjeta', 'var(--rojo)'); return false; }
     const nuevaId = Array.isArray(res) ? res[0]?.id : res?.id;
     await cargarTareas();
     tarjeta = _tarTodas.find(t => t.id === nuevaId);
-    if (!tarjeta) { toast('No se pudo crear la tarjeta', 'var(--rojo)'); return; }
+    if (!tarjeta) { toast('No se pudo crear la tarjeta', 'var(--rojo)'); return false; }
   }
 
   const orden = (tarjeta.tarea_compras?.length || 0);
@@ -183,9 +196,8 @@ async function tcAnotarItem() {
     creado_por: USUARIO?.usuario || null,
   };
   const res2 = await _sbW('POST', 'tarea_compras', payload, '', 'Anotar compra');
-  if (!res2) { toast('No se pudo agregar', 'var(--rojo)'); return; }
-  if (inp) inp.value = '';
+  if (!res2) { toast('No se pudo agregar', 'var(--rojo)'); return false; }
   await cargarTareas();
   _tcRender();
-  document.getElementById('tc-anotar-input')?.focus();
+  return true;
 }
