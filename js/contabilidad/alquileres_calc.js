@@ -3,6 +3,7 @@
 
 // CUIT de Giraudo SH — aparece en liquidaciones
 const CUIT_GIRAUDO_SH = '30-71599118-3';
+const CUIT_FJG = '20-16226904-7'; // Francisco J. Giraudo
 
 // Tolerancia para considerar que los comprobantes cubren el neto (pesos enteros vs. centavos)
 const ALQ_TOLERANCIA_PAGO = 10;
@@ -317,7 +318,7 @@ function resumenCampania(contratos, cuotas, docs, campStr) {
 // ── Export (node o browser) ───────────────────────────────────────────────────
 if (typeof module !== 'undefined') {
   module.exports = { kgCuota, mesCuota, mesIndice, campania, totalCuota, netoCuota,
-    generarCuotas, sumarMeses, fmtPesos, CUIT_GIRAUDO_SH, estadoCuota, faltantes,
+    generarCuotas, sumarMeses, fmtPesos, CUIT_GIRAUDO_SH, CUIT_FJG, estadoCuota, faltantes,
     importeEnLetras, ultimoDiaMes, mesLargo, armarBoletaDeAlquiler, resumenCampania,
     ALQ_TOLERANCIA_PAGO };
 }

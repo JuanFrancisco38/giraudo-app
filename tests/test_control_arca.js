@@ -1,0 +1,109 @@
+// Tests del control contra ARCA (funciones puras)
+const A = require('../js/contabilidad/control_arca_calc');
+
+let pass = 0, fail = 0;
+function ok(label, cond, extra) {
+  if (cond) { pass++; console.log(`  ✅ ${label}`); }
+  else { fail++; console.error(`  ❌ ${label}`, extra === undefined ? '' : JSON.stringify(extra)); }
+}
+
+const ENC = ['Fecha','Tipo','Punto de Venta','Número Desde','Número Hasta','Cód. Autorización','Tipo Doc. Emisor',
+  'Nro. Doc. Emisor','Denominación Emisor','Tipo Doc. Receptor','Nro. Doc. Receptor','Tipo Cambio','Moneda',
+  'Neto Grav. IVA 0%','IVA 2,5%','Neto Grav. IVA 2,5%','IVA 5%','Neto Grav. IVA 5%','IVA 10,5%','Neto Grav. IVA 10,5%',
+  'IVA 21%','Neto Grav. IVA 21%','IVA 27%','Neto Grav. IVA 27%','Neto Gravado Total','Neto No Gravado','Op. Exentas',
+  'Otros Tributos','Total IVA','Imp. Total'];
+const COOP = ['30533440300', 'COOPERATIVA AGROPECUARIA POZO DEL MOLLE LIMITADA'];
+function fila(fecha, tipo, pv, num, [cuit, nombre], total, extra = {}) {
+  const v = { 'Fecha': fecha, 'Tipo': tipo, 'Punto de Venta': pv, 'Número Desde': num, 'Número Hasta': num,
+    'Nro. Doc. Emisor': cuit, 'Denominación Emisor': nombre, 'Nro. Doc. Receptor': '30715991183',
+    'Tipo Cambio': 1, 'Moneda': '$', 'Imp. Total': total, ...extra };
+  return ENC.map(c => v[c] ?? '');
+}
+const TA = '81 - Tique Factura A';
+// Sección 9 de la spec: Giraudo SH, noviembre 2026
+const FILAS = [
+  ['Mis Comprobantes Recibidos - CUIT 30715991183'], ENC,
+  fila('03/11/2026', TA, 30, 38454, COOP, 22068.50),
+  fila('04/11/2026', '11 - Factura C', 2, 633, ['20356681070', 'ALBORNOZ MAXIMILIANO DAVID'], 1100980),
+  fila('08/11/2026', TA, 59, 20382, ['30645544265', 'GAS NATURAL COMPRIMIDO VILLA MARIA S A'], 85003.07),
+  fila('11/11/2026', '1 - Factura A', 6, 32237, ['20208497651', 'MAGO GUSTAVO ENRIQUE'], 856728.60,
+    { 'IVA 10,5%': 81408.60, 'Neto Grav. IVA 10,5%': 775320 }),
+  fila('12/11/2026', TA, 30, 39040, COOP, 10594.38),
+  fila('12/11/2026', TA, 30, 39094, COOP, 8360),
+  fila('13/11/2026', TA, 30, 39198, COOP, 33202.50),
+  fila('17/11/2026', TA, 12, 60846, ['30707518320', 'VALENTIN CAON S.R.L.'], 80007.93),
+  fila('18/11/2026', '1 - Factura A', 4, 54, ['30716874709', 'PANGARA S.A.'], 11050000,
+    { 'IVA 10,5%': 1050000, 'Neto Grav. IVA 10,5%': 10000000 }),
+  fila(46356, '63 - Liquidaciónes A', 3, 79047, ['30999228565', 'BANCO DE LA PROVINCIA DE CORDOBA SA'], 69647.42,
+    { 'IVA 10,5%': 18.38, 'Neto Grav. IVA 10,5%': 175.04, 'IVA 21%': 12054, 'Neto Grav. IVA 21%': 57400, 'Total IVA': 12072.38 }),
+];
+const boleta = (id, fecha, proveedor, monto, numero, extra = {}) => ({ id, fecha, proveedor, monto,
+  observaciones: JSON.stringify({ tipo_factura: 'recibida', firma: 'Giraudo SH', numero_comprobante: numero, ...extra }) });
+const BOLETAS = [
+  boleta('a', '2026-11-04', 'ALBORNOZ', 1100980, '00002-00000633'),
+  boleta('b', '2026-12-03', 'AZCONA, RAUL', 5000, '00003-00000063'),
+];
+
+console.log('\n── Lectura del Excel ──');
+const { comprobantes } = A.parsearArca(FILAS);
+ok('10 comprobantes, salteando título y encabezados', comprobantes?.length === 10);
+ok('columnas por nombre aunque cambien de orden', A.parsearArca(FILAS.map((f, i) => (i ? [...f].reverse() : f))).comprobantes?.[0].total === 22068.50);
+ok('fecha en texto y como número de serie', comprobantes[0].fecha === '2026-11-03' && comprobantes[9].fecha === '2026-11-30', comprobantes[9].fecha);
+ok('código y nombre del tipo', comprobantes[9].tipoCod === '63' && comprobantes[9].tipoNombre === 'Liquidación A');
+ok('importes con formato argentino', A.arcaNumero('1.100.980,50') === 1100980.5 && A.arcaNumero('22068.5') === 22068.5);
+ok('archivo que no es de ARCA da error', !!A.parsearArca([['a', 'b']]).error);
+const usd = A.parsearArca([ENC, fila('03/11/2026', '1 - Factura A', 1, 1, COOP, 100, { 'Moneda': 'USD', 'Tipo Cambio': 1450 })]).comprobantes[0];
+ok('en dólares: total × tipo de cambio', usd.total === 145000 && usd.tipoCambio === 1450);
+
+console.log('\n── Firma y período ──');
+ok('detecta Giraudo SH', A.firmaDeArca(comprobantes)?.firma === 'Giraudo SH');
+ok('detecta Francisco J.', A.firmaDeArca([{ receptor: '20162269047' }])?.firma === 'Francisco J. Giraudo');
+ok('receptor desconocido o mezclado → null', !A.firmaDeArca([{ receptor: '1' }]) && !A.firmaDeArca([{ receptor: '30715991183' }, { receptor: '20162269047' }]));
+ok('período: meses completos', JSON.stringify(A.periodoArca(comprobantes)) === '{"desde":"2026-11-01","hasta":"2026-11-30"}');
+
+console.log('\n── Números cargados ──');
+for (const [txt, pv, numero] of [['00003-00000063', 3, 63], ['0028-00015090', 28, 15090], ['2-2938', 2, 2938],
+  ['A05020-00001229', 5020, 1229], ['0001 00003491', 1, 3491], ['A 0001-00001234', 1, 1234], ['9999999', null, 9999999], ['', null, null]]) {
+  const n = A.normalizarNumeroCbte(txt);
+  ok(`"${txt}" → (${pv}, ${numero})`, n.pv === pv && n.numero === numero, n);
+}
+ok('número de salida a 4 o 5 dígitos', A.numeroCbteArca({ pv: 3, numero: 79047 }) === '0003-00079047' && A.numeroCbteArca({ pv: 12345, numero: 1 }) === '12345-00000001');
+ok('CUIT con guiones', A.cuitConGuiones('30533440300') === '30-53344030-0');
+
+console.log('\n── Comparación ──');
+const cargadas = A.agruparCargadas(BOLETAS, 'Giraudo SH');
+const r = A.clasificarArca(comprobantes, cargadas, []);
+ok('datos reales: 10 en ARCA · 1 coincide · 9 faltan · 0 no están',
+  r.enArca === 10 && r.coinciden.length === 1 && r.faltan.length === 9 && r.noEnArca.length === 0,
+  [r.enArca, r.coinciden.length, r.faltan.length, r.noEnArca.length]);
+ok('coincide el 633 de Albornoz', r.coinciden[0].numero === 633 && !r.coinciden[0].difiere);
+ok('faltan ordenados por fecha descendente', r.faltan[0].numero === 79047 && r.faltan[8].numero === 38454);
+const porItems = A.agruparCargadas([boleta('1', '2026-11-18', 'Pangara', 6000000, '4-54'), boleta('2', '2026-11-18', 'Pangara', 5050000, '4-54')], 'Giraudo SH');
+ok('suma los ítems de una factura', porItems.length === 1 && porItems[0].total === 11050000);
+ok('otra firma no cuenta', A.agruparCargadas(BOLETAS, 'Francisco J. Giraudo').length === 0);
+const media = A.clasificarArca(comprobantes, A.agruparCargadas([boleta('1', '2026-11-18', 'Pangara', 6000000, '4-54')], 'Giraudo SH'), []);
+ok('total distinto: coincide y queda marcado', media.coinciden.length === 1 && media.coinciden[0].difiere);
+const otroCuit = A.clasificarArca(comprobantes, A.agruparCargadas([boleta('1', '2026-11-18', 'Pangara', 11050000, '4-54', { cuit_proveedor: '20-11111111-1' })], 'Giraudo SH'), []);
+ok('mismo número pero otro CUIT no coincide', otroCuit.coinciden.length === 0 && otroCuit.noEnArca.length === 1);
+const soloGenerica = A.clasificarArca(comprobantes, A.agruparCargadas([boleta('1', '2026-11-03', 'Cooperativa de Tambos', 5, '30-38454')], 'Giraudo SH'), []);
+ok('nombre genérico no alcanza', soloGenerica.coinciden.length === 0);
+const ig = A.clasificarArca(comprobantes, cargadas, [{ cuit_emisor: '30716874709', tipo_cbte: '1', punto_venta: 4, numero: 54 }]);
+ok('ignorado: sale de faltan', ig.faltan.length === 8 && ig.ignoradas.length === 1);
+const conNota = A.parsearArca([...FILAS, fila('20/11/2026', '3 - Nota de Crédito A', 4, 9, COOP, 100)]).comprobantes;
+const rn = A.clasificarArca(conNota, cargadas, []);
+ok('las notas van aparte', rn.notas.length === 1 && rn.faltan.length === 9 && rn.enArca === 10);
+
+console.log('\n── Ítems para el formulario ──');
+const suma = c => Math.round(A.itemsDesdeArca(c).reduce((a, i) => a + i.total, 0) * 100) / 100;
+ok('en todos, los ítems suman Imp. Total', comprobantes.filter(c => c.alicuotas.length).every(c => Math.abs(suma(c) - c.total) <= 0.05));
+const liq = A.itemsDesdeArca(comprobantes[9]);
+ok('Liquidación A: dos alícuotas', liq.length === 2 && liq[0].pct_iva === 10.5 && liq[0].subtotal === 175.04 && liq[1].pct_iva === 21 && liq[1].iva === 12054, liq);
+const fc = A.itemsDesdeArca(comprobantes[1]);
+ok('Factura C: un ítem sin IVA', fc.length === 1 && fc[0].total === 1100980 && fc[0].iva === 0 && fc[0].pct_iva === 0);
+const mixto = A.parsearArca([ENC, fila('03/11/2026', '1 - Factura A', 1, 1, COOP, 1330,
+  { 'IVA 21%': 210, 'Neto Grav. IVA 21%': 1000, 'Neto No Gravado': 50, 'Op. Exentas': 40, 'Otros Tributos': 30 })]).comprobantes[0];
+const im = A.itemsDesdeArca(mixto);
+ok('no gravado + exentas y percepciones aparte', im.length === 3 && im[1].total === 90 && im[2].total === 30 && suma(mixto) === 1330, im);
+
+console.log(`\n${pass} pasados · ${fail} fallidos`);
+if (fail > 0) process.exit(1);

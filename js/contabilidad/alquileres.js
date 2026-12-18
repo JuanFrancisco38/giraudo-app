@@ -1862,7 +1862,6 @@ function _esc(s) {
 
 const _JSPDF_URL  = 'https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js';
 const _PDFLIB_URL = 'https://cdnjs.cloudflare.com/ajax/libs/pdf-lib/1.17.1/pdf-lib.min.js';
-const CUIT_FJG    = '20-16226904-7'; // Francisco J. Giraudo
 
 function _alqCargarLib(url) {
   return new Promise((resolve, reject) => {

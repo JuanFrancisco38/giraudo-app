@@ -12,6 +12,7 @@ function filtrarRubroBoleta(rubro) {
 let bolArchivoActual = null;
 
 function abrirFormBoleta() {
+  if (typeof arcaQuitarBarra === 'function') arcaQuitarBarra();
   const form = document.getElementById('form-boleta');
   const abriendo = form.style.display === 'none' || !form.style.display;
   toggleForm('form-boleta');
@@ -36,7 +37,7 @@ function agregarItemBoleta(d = {}) {
       <button type="button" class="btn btn-secondary" style="padding:2px 8px;font-size:12px" onclick="document.getElementById('bol-item-${i}').remove()">✕ Quitar</button>
     </div>
     <div class="form-grid">
-      <div class="form-group"><label>Rubro</label><select class="bi-rubro">${rubroOptions(d.rubro)}</select></div>
+      <div class="form-group"><label>Rubro</label><select class="bi-rubro">${d.rubro === '' ? '<option value="" selected>— Elegir rubro —</option>' : ''}${rubroOptions(d.rubro)}</select></div>
       <div class="form-group full"><label>Descripción A — Concepto / producto (con concentración)</label><input type="text" class="bi-desc" value="${(d.descripcion_a||'').replace(/"/g,'&quot;')}" placeholder="Ej: Glifosato 75%"></div>
       <div class="form-group"><label>Descripción B — Cantidad</label><input type="number" step="any" class="bi-cant" value="${d.cantidad||''}" placeholder="Ej: 200"></div>
       <div class="form-group"><label>Unidad</label><select class="bi-unidad">${unidades.map(u => `<option value="${u}"${u===(d.unidad||'')?' selected':''}>${u||'—'}</option>`).join('')}</select></div>
@@ -45,9 +46,12 @@ function agregarItemBoleta(d = {}) {
       <div class="form-group full"><label>Descripción D — Destino (cultivo / lote / actividad)</label><input type="text" class="bi-destino" value="${(d.destino||'').replace(/"/g,'&quot;')}" placeholder="Lo completás vos"></div>
       <div class="form-group"><label>Subtotal (en pesos)</label><input type="number" step="any" class="bi-sub" value="${d.subtotal||''}" oninput="calcIvaItem(this)"></div>
       <div class="form-group"><label>% IVA</label><select class="bi-pctiva" onchange="calcIvaItem(this)">
+        <option value="27"${Number(d.pct_iva)===27?' selected':''}>27%</option>
         <option value="21"${Number(d.pct_iva)===21||d.pct_iva==null?' selected':''}>21%</option>
         <option value="10.5"${Number(d.pct_iva)===10.5?' selected':''}>10,5%</option>
-        <option value="0"${Number(d.pct_iva)===0?' selected':''}>Exento</option>
+        <option value="5"${Number(d.pct_iva)===5?' selected':''}>5%</option>
+        <option value="2.5"${Number(d.pct_iva)===2.5?' selected':''}>2,5%</option>
+        <option value="0"${d.pct_iva!=null&&Number(d.pct_iva)===0?' selected':''}>Exento</option>
       </select></div>
       <div class="form-group"><label>IVA</label><input type="number" step="any" class="bi-iva" value="${d.iva||''}"></div>
       <div class="form-group"><label>Total</label><input type="number" step="any" class="bi-total" value="${d.total||''}" style="font-weight:600"></div>
@@ -149,6 +153,8 @@ async function guardarBoleta() {
   if (!fecha) { toast('Completá la fecha', 'var(--tierra)'); return; }
   if (!items.length || !items.some(it => it.total || it.subtotal)) { toast('Agregá al menos un ítem con monto', 'var(--tierra)'); return; }
 
+  if (items.some(it => !it.rubro)) { toast('Elegí el rubro de cada ítem', 'var(--tierra)'); return; }
+
   const numero = document.getElementById('bol-num').value;
   if (numero) {
     const todas = await sb('GET', 'boletas', '', '?order=fecha.desc');
@@ -224,6 +230,7 @@ async function guardarBoleta() {
     ['bol-num','bol-prov','bol-cuit','bol-tc','bol-campania'].forEach(id => document.getElementById(id).value = '');
     document.getElementById('bol-items').innerHTML = '';
     cargarBoletas();
+    if (typeof arcaDespuesDeGuardar === 'function') await arcaDespuesDeGuardar();
   } else toast('❌ Error al guardar', 'var(--rojo)');
 }
 
@@ -334,6 +341,8 @@ function _boletasFiltradas() {
 }
 
 async function cargarBoletas() {
+  const btnArca = document.getElementById('btn-control-arca');
+  if (btnArca) btnArca.style.display = esAdmin() ? '' : 'none';
   const todas = await sb('GET', 'boletas', '', '?order=fecha.desc');
   boletasTodas = (todas || []).filter(r => {
     try { const t = JSON.parse(r.observaciones || '{}').tipo_factura; return !t || t === 'recibida'; } catch(e) { return true; }
