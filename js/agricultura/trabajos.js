@@ -1308,9 +1308,11 @@ async function guardarTrabajoModal() {
 
   const rendimientoPorLote  = repartir(rendimiento || 0);
   const rollosPorLote       = repartir(cantRollos  || 0);
-  const costContratistaPorLote = repartir(contratistaCosto || 0);
-  // Lo cargado en U$S se reparte en centavos
+  // En U$S se reparte en centavos y cada lote se convierte, así editarlo no le cambia el costo
   const contIngresoPorLote  = repartir(Math.round((contIngreso || 0) * 100)).map(v => v / 100);
+  const costContratistaPorLote = contMoneda === 'USD'
+    ? contIngresoPorLote.map(v => monedaAPesos(v, 'USD', dolar))
+    : repartir(contratistaCosto || 0);
   const cobroPesosPorLote   = repartir(cobroPesos  || 0);
   // ──────────────────────────────────────────────────────────────
 
