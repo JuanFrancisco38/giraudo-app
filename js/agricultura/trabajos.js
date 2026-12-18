@@ -55,12 +55,13 @@ document.addEventListener('click', e => { if (!e.target.closest('#ac-dropdown'))
 // ── FIN AUTOCOMPLETE ───────────────────────────────────────────
 
 function filaInsumoModalHTML() {
-  return `<div class="insumo-row" style="display:grid;grid-template-columns:2fr 1fr 1fr 1fr 1fr auto;gap:6px;margin-bottom:8px;align-items:flex-end">
-    <div style="display:flex;flex-direction:column;gap:3px"><label style="font-size:11px;color:#555;font-weight:600">Insumo / Producto</label><input type="text" class="ins-desc" style="border:1px solid #ccc;border-radius:5px;padding:5px 7px;font-size:13px" oninput="acInput(this,'insumo')" onfocus="acInput(this,'insumo')" onblur="cerrarSugerencias()"></div>
+  return `<div class="insumo-row mtr-insumo-row">
+    <div class="mtr-ins-nombre" style="display:flex;flex-direction:column;gap:3px"><label style="font-size:11px;color:#555;font-weight:600">Insumo / Producto</label><input type="text" class="ins-desc" style="border:1px solid #ccc;border-radius:5px;padding:5px 7px;font-size:13px" oninput="acInput(this,'insumo')" onfocus="acInput(this,'insumo')" onblur="cerrarSugerencias()"></div>
     <div style="display:flex;flex-direction:column;gap:3px"><label style="font-size:11px;color:#555;font-weight:600">Dosis</label><input type="text" class="ins-dosis" placeholder="3 lt/ha" style="border:1px solid #ccc;border-radius:5px;padding:5px 7px;font-size:13px" oninput="calcConsumoInsumo(this)"></div>
     <div style="display:flex;flex-direction:column;gap:3px"><label style="font-size:11px;color:#555;font-weight:600">Consumo total</label><input type="text" class="ins-consumo" placeholder="Auto" style="border:1px solid #ccc;border-radius:5px;padding:5px 7px;font-size:13px;background:#f8f8f8" readonly></div>
-    <div style="display:flex;flex-direction:column;gap:3px"><label style="font-size:11px;color:#555;font-weight:600">$ Unitario</label><input type="number" class="ins-precio" placeholder="0" style="border:1px solid #ccc;border-radius:5px;padding:5px 7px;font-size:13px" oninput="calcTotalInsumo(this)"></div>
-    <div style="display:flex;flex-direction:column;gap:3px"><label style="font-size:11px;color:#555;font-weight:600">$ Total</label><input type="number" class="ins-total" placeholder="0" style="border:1px solid #ccc;border-radius:5px;padding:5px 7px;font-size:13px;background:#f8f8f8" readonly></div>
+    <div style="display:flex;flex-direction:column;gap:3px"><label style="font-size:11px;color:#555;font-weight:600">Moneda</label>${mtrSelectorMoneda('onchange="mtrInsumoMonedaCambio(this)" aria-label="Moneda del insumo"').replace('class="mtr-moneda"', 'class="mtr-moneda ins-moneda"')}</div>
+    <div class="mtr-importe" style="display:flex;flex-direction:column;gap:3px"><label class="ins-precio-label" style="font-size:11px;color:#555;font-weight:600">$ Unitario</label><input type="number" class="ins-precio" placeholder="0" style="border:1px solid #ccc;border-radius:5px;padding:5px 7px;font-size:13px" oninput="calcTotalInsumo(this)"><div class="mtr-conv"></div></div>
+    <div class="mtr-importe" style="display:flex;flex-direction:column;gap:3px"><label class="ins-total-label" style="font-size:11px;color:#555;font-weight:600">$ Total</label><input type="number" class="ins-total" placeholder="0" style="border:1px solid #ccc;border-radius:5px;padding:5px 7px;font-size:13px;background:#f8f8f8" readonly><div class="mtr-conv"></div></div>
     <button type="button" onclick="this.closest('.insumo-row').remove()" style="padding:5px 8px;border:1px solid #ccc;background:#fff;border-radius:5px;cursor:pointer;font-size:14px;color:#999;align-self:flex-end">🗑️</button>
   </div>`;
 }
@@ -150,7 +151,10 @@ function calcTotalInsumo(input) {
   const consumoRaw = row.querySelector('.ins-consumo').value;
   const precio = parseFloat(input.value) || 0;
   const cantidad = parseNumeroDeTexto(consumoRaw) || 0;
-  row.querySelector('.ins-total').value = precio && cantidad ? Math.round(precio * cantidad) : '';
+  const usd = row.querySelector('.ins-moneda').value === 'USD';
+  row.querySelector('.ins-total').value = precio && cantidad
+    ? (usd ? redondearUsd(precio * cantidad) : Math.round(precio * cantidad)) : '';
+  mtrRefrescarConversiones();
 }
 
 // Filtro por tipo_labor → usa columna tipo_labor_asociado de la tabla maquinaria
@@ -404,7 +408,10 @@ function mtrSeleccionarTipo(tipo) {
   if (tarifaHaEl && !tarifaHaEl.value) {
     const label = MTR_TIPO_A_TARIFA_LABEL[tipo] || '';
     const fila  = (tarifasTrabajos || []).find(t => t.tipo === label);
-    if (fila?.tarifa_ha) tarifaHaEl.value = fila.tarifa_ha;
+    if (fila?.tarifa_ha) {
+      tarifaHaEl.dataset.sugerida = fila.tarifa_ha;
+      if (_mtrMon('mtr-tarifa-moneda') === 'ARS') tarifaHaEl.value = fila.tarifa_ha;
+    }
     mtrOnTarifaChange();
   }
 
@@ -457,7 +464,8 @@ function mtrActualizarNotaTarifa() {
   const tarifaLabel = document.getElementById('mtr-tarifa-label');
   if (!nota) return;
   const esPorRollo = MTR_TIPOS_POR_ROLLO.has(_mtrTipo);
-  if (tarifaLabel) tarifaLabel.textContent = esPorRollo ? 'Tarifa ($/rollo)' : 'Tarifa ($/ha)';
+  const sym = _mtrMon('mtr-tarifa-moneda') === 'USD' ? 'U$S' : '$';
+  if (tarifaLabel) tarifaLabel.textContent = esPorRollo ? `Tarifa (${sym}/rollo)` : `Tarifa (${sym}/ha)`;
   const ejecutor = document.querySelector('input[name="mtr-ejecutor"]:checked')?.value || 'propio';
   if (_mtrEsTercero) {
     nota.textContent = MTR_TIPO_FACTURA.has(_mtrTipo)
@@ -473,28 +481,44 @@ function mtrActualizarNotaTarifa() {
   }
 }
 
-function mtrOnTarifaChange() {
-  const tarifa = parseFloat(document.getElementById('mtr-tarifa-ha')?.value) || 0;
-  const esPorRollo = MTR_TIPOS_POR_ROLLO.has(_mtrTipo);
-  let base;
-  if (esPorRollo) {
-    base = parseFloat(document.getElementById('mtr-rollos')?.value) || 0;
-  } else {
-    base = getTotalHectareas();
-  }
-  const total  = tarifa && base ? Math.round(tarifa * base) : null;
+function mtrBaseTarifa() {
+  return MTR_TIPOS_POR_ROLLO.has(_mtrTipo) ? _mtrNum('mtr-rollos') : getTotalHectareas();
+}
+
+// Total en pesos, factura y conversiones (no toca el costo del contratista)
+function mtrCalcTarifaTotal() {
+  const tarifa = mtrTarifaPesos();
+  const base = mtrBaseTarifa();
   const totalEl = document.getElementById('mtr-tarifa-total');
-  if (totalEl) totalEl.value = total ?? '';
-
-  // Precarga costo contratista
-  const ejecutor = document.querySelector('input[name="mtr-ejecutor"]:checked')?.value;
-  if (!_mtrEsTercero && ejecutor === 'contratista' && total) {
-    const costoEl = document.getElementById('mtr-contratista-costo');
-    if (costoEl) costoEl.value = total;
-  }
-
-  // Recalcula factura si aplica
+  if (totalEl) totalEl.value = tarifa && base ? Math.round(tarifa * base) : '';
   if (_mtrEsTercero && MTR_TIPO_FACTURA.has(_mtrTipo)) mtrCalcFactura();
+  mtrRefrescarConversiones();
+}
+
+function mtrOnTarifaChange() {
+  // Precarga costo contratista, en la misma moneda que la tarifa
+  const tarifa = _mtrNum('mtr-tarifa-ha');
+  const base = mtrBaseTarifa();
+  const ejecutor = document.querySelector('input[name="mtr-ejecutor"]:checked')?.value;
+  if (!_mtrEsTercero && ejecutor === 'contratista' && tarifa && base) {
+    const moneda = _mtrMon('mtr-tarifa-moneda');
+    const costoEl = document.getElementById('mtr-contratista-costo');
+    if (costoEl) {
+      costoEl.value = moneda === 'USD' ? redondearUsd(tarifa * base) : Math.round(tarifa * base);
+      document.getElementById('mtr-contratista-moneda').value = moneda;
+    }
+  }
+  mtrCalcTarifaTotal();
+}
+
+// Al pasar a U$S la tarifa sugerida (en pesos) no se toma como dólares
+function mtrTarifaMonedaCambio() {
+  const el = document.getElementById('mtr-tarifa-ha');
+  const usd = _mtrMon('mtr-tarifa-moneda') === 'USD';
+  if (usd && el.dataset.sugerida && el.value === el.dataset.sugerida) el.value = '';
+  else if (!usd && !el.value && el.dataset.sugerida) el.value = el.dataset.sugerida;
+  mtrActualizarNotaTarifa();
+  mtrOnTarifaChange();
 }
 
 function mtrMostrarCobro() {
@@ -615,7 +639,7 @@ function mtrCalcCobroPesos() {
 }
 
 function mtrCalcFactura() {
-  const tarifa   = parseFloat(document.getElementById('mtr-tarifa-ha')?.value)    || 0;
+  const tarifa   = mtrTarifaPesos();
   const esPorRollo = MTR_TIPOS_POR_ROLLO.has(_mtrTipo);
   const base     = esPorRollo
     ? (parseFloat(document.getElementById('mtr-rollos')?.value) || 0)
@@ -810,13 +834,19 @@ async function abrirModalTrabajo() {
           <button type="button" onclick="agregarFilaInsumoModal()" style="margin-top:6px;padding:6px 12px;font-size:12px;border:1px dashed #8B1A2F;background:none;color:#8B1A2F;border-radius:6px;cursor:pointer">+ Agregar insumo</button>
         </div>
 
+        <div class="mtr-dolar-row">
+          <label for="mtr-dolar">Dólar ($ por U$S)</label>
+          <input type="number" id="mtr-dolar" placeholder="0" step="any" value="${_getTCRef() || ''}" oninput="mtrCalcTarifaTotal()">
+        </div>
+
         <div style="margin-bottom:16px">
           <div style="font-size:11px;font-weight:700;text-transform:uppercase;color:#8B1A2F;letter-spacing:.5px;margin-bottom:10px">5. Tarifa</div>
-          <div style="display:flex;align-items:center;gap:12px;max-width:360px">
-            <div class="form-group" style="margin:0;flex:1"><label id="mtr-tarifa-label">Tarifa ($/ha)</label>
-              <input type="number" id="mtr-tarifa-ha" placeholder="0" step="1"
-                oninput="mtrOnTarifaChange()" style="width:100%"></div>
-            <div class="form-group" style="margin:0;flex:1"><label>Total ($) <span id="mtr-tarifa-ref-label" style="font-size:10px;color:#888;font-weight:400"></span></label>
+          <div style="display:flex;flex-wrap:wrap;align-items:flex-start;gap:12px;max-width:420px">
+            <div class="form-group mtr-importe" style="margin:0;flex:1 1 190px"><label id="mtr-tarifa-label">Tarifa ($/ha)</label>
+              <div class="mtr-monto">${mtrSelectorMoneda('id="mtr-tarifa-moneda" onchange="mtrTarifaMonedaCambio()" aria-label="Moneda de la tarifa"')}
+              <input type="number" id="mtr-tarifa-ha" placeholder="0" step="any"
+                oninput="mtrOnTarifaChange()"></div><div class="mtr-conv"></div></div>
+            <div class="form-group" style="margin:0;flex:1 1 130px"><label>Total ($) <span id="mtr-tarifa-ref-label" style="font-size:10px;color:#888;font-weight:400"></span></label>
               <input type="number" id="mtr-tarifa-total" readonly style="background:#f5f5f5;width:100%"></div>
           </div>
           <div id="mtr-tarifa-nota" style="font-size:11px;color:#888;margin-top:5px"></div>
@@ -842,8 +872,9 @@ async function abrirModalTrabajo() {
             <div class="form-group" style="margin:0"><label>Contratista</label>
               <input type="text" id="mtr-contratista-nombre" list="mtr-partes-list" placeholder="Nombre" style="width:100%">
               <datalist id="mtr-partes-list">${partesOpts}</datalist></div>
-            <div class="form-group" style="margin:0"><label>Costo $</label>
-              <input type="number" id="mtr-contratista-costo" placeholder="0" style="width:100%"></div>
+            <div class="form-group mtr-importe" style="margin:0"><label>Costo</label>
+              <div class="mtr-monto">${mtrSelectorMoneda('id="mtr-contratista-moneda" onchange="mtrRefrescarConversiones()" aria-label="Moneda del costo"')}
+              <input type="number" id="mtr-contratista-costo" placeholder="0" step="any" oninput="mtrRefrescarConversiones()"></div><div class="mtr-conv"></div></div>
           </div>
         </div>
 
@@ -945,10 +976,18 @@ async function editarTrabajo(id) {
   // 1. Tipo de trabajo (precarga tarifa sugerida; se sobrescribe abajo con el valor guardado)
   if (t.tipo_labor) mtrSeleccionarTipo(t.tipo_labor);
 
+  // Dólar guardado con el trabajo, si algo se cargó en U$S
+  const tcGuardado = t.tarifa_tc
+    || t.trabajo_contratista?.[0]?.tc_ingreso
+    || (t.trabajo_insumos || []).find(i => i.tc_ingreso)?.tc_ingreso;
+  if (tcGuardado) document.getElementById('mtr-dolar').value = tcGuardado;
+
   // Sobrescribir tarifa con el valor guardado en el registro (no el sugerido)
   if (t.tarifa_ha) {
     const tarifaEl = document.getElementById('mtr-tarifa-ha');
-    if (tarifaEl) { tarifaEl.value = t.tarifa_ha; mtrOnTarifaChange(); }
+    const usd = t.tarifa_moneda === 'USD';
+    document.getElementById('mtr-tarifa-moneda').value = usd ? 'USD' : 'ARS';
+    if (tarifaEl) { tarifaEl.value = usd ? t.tarifa_ingreso : t.tarifa_ha; mtrOnTarifaChange(); }
   }
 
   // 2. Propio vs tercero
@@ -997,7 +1036,9 @@ async function editarTrabajo(id) {
     document.querySelector('input[name="mtr-ejecutor"][value="contratista"]').checked = true;
     mtrEjecutorChange();
     setVal('mtr-contratista-nombre', contRow.partes.nombre);
-    setVal('mtr-contratista-costo',  contRow.costo);
+    const contUsd = contRow.moneda_ingreso === 'USD';
+    document.getElementById('mtr-contratista-moneda').value = contUsd ? 'USD' : 'ARS';
+    setVal('mtr-contratista-costo',  contUsd ? contRow.costo_ingreso : contRow.costo);
   } else if (maqRow) {
     document.querySelector('input[name="mtr-ejecutor"][value="propio"]').checked = true;
     mtrEjecutorChange();
@@ -1053,11 +1094,15 @@ async function editarTrabajo(id) {
         row.querySelector('.ins-desc').value    = i.insumo || '';
         row.querySelector('.ins-dosis').value   = i.dosis_ha || i.dosis || '';
         row.querySelector('.ins-consumo').value = i.cantidad || '';
-        row.querySelector('.ins-precio').value  = i.precio_unit || '';
-        row.querySelector('.ins-total').value   = i.costo_total || '';
+        const usd = i.moneda_ingreso === 'USD';
+        row.querySelector('.ins-moneda').value  = usd ? 'USD' : 'ARS';
+        row.querySelector('.ins-precio').value  = (usd ? i.precio_unit_ingreso : i.precio_unit) || '';
+        row.querySelector('.ins-total').value   = (usd ? i.total_ingreso : i.costo_total) || '';
       });
     }
   }
+  mtrActualizarNotaTarifa();
+  mtrRefrescarConversiones();
 }
 
 async function guardarTrabajoModal() {
@@ -1082,8 +1127,14 @@ async function guardarTrabajoModal() {
   const maquinaId          = document.getElementById('mtr-herramienta')?.value || null;
   const operarioId         = document.getElementById('mtr-operario-id')?.value || null;
   const contratistaNombre  = document.getElementById('mtr-contratista-nombre')?.value?.trim() || null;
-  const contratistaCosto   = parseFloat(document.getElementById('mtr-contratista-costo')?.value) || null;
-  const tarifaHa           = parseFloat(document.getElementById('mtr-tarifa-ha')?.value)          || null;
+  const dolar              = mtrDolar();
+  const contMoneda         = _mtrMon('mtr-contratista-moneda');
+  const contIngreso        = _mtrNum('mtr-contratista-costo') || null;
+  const contratistaCosto   = monedaAPesos(contIngreso, contMoneda, dolar);
+  const tarifaMoneda       = _mtrMon('mtr-tarifa-moneda');
+  const tarifaIngreso      = _mtrNum('mtr-tarifa-ha') || null;
+  const tarifaHa           = monedaAPesos(tarifaIngreso, tarifaMoneda, dolar);
+  const tarifaCampos       = tarifaMonedaCampos(tarifaMoneda, tarifaIngreso, dolar);
   const tarifaLts          = parseFloat(document.getElementById('mtr-tarifa-lts')?.value)        || null;
   const cobroLts           = parseFloat(document.getElementById('mtr-cobro-lts')?.value)         || null;
   const precioGasoil       = parseFloat(document.getElementById('mtr-precio-gasoil')?.value)     || null;
@@ -1103,9 +1154,21 @@ async function guardarTrabajoModal() {
     insumo:        f.querySelector('.ins-desc')?.value?.trim() || '',
     dosis:         f.querySelector('.ins-dosis')?.value?.trim() || '',
     cantidad:      f.querySelector('.ins-consumo')?.value?.trim() || '',
-    precio_unit:   parseFloat(f.querySelector('.ins-precio')?.value) || null,
-    costo_total:   parseFloat(f.querySelector('.ins-total')?.value) || null,
-  })).filter(i => i.insumo);
+    moneda:        f.querySelector('.ins-moneda')?.value || 'ARS',
+    precio:        parseFloat(f.querySelector('.ins-precio')?.value) || null,
+    total:         parseFloat(f.querySelector('.ins-total')?.value) || null,
+  })).filter(i => i.insumo).map(i => ({
+    ...i,
+    dosisNum:    parseNumeroDeTexto(i.dosis) || 0,
+    unidad:      (i.dosis.match(/[a-zA-Z]+/) || [''])[0],
+    precio_unit: monedaAPesos(i.precio, i.moneda, dolar),
+    costo_total: monedaAPesos(i.total, i.moneda, dolar),
+  }));
+
+  const hayUsd = (tarifaMoneda === 'USD' && tarifaIngreso)
+    || (ejecutor === 'contratista' && contMoneda === 'USD' && contIngreso)
+    || insumos.some(i => i.moneda === 'USD' && (i.precio || i.total));
+  if (hayUsd && !(dolar > 0)) { toast('Cargá el dólar para convertir', 'var(--rojo)'); return; }
 
   // ── MODO EDICIÓN ──────────────────────────────────────────────
   if (_mtrEditandoId) {
@@ -1114,7 +1177,7 @@ async function guardarTrabajoModal() {
 
     await sb('PATCH', 'trabajos', {
       fecha, tipo_labor: _mtrTipo, lote_id: loteId,
-      hectareas: has, tarifa_ha: tarifaHa || null, cultivo, campania,
+      hectareas: has, tarifa_ha: tarifaHa || null, ...tarifaCampos, cultivo, campania,
       cantidad_rollos: cantRollos, rendimiento
     }, `?id=eq.${tid}`);
 
@@ -1132,13 +1195,15 @@ async function guardarTrabajoModal() {
       });
     } else if (ejecutor === 'contratista' && contratistaNombre) {
       const contId = await resolverParteId(contratistaNombre);
-      if (contId) await sb('POST', 'trabajo_contratista', { trabajo_id: tid, contratista_id: contId, costo: contratistaCosto });
+      if (contId) await sb('POST', 'trabajo_contratista', { trabajo_id: tid, contratista_id: contId, costo: contratistaCosto,
+        ...contratistaMonedaCampos(contMoneda, contIngreso, dolar) });
     }
 
     for (const ins of insumos) {
       await sb('POST', 'trabajo_insumos', {
         trabajo_id: tid, insumo: ins.insumo,
-        cantidad: ins.cantidad, costo_total: ins.costo_total
+        cantidad: ins.cantidad, costo_total: ins.costo_total,
+        ...insumoMonedaCampos(ins.moneda, ins.precio, ins.total, dolar),
       });
     }
 
@@ -1244,6 +1309,8 @@ async function guardarTrabajoModal() {
   const rendimientoPorLote  = repartir(rendimiento || 0);
   const rollosPorLote       = repartir(cantRollos  || 0);
   const costContratistaPorLote = repartir(contratistaCosto || 0);
+  // Lo cargado en U$S se reparte en centavos
+  const contIngresoPorLote  = repartir(Math.round((contIngreso || 0) * 100)).map(v => v / 100);
   const cobroPesosPorLote   = repartir(cobroPesos  || 0);
   // ──────────────────────────────────────────────────────────────
 
@@ -1275,7 +1342,7 @@ async function guardarTrabajoModal() {
     // 1. Insertar TRABAJOS
     const tRes = await sb('POST', 'trabajos', {
       fecha, tipo_labor: _mtrTipo, lote_id: entry.loteId,
-      hectareas: entry.has, tarifa_ha: tarifaHa || null, cultivo, campania,
+      hectareas: entry.has, tarifa_ha: tarifaHa || null, ...tarifaCampos, cultivo, campania,
       cantidad_rollos: entryRollos, rendimiento: entryRend,
     });
     if (!tRes?.[0]) { toast('❌ Error al guardar (lote ' + (entryLote?.lote || entry.loteId) + ')', 'var(--rojo)'); continue; }
@@ -1292,7 +1359,8 @@ async function guardarTrabajoModal() {
         cobro_total_pesos:  esTercero ? entryPesos   : null,
       });
     } else if (contId) {
-      await sb('POST', 'trabajo_contratista', { trabajo_id: tid, contratista_id: contId, costo: entryCostCont });
+      await sb('POST', 'trabajo_contratista', { trabajo_id: tid, contratista_id: contId, costo: entryCostCont,
+        ...contratistaMonedaCampos(contMoneda, contIngresoPorLote[ei] || null, dolar) });
     }
 
     // 3. Factura a tercero (cosecha/siembra) — subtotal = tarifa × has_lote
@@ -1312,15 +1380,9 @@ async function guardarTrabajoModal() {
 
     // 4. Insumos — cantidad y costo proporcionales a las has del lote
     for (const ins of insumos) {
-      // Recalcular consumo para las hectáreas de este lote usando la dosis
-      const dosis   = parseNumeroDeTexto(ins.dosis) || 0;
-      const unidad  = (ins.dosis.match(/[a-zA-Z]+/) || [''])[0];
-      const cant    = dosis && entry.has ? dosis * entry.has : null;
-      const cantStr = cant ? `${cant} ${unidad}`.trim() : (ins.cantidad || null);
-      const costoEntry = ins.precio_unit && cant ? Math.round(ins.precio_unit * cant) : (ins.costo_total ? repartir(ins.costo_total)[ei] : null);
       await sb('POST', 'trabajo_insumos', {
         trabajo_id: tid, insumo: ins.insumo,
-        cantidad: cantStr, costo_total: costoEntry || null,
+        ...insumoDeLote(ins, entry.has, dolar, total => repartir(total)[ei]),
       });
     }
 
@@ -1724,7 +1786,7 @@ async function resolverParteId(nombre) {
 
 async function cargarTrabajos() {
   const [rows] = await Promise.all([
-    sb('GET', 'trabajos', '', '?select=id,fecha,created_at,tipo_labor,hectareas,tarifa_ha,cultivo,campania,cantidad_rollos,rendimiento,origen_id,trabajo_origen_id,lotes(campo,lote,partes(nombre)),trabajo_insumos(*),trabajo_contratista(costo,partes(nombre)),trabajo_maquinaria(horas,tarifa_gasoil,cobro_total_pesos,maquinaria(nombre),empleados(nombre))&order=fecha.desc,id.desc'),
+    sb('GET', 'trabajos', '', '?select=id,fecha,created_at,tipo_labor,hectareas,tarifa_ha,cultivo,campania,cantidad_rollos,rendimiento,origen_id,trabajo_origen_id,tarifa_moneda,tarifa_ingreso,tarifa_tc,lotes(campo,lote,partes(nombre)),trabajo_insumos(*),trabajo_contratista(costo,moneda_ingreso,costo_ingreso,tc_ingreso,partes(nombre)),trabajo_maquinaria(horas,tarifa_gasoil,cobro_total_pesos,maquinaria(nombre),empleados(nombre))&order=fecha.desc,id.desc'),
     cargarDatosCostosInsumos()
   ]);
   trabajosTodos = rows || [];

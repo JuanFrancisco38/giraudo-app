@@ -63,6 +63,8 @@ npm test             # corre test_margenes.js y test_alquileres.js
 - `sql/24_tareas.sql` — crea tablas `tareas`, `tarea_pasos`, `tarea_compras`,
   columna `secciones_tareas` en `permisos_usuario`, da acceso a `juanw` y `marcos`.
   Juan ya lo corrió. Dejar anotado para referencia.
+- `sql/26_trabajos_moneda.sql` — columnas para guardar lo cargado en U$S en `trabajo_insumos`,
+  `trabajos` (tarifa) y `trabajo_contratista`. Los importes siguen en pesos. Juan ya lo corrió.
 - `sql/25_permisos_tareas.sql` — asigna `secciones_tareas` y `landing='tareas'` a marcos
   y juanw; agrega módulo tareas a maxi con `secciones_tareas=['ganaderia']`.
   Correr DESPUÉS de publicar T3 (filtro de sección activo en la app).
