@@ -24,6 +24,7 @@ function _boletasGetFiltered() {
 
 function _boletasFiltroDesc() {
   const p = [];
+  if (bolAnio) p.push('Año: ' + bolAnio);
   const fFirma  = document.getElementById('bol-filtro-firma')?.value   || '';
   const fCamp   = document.getElementById('bol-filtro-campania')?.value || '';
   const fRubro  = document.getElementById('bol-filtro-rubro')?.value   || '';
@@ -125,6 +126,7 @@ function _ejecutarReporteBoletas() {
   const hoy = new Date().toLocaleDateString('es-AR', { day: '2-digit', month: 'long', year: 'numeric' });
   const filtroDesc = _boletasFiltroDesc();
 
+  const titulo = 'Facturas Recibidas' + (bolAnio ? ' ' + bolAnio : '');
   const tablaCols = cols.map(c =>
     `<th style="background:#8B1A2F;color:#fff;padding:7px 10px;font-size:12px;text-align:left;white-space:nowrap">${c.label}</th>`
   ).join('');
@@ -135,7 +137,7 @@ function _ejecutarReporteBoletas() {
   ).join('');
 
   const html = `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8">
-  <title>Facturas Recibidas</title>
+  <title>${titulo}</title>
   <style>
     @media print { @page { margin:15mm 12mm; } .no-print { display:none; } }
     body { font-family:Arial,sans-serif; color:#222; margin:0; padding:20px; }
@@ -146,7 +148,7 @@ function _ejecutarReporteBoletas() {
   </style></head><body>
   <div style="display:flex;justify-content:space-between;align-items:flex-start">
     <div>
-      <h1>🧾 Facturas Recibidas</h1>
+      <h1>🧾 ${titulo}</h1>
       <div class="sub">Reporte · ${hoy}</div>
       <div class="sub" style="color:#8B1A2F">${filtroDesc}</div>
     </div>

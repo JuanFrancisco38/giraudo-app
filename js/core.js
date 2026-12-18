@@ -171,7 +171,7 @@ function showSection(id, el) {
   if (id === 'tareas') cargarTareas();
   if (id === 'sueldos') sueldosInit();
   if (id === 'alquileres') cargarAlquileres();
-  if (id === 'boletas') cargarBoletas();
+  if (id === 'boletas') { bolAlEntrar(); cargarBoletas(); }
   if (id === 'precios') cargarHistorialPrecios();
   if (id === 'trabajos_agri') { cargarTrabajos(); cargarTarifas(); }
   if (id === 'proyecciones') cargarProyecciones();

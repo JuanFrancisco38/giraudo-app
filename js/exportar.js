@@ -120,13 +120,15 @@ function exportarBoletas() {
   const fCamp  = document.getElementById('bol-filtro-campania')?.value || '';
   const fFirma = document.getElementById('bol-filtro-firma')?.value || '';
   let nombre;
-  if (fDesde || fHasta) {
+  if (bolAnio) {
+    nombre = slugFiltro('facturas_recibidas', bolAnio, fProv, fRubro, fCamp, fFirma);
+  } else if (fDesde || fHasta) {
     nombre = `facturas_recibidas${fDesde ? '_' + fDesde : ''}_a${fHasta ? '_' + fHasta : ''}`;
   } else {
-    nombre = slugFiltro('facturas_recibidas', fProv, fRubro, fCamp, fFirma) || 'facturas_recibidas';
+    nombre = slugFiltro('facturas_recibidas', fProv, fRubro, fCamp, fFirma, 'todos_los_anios');
   }
 
-  exportarXlsx([{ nombre: 'Facturas Recibidas', filas: [cabecera, ...filas, filaTot] }], nombre);
+  exportarXlsx([{ nombre: bolAnio ? `Recibidas ${bolAnio}` : 'Facturas Recibidas', filas: [cabecera, ...filas, filaTot] }], nombre);
 }
 
 // ── FACTURAS EMITIDAS ────────────────────────────────────────────────────────

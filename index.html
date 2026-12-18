@@ -1815,13 +1815,14 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
     <!-- BOLETAS RECIBIDAS -->
     <div id="section-boletas" class="section">
       <div class="card">
+        <div id="bol-anios" class="anio-fila" aria-label="Año"></div>
         <div class="card-header">
           <h3>🧾 Boletas recibidas — Carga con IA</h3>
           <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
             <span style="font-size:11px;color:var(--texto-suave);white-space:nowrap">Desde</span>
-            <input type="date" id="bol-filtro-desde" data-sin-default oninput="filtrarBoletasReset()" style="font-size:11px;padding:3px 5px;border:1px solid var(--gris-borde);border-radius:4px">
+            <input type="date" id="bol-filtro-desde" data-sin-default oninput="bolFiltroRango()" style="font-size:11px;padding:3px 5px;border:1px solid var(--gris-borde);border-radius:4px">
             <span style="font-size:11px;color:var(--texto-suave);white-space:nowrap">Hasta</span>
-            <input type="date" id="bol-filtro-hasta" data-sin-default oninput="filtrarBoletasReset()" style="font-size:11px;padding:3px 5px;border:1px solid var(--gris-borde);border-radius:4px">
+            <input type="date" id="bol-filtro-hasta" data-sin-default oninput="bolFiltroRango()" style="font-size:11px;padding:3px 5px;border:1px solid var(--gris-borde);border-radius:4px">
             <button class="btn btn-secondary" style="font-size:11px;padding:4px 8px" onclick="bolFiltroMesActual()">Mes actual</button>
             <button class="btn btn-secondary" style="font-size:11px;padding:4px 8px" onclick="bolFiltroMesPasado()">Mes pasado</button>
             <button class="btn btn-secondary" style="font-size:11px;padding:4px 8px" onclick="bolFiltroLimpiarFechas()">Limpiar fechas</button>
@@ -1923,6 +1924,7 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
             <div style="font-size:12px;color:var(--tierra);font-weight:600;margin-bottom:4px">⏳ Adeudado</div>
             <div style="font-size:18px;font-weight:700;color:var(--tierra);margin-top:6px" id="bol-total-adeudado">$0</div>
             <div style="font-size:11px;color:var(--texto-suave)" id="bol-cant-adeudado">0 ítems</div>
+            <div style="font-size:11px;color:var(--tierra);font-weight:600" id="bol-adeudado-otros"></div>
           </div>
         </div>
 
@@ -3107,6 +3109,7 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
 <script src="js/contabilidad/reporte_liq_granos.js"></script>
 <script src="js/contabilidad/resumen-granos.js"></script>
 <script src="js/contabilidad/movimientos.js"></script>
+<script src="js/filtro_anio.js"></script>
 <script src="js/contabilidad/control_arca_calc.js"></script>
 <script src="js/contabilidad/control_arca.js"></script>
 <script src="js/contabilidad/boletas.js"></script>
@@ -3171,6 +3174,12 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
   .arca-ok { background:#e8f5ec; border:1px solid #bfe0c9; color:#1a6335; border-radius:8px; padding:12px 14px; font-size:14px; font-weight:600; }
   .arca-drop { border:2px dashed #b9ada0; border-radius:10px; background:#faf7f3; padding:22px; text-align:center; font-size:14px; cursor:pointer; overflow-wrap:anywhere; }
   .arca-verde { color:#1f7a3d; font-weight:600; }
+  .anio-fila { display:flex; gap:10px; overflow-x:auto; padding:14px 16px; min-width:0; }
+  .anio-card { flex:0 0 auto; min-height:52px; min-width:130px; padding:8px 16px; text-align:left; background:#fff; color:var(--bordo); border:1px solid var(--bordo-suave); border-radius:10px; cursor:pointer; font-family:inherit; }
+  .anio-card strong { display:block; font-size:22px; line-height:1.2; }
+  .anio-card small { display:block; font-size:11px; color:var(--texto-suave); white-space:nowrap; }
+  .anio-card.activa { background:var(--bordo); border-color:var(--bordo); color:#fff; }
+  .anio-card.activa small { color:#fff; }
   .arca-error { color:#9c1f18; background:#fdeceb; border:1px solid #b3261e; border-radius:8px; padding:12px 14px; font-size:14px; font-weight:600; }
   .arca-cards { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:12px; }
   .arca-card { background:#fff; border:1px solid #e4ddd3; border-radius:10px; padding:14px 16px; }

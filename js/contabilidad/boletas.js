@@ -236,6 +236,18 @@ async function guardarBoleta() {
 
 let boletasTodas = [];
 let bolPagina = 1;
+let bolAnio = anioActual(); // '' = todos
+
+const _bolFechas = (desde, hasta) => {
+  const d = document.getElementById('bol-filtro-desde'); if (d) d.value = desde;
+  const h = document.getElementById('bol-filtro-hasta'); if (h) h.value = hasta;
+};
+
+// Cada vez que se entra a la sección vuelve al año en curso
+function bolAlEntrar() { bolAnio = anioActual(); bolPagina = 1; _bolFechas('', ''); }
+function bolElegirAnio(anio) { bolAnio = anio; _bolFechas('', ''); filtrarBoletasReset(); }
+// Si se elige un rango de fechas, manda el rango
+function bolFiltroRango() { bolAnio = ''; filtrarBoletasReset(); }
 
 // ── Calculadora ───────────────────────────────────────────
 const bolCalcState = { active: false, seleccionados: {} };
@@ -280,9 +292,8 @@ function bolFiltroMesActual() {
   const y = hoy.getFullYear(), m = hoy.getMonth();
   const desde = `${y}-${String(m + 1).padStart(2, '0')}-01`;
   const hasta = `${y}-${String(m + 1).padStart(2, '0')}-${String(new Date(y, m + 1, 0).getDate()).padStart(2, '0')}`;
-  const d = document.getElementById('bol-filtro-desde'); if (d) d.value = desde;
-  const h = document.getElementById('bol-filtro-hasta'); if (h) h.value = hasta;
-  filtrarBoletasReset();
+  _bolFechas(desde, hasta);
+  bolFiltroRango();
 }
 function bolFiltroMesPasado() {
   const hoy = new Date();
@@ -290,18 +301,14 @@ function bolFiltroMesPasado() {
   if (m < 0) { m = 11; y--; }
   const desde = `${y}-${String(m + 1).padStart(2, '0')}-01`;
   const hasta = `${y}-${String(m + 1).padStart(2, '0')}-${String(new Date(y, m + 1, 0).getDate()).padStart(2, '0')}`;
-  const d = document.getElementById('bol-filtro-desde'); if (d) d.value = desde;
-  const h = document.getElementById('bol-filtro-hasta'); if (h) h.value = hasta;
-  filtrarBoletasReset();
+  _bolFechas(desde, hasta);
+  bolFiltroRango();
 }
-function bolFiltroLimpiarFechas() {
-  const d = document.getElementById('bol-filtro-desde'); if (d) d.value = '';
-  const h = document.getElementById('bol-filtro-hasta'); if (h) h.value = '';
-  filtrarBoletasReset();
-}
+function bolFiltroLimpiarFechas() { bolElegirAnio(anioActual()); }
 
 // Función canónica de filtrado — usada por lista, Excel y PDF
-function _boletasFiltradas() {
+// sinAnio / sinFechas: para Adeudado y las tarjetas de año
+function _boletasFiltradas({ sinAnio = false, sinFechas = false } = {}) {
   const fFirma  = document.getElementById('bol-filtro-firma')?.value   || '';
   const fCamp   = document.getElementById('bol-filtro-campania')?.value || '';
   const fRubro  = document.getElementById('bol-filtro-rubro')?.value   || '';
@@ -311,15 +318,15 @@ function _boletasFiltradas() {
   const fBusca  = (document.getElementById('bol-filtro-busca')?.value  || '').trim().toLowerCase();
   const fFecha  = (document.getElementById('bol-filtro-fecha')?.value  || '').trim().toLowerCase();
   const fNum    = (document.getElementById('bol-filtro-num')?.value    || '').trim().toLowerCase();
-  const fDesde  = document.getElementById('bol-filtro-desde')?.value   || '';
-  const fHasta  = document.getElementById('bol-filtro-hasta')?.value   || '';
+  const fDesde  = sinFechas ? '' : document.getElementById('bol-filtro-desde')?.value || '';
+  const fHasta  = sinFechas ? '' : document.getElementById('bol-filtro-hasta')?.value || '';
 
   if (fDesde && fHasta && fDesde > fHasta) {
     toast('La fecha "Desde" no puede ser posterior a "Hasta"', 'var(--tierra)');
     return [];
   }
 
-  const rows = boletasTodas.filter(r => {
+  const rows = filtrarPorAnio(boletasTodas, sinAnio ? '' : bolAnio).filter(r => {
     let e = {}; try { e = JSON.parse(r.observaciones || '{}'); } catch(_) {}
     if (fFirma   && (e.firma       || '') !== fFirma)   return false;
     if (fCamp    && (e.campania    || '') !== fCamp)    return false;
@@ -343,8 +350,15 @@ function _boletasFiltradas() {
 async function cargarBoletas() {
   const btnArca = document.getElementById('btn-control-arca');
   if (btnArca) btnArca.style.display = esAdmin() ? '' : 'none';
-  const todas = await sb('GET', 'boletas', '', '?order=fecha.desc');
-  boletasTodas = (todas || []).filter(r => {
+  // De a 1000: Supabase corta ahí y los totales por año quedarían incompletos
+  const todas = [];
+  for (let desde = 0; ; desde += 1000) {
+    const pag = await sb('GET', 'boletas', '', `?order=fecha.desc,id&limit=1000&offset=${desde}`);
+    if (!pag) { toast('❌ No se pudieron cargar las boletas', 'var(--rojo)'); return; }
+    todas.push(...pag);
+    if (pag.length < 1000) break;
+  }
+  boletasTodas = todas.filter(r => {
     try { const t = JSON.parse(r.observaciones || '{}').tipo_factura; return !t || t === 'recibida'; } catch(e) { return true; }
   });
 
@@ -367,7 +381,26 @@ async function cargarBoletas() {
   renderBoletas();
 }
 
+// Tarjetas de año y "Adeudado": se calculan aunque el año elegido esté vacío
+function renderBoletasAnios() {
+  const fmt = v => fmtMonto(v, 'ARS');
+  pintarTarjetasAnio(document.getElementById('bol-anios'),
+    resumenPorAnio(aniosDe(boletasTodas), _boletasFiltradas({ sinAnio: true, sinFechas: true })), bolAnio, 'bolElegirAnio', fmt);
+
+  // Adeudado suma todos los años
+  const impagas = _boletasFiltradas({ sinAnio: true }).filter(r => {
+    try { return JSON.parse(r.observaciones || '{}').pago !== 'Paga'; } catch (e) { return true; }
+  });
+  const suma = l => l.reduce((s, r) => s + (r.monto || 0), 0);
+  const otras = bolAnio ? impagas.filter(r => anioDe(r.fecha) !== bolAnio) : [];
+  document.getElementById('bol-total-adeudado').textContent = fmt(suma(impagas));
+  document.getElementById('bol-cant-adeudado').textContent = impagas.length + ' ítem' + (impagas.length !== 1 ? 's' : '');
+  const nota = document.getElementById('bol-adeudado-otros');
+  nota.textContent = otras.length ? `Incluye ${fmt(suma(otras))} de ${otras.every(r => anioDe(r.fecha) < bolAnio) ? 'años anteriores' : 'otros años'}` : '';
+}
+
 function renderBoletas() {
+  renderBoletasAnios();
   const fFirma = document.getElementById('bol-filtro-firma')?.value || '';
   const fCamp  = document.getElementById('bol-filtro-campania')?.value || '';
   const fBusca = (document.getElementById('bol-filtro-busca')?.value || '').trim().toLowerCase();
@@ -376,13 +409,16 @@ function renderBoletas() {
   const tbody = document.getElementById('tabla-boletas');
   if (!rows || !rows.length) {
     const hayFiltro = fFirma || fCamp || fBusca;
-    tbody.innerHTML = `<tr><td colspan="18"><div class="empty-state"><div class="icon">🧾</div><h3>${hayFiltro ? 'Sin resultados para el filtro' : 'Sin boletas cargadas'}</h3><p>${hayFiltro ? 'Probá con otra búsqueda, firma o campaña' : 'Subí una foto o PDF de la boleta'}</p></div></td></tr>`;
+    const otroAnio = bolAnio && boletasTodas.length;
+    const titulo = hayFiltro ? 'Sin resultados para el filtro' : otroAnio ? `Sin boletas en ${bolAnio}` : 'Sin boletas cargadas';
+    const ayuda = hayFiltro ? 'Probá con otra búsqueda, firma o campaña' : otroAnio ? 'Las de otros años están en las tarjetas de arriba' : 'Subí una foto o PDF de la boleta';
+    tbody.innerHTML = `<tr><td colspan="18"><div class="empty-state"><div class="icon">🧾</div><h3>${titulo}</h3><p>${ayuda}</p></div></td></tr>`;
     document.getElementById('total-firma-fj').textContent = fmtMonto(0, 'ARS');
     document.getElementById('total-firma-sh').textContent = fmtMonto(0, 'ARS');
     document.getElementById('cant-firma-fj').textContent = '0 boletas';
     document.getElementById('cant-firma-sh').textContent = '0 boletas';
-    ['bol-total-pagado','bol-total-adeudado'].forEach(id => document.getElementById(id).textContent = fmtMonto(0, 'ARS'));
-    ['bol-cant-pagado','bol-cant-adeudado'].forEach(id => document.getElementById(id).textContent = '0 ítems');
+    document.getElementById('bol-total-pagado').textContent = fmtMonto(0, 'ARS');
+    document.getElementById('bol-cant-pagado').textContent = '0 ítems';
     const cr = document.getElementById('bol-resumen-rubro');
     if (cr) cr.innerHTML = '<p style="font-size:13px;color:var(--texto-suave)">Sin datos.</p>';
     document.getElementById('bol-paginador').innerHTML = '';
@@ -392,7 +428,7 @@ function renderBoletas() {
   }
 
   const acc = { FJ: { ARS: 0, USD: 0, cant: 0 }, SH: { ARS: 0, USD: 0, cant: 0 } };
-  const pago = { pagado: 0, pagadoCant: 0, adeudado: 0, adeudadoCant: 0 };
+  const pago = { pagado: 0, pagadoCant: 0 };
   rows.forEach(r => {
     const extra = r.observaciones ? JSON.parse(r.observaciones) : {};
     const firma = extra.firma || '';
@@ -400,12 +436,9 @@ function renderBoletas() {
     const k = firma === 'Francisco J. Giraudo' ? 'FJ' : (firma === 'Giraudo SH' ? 'SH' : null);
     if (k) { acc[k][m] += r.monto || 0; acc[k].cant++; }
     if (extra.pago === 'Paga') { pago.pagado += r.monto || 0; pago.pagadoCant++; }
-    else { pago.adeudado += r.monto || 0; pago.adeudadoCant++; }
   });
   document.getElementById('bol-total-pagado').textContent = fmtMonto(pago.pagado, 'ARS');
   document.getElementById('bol-cant-pagado').textContent = pago.pagadoCant + ' ítem' + (pago.pagadoCant !== 1 ? 's' : '');
-  document.getElementById('bol-total-adeudado').textContent = fmtMonto(pago.adeudado, 'ARS');
-  document.getElementById('bol-cant-adeudado').textContent = pago.adeudadoCant + ' ítem' + (pago.adeudadoCant !== 1 ? 's' : '');
 
   const porRubro = {};
   rows.forEach(r => {

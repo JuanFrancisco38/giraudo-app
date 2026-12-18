@@ -2,7 +2,7 @@
   "name": "giraudo-app-tests",
   "private": true,
   "scripts": {
-    "test": "node tests/test_margenes.js && node tests/test_alquileres.js && node tests/test_render_smoke.js && node tests/check_undef.js && node tests/test_tareas.js && node tests/test_resumenes.js && node tests/test_moneda.js && node tests/test_control_arca.js"
+    "test": "node tests/test_margenes.js && node tests/test_alquileres.js && node tests/test_render_smoke.js && node tests/check_undef.js && node tests/test_tareas.js && node tests/test_resumenes.js && node tests/test_moneda.js && node tests/test_control_arca.js && node tests/test_filtro_anio.js"
   },
   "devDependencies": {
     "xlsx-js-style": "1.2.0"
