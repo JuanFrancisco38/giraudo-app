@@ -18,11 +18,11 @@ console.log('\n── resumenTrabajoDatos ──');
 const tBase = {
   id: '1', tipo_labor: 'siembra', fecha: '2025-10-01', campania: '25/26', cultivo: 'Soja',
   hectareas: 100,
-  lotes: { lote: 'Lote 3', campo: 'La Florida', partes: { nombre: 'Giraudo' } },
+  lotes: { lote: 'Lote 3', campo: 'La Florida', partes: null },
   tarifa_ha: 5000,
   trabajo_insumos: [
-    { insumo: 'Roundup', dosis_ha: '3 lt/ha', cantidad: '300 lt', costo_total: 150000 },
-    { insumo: 'Cruiser', dosis_ha: '0.5 lt/ha', cantidad: '50 lt', costo_total: 50000 },
+    { insumo: 'Roundup', cantidad: '300 lt', costo_total: 150000 },
+    { insumo: 'Cruiser', cantidad: '50 lt', costo_total: 50000 },
   ],
   trabajo_contratista: [],
   trabajo_maquinaria: [],
@@ -32,7 +32,7 @@ ok('esPorRollo: false para siembra', () => !resumenTrabajoDatos(tBase, []).esPor
 ok('hectareas 100', () => resumenTrabajoDatos(tBase, []).hectareas === 100);
 ok('cultivo Soja', () => resumenTrabajoDatos(tBase, []).cultivo === 'Soja');
 ok('campo La Florida', () => resumenTrabajoDatos(tBase, []).campo === 'La Florida');
-ok('propietario Giraudo', () => resumenTrabajoDatos(tBase, []).propietario === 'Giraudo');
+ok('lote propio: sin propietario ni tercero', () => { const d = resumenTrabajoDatos(tBase, []); return d.propietario === null && !d.esTercero && d.cliente === null; });
 ok('2 insumos', () => resumenTrabajoDatos(tBase, []).insumos.length === 2);
 ok('costoIns 200000 (suma de 2 insumos)', () => resumenTrabajoDatos(tBase, []).costoIns === 200000);
 ok('tarifaHa 5000', () => resumenTrabajoDatos(tBase, []).tarifaHa === 5000);
@@ -58,10 +58,19 @@ ok('esPropio false con contratista', () => !resumenTrabajoDatos(tContratista, []
 ok('contratistaNombre Acosta Hnos.', () => resumenTrabajoDatos(tContratista, []).contratistaNombre === 'Acosta Hnos.');
 ok('contratistaCosto 300000', () => resumenTrabajoDatos(tContratista, []).contratistaCosto === 300000);
 
-const tTercero = { ...tBase, trabajo_insumos: [], cliente: 'Pérez S.A.', cobro_total_pesos: 500000 };
+const tTercero = {
+  ...tEnrollado, tarifa_ha: 22000, cantidad_rollos: 158,
+  lotes: { lote: '3', campo: 'Don Alfredo', partes: { nombre: 'Pérez S.A.' } },
+  trabajo_maquinaria: [{ horas: 6, cobro_total_pesos: 3476000, empleados: { nombre: 'Marcos' }, maquinaria: { nombre: 'Enrolladora' } }],
+};
 ok('esTercero true', () => resumenTrabajoDatos(tTercero, []).esTercero === true);
 ok('cliente Pérez S.A.', () => resumenTrabajoDatos(tTercero, []).cliente === 'Pérez S.A.');
-ok('cobro 500000', () => resumenTrabajoDatos(tTercero, []).cobro === 500000);
+ok('cobro desde trabajo_maquinaria', () => resumenTrabajoDatos(tTercero, []).cobro === 3476000);
+ok('tarifa total 158 rollos × 22000', () => resumenTrabajoDatos(tTercero, []).tarifaTotal === 3476000);
+ok('horas desde trabajo_maquinaria', () => resumenTrabajoDatos(tTercero, []).horas === 6);
+ok('texto de tercero muestra cliente y cobro', () => { const s = resumenTrabajoTexto(resumenTrabajoDatos(tTercero, [])); return s.includes('Cliente: Pérez S.A.') && s.includes('Cobro total: $3476000'); });
+ok('dosis/ha calculada de cantidad y hectáreas', () => resumenTrabajoDatos(tBase, []).insumos[0].dosis_ha === '3 lt/ha');
+ok('dosis/ha null sin número', () => resumenTrabajoDatos({ ...tBase, trabajo_insumos: [{ insumo: 'X', cantidad: 'a gusto' }] }, []).insumos[0].dosis_ha === null);
 
 // ── resumenTrabajoTexto ───────────────────────────────────────────────────────
 console.log('\n── resumenTrabajoTexto ──');

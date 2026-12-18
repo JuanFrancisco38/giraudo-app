@@ -1,14 +1,23 @@
 // resumen_trabajo.js — Modal de resumen tipo orden de trabajo
 // Depende de: trabajos.js (_trabCeldaTexto, TIPO_LABEL_TRAB, MTR_TIPOS_POR_ROLLO,
-//             tarifasTrabajos, fmtNum, fmtDualMoneda), core.js (_esc, toast, fmtFecha)
+//             tarifasTrabajos, normTipoTrab, fmtNum), core.js (toast, fmtFecha), _esc
 
 // ── Datos puros (exportable, testeable en Node) ──────────────────────────────
+
+// La dosis no se guarda: cantidad = dosis × hectáreas ("300 lt" en 100 ha → "3 lt/ha")
+function _rtDosisHa(cantidad, has) {
+  const m = String(cantidad ?? '').trim().match(/^(\d+(?:[.,]\d+)?)\s*([^\d]*)$/);
+  if (!m || !has) return null;
+  const dosis = Math.round(parseFloat(m[1].replace(',', '.')) / has * 100) / 100;
+  return `${dosis} ${m[2].trim()}/ha`.replace(' /ha', '/ha');
+}
 
 function resumenTrabajoDatos(t, _tarifasTrabajos) {
   const tl = t.tipo_labor || '';
   const esPorRollo = (typeof MTR_TIPOS_POR_ROLLO !== 'undefined' ? MTR_TIPOS_POR_ROLLO : new Set(['enrollado'])).has(tl);
+  const norm = typeof normTipoTrab === 'function' ? normTipoTrab : s => (s || '').toLowerCase();
   const tarifaHa = t.tarifa_ha
-    || (_tarifasTrabajos || []).find(r => (r.tipo || '').toLowerCase() === tl.toLowerCase())?.tarifa_ha
+    || (_tarifasTrabajos || []).find(r => norm(r.tipo) === norm(tl))?.tarifa_ha
     || 0;
   const baseUnidad = esPorRollo ? (t.cantidad_rollos || 0) : (t.hectareas || 0);
   const insList = t.trabajo_insumos || [];
@@ -37,14 +46,14 @@ function resumenTrabajoDatos(t, _tarifasTrabajos) {
     horas: t.trabajo_maquinaria?.[0]?.horas || null,
     contratistaNombre: contratista?.partes?.nombre || null,
     contratistaCosto: contCosto || null,
-    // Para terceros
-    esTercero: !!(t.cliente),
-    cliente: t.cliente || null,
-    cobro: t.cobro_total_pesos != null ? t.cobro_total_pesos : null,
+    // Para terceros: el lote tiene propietario (mismo criterio que editarTrabajo)
+    esTercero: !!t.lotes?.partes?.nombre,
+    cliente: t.lotes?.partes?.nombre || null,
+    cobro: t.trabajo_maquinaria?.[0]?.cobro_total_pesos ?? null,
     // Insumos
     insumos: insList.map(i => ({
       nombre: i.insumo || '—',
-      dosis_ha: i.dosis_ha || i.dosis || null,
+      dosis_ha: _rtDosisHa(i.cantidad, t.hectareas),
       total: i.cantidad || null,
       costo: i.costo_total || null,
     })),
@@ -58,9 +67,7 @@ function resumenTrabajoDatos(t, _tarifasTrabajos) {
     rendimiento: t.rendimiento != null ? t.rendimiento : null,
     rendimientoHa: t.rendimiento && t.hectareas ? Math.round(t.rendimiento / t.hectareas) : null,
     // Extra
-    observaciones: t.observaciones || null,
     origen: t.trabajo_origen_id ? 'Con enrollado vinculado' : null,
-    porcentaje: t.porcentaje != null ? t.porcentaje : null,
   };
 }
 
@@ -128,8 +135,6 @@ function resumenTrabajoTexto(d, _fmt) {
     add('Rendimiento', d.rendimientoHa != null ? fNum(d.rendimientoHa) + ' kg/ha' : null);
     if (d.esPorRollo) add('Rollos', d.cantidad_rollos != null ? String(d.cantidad_rollos) : null);
   }
-  add('Porcentaje', d.porcentaje != null ? d.porcentaje + '%' : null);
-  add('Observaciones', d.observaciones);
   add('Nota', d.origen);
   return lineas.join('\n');
 }
@@ -151,7 +156,7 @@ function _rtMostrarModal(t, d) {
 
   const fNum = typeof fmtNum !== 'undefined' ? fmtNum : v => String(v);
   const fFecha = typeof fmtFecha !== 'undefined' ? fmtFecha : v => v;
-  const fDual = typeof fmtDualMoneda !== 'undefined' ? fmtDualMoneda : v => '$' + fNum(v);
+  const fPesos = v => '$' + fNum(v);
 
   const row = (label, val) => val != null && val !== '' && val !== '—'
     ? `<tr><td class="rt-lbl">${_esc(label)}</td><td class="rt-val">${_esc(String(val))}</td></tr>` : '';
@@ -183,12 +188,12 @@ function _rtMostrarModal(t, d) {
   } else {
     html += sec('🏢 Ejecutor — Contratista');
     html += row('Nombre', d.contratistaNombre);
-    html += row('Costo', d.contratistaCosto != null ? fDual(d.contratistaCosto) : null);
+    html += row('Costo', d.contratistaCosto != null ? fPesos(d.contratistaCosto) : null);
   }
   if (d.esTercero) {
     html += sec('🤝 Trabajo para tercero');
     html += row('Cliente', d.cliente);
-    html += row('Cobro total', d.cobro != null ? fDual(d.cobro) : null);
+    html += row('Cobro total', d.cobro != null ? fPesos(d.cobro) : null);
   }
 
   // Insumos
@@ -215,9 +220,9 @@ function _rtMostrarModal(t, d) {
   if (d.tarifaTotal || d.costoTotal) {
     html += sec('💰 Costos');
     if (d.tarifaHa) html += row('Tarifa', '$' + fNum(d.tarifaHa) + (d.esPorRollo ? '/rollo' : '/ha'));
-    if (d.tarifaTotal) html += row('Tarifa total', fDual(d.tarifaTotal));
-    if (d.costoTotal)  html += row('Costo total',  fDual(d.costoTotal));
-    if (d.costoHa)     html += row('Costo/ha',     fDual(d.costoHa));
+    if (d.tarifaTotal) html += row('Tarifa total', fPesos(d.tarifaTotal));
+    if (d.costoTotal)  html += row('Costo total',  fPesos(d.costoTotal));
+    if (d.costoHa)     html += row('Costo/ha',     fPesos(d.costoHa));
   }
 
   // Resultado
@@ -227,8 +232,6 @@ function _rtMostrarModal(t, d) {
     if (d.rendimientoHa != null) html += row('Rendimiento', fNum(d.rendimientoHa) + ' kg/ha');
     if (d.esPorRollo && d.cantidad_rollos != null) html += row('Rollos', d.cantidad_rollos);
   }
-  if (d.porcentaje != null) html += row('Porcentaje', d.porcentaje + '%');
-  if (d.observaciones) html += row('Observaciones', d.observaciones);
   if (d.origen) html += row('Nota', d.origen);
 
   const wrap = document.createElement('div');
@@ -241,7 +244,7 @@ function _rtMostrarModal(t, d) {
         <button class="rt-modal-cerrar" onclick="document.getElementById('rt-modal-wrap').remove()">✕</button>
       </div>
       <div class="rt-modal-body">
-        <table class="rt-tabla">${html}</table>
+        <table class="rt-tabla"><colgroup><col style="width:38%"><col></colgroup>${html}</table>
       </div>
       <div class="rt-modal-footer">
         <button class="btn btn-secondary" style="font-size:13px" onclick="_rtCopiar('${t.id}')">📋 Copiar</button>
@@ -272,13 +275,12 @@ function _rtImprimir(id) {
   const d = resumenTrabajoDatos(t, typeof tarifasTrabajos !== 'undefined' ? tarifasTrabajos : []);
   const fNum = typeof fmtNum !== 'undefined' ? fmtNum : v => String(v);
   const fFecha = typeof fmtFecha !== 'undefined' ? fmtFecha : v => v;
-  const fDual = typeof fmtDualMoneda !== 'undefined' ? fmtDualMoneda : v => '$' + fNum(v);
   const tl = d.tipo_labor;
   const titulo = (typeof TIPO_LABEL_TRAB !== 'undefined' ? TIPO_LABEL_TRAB[tl] : null) || tl || 'Trabajo';
 
   const fila = (label, val) => val != null && val !== '' && val !== '—'
-    ? `<tr><td class="p-lbl">${label}</td><td>${val}</td></tr>` : '';
-  const hd = (txt) => `<tr class="p-hd"><td colspan="2">${txt}</td></tr>`;
+    ? `<tr><td class="p-lbl">${_esc(label)}</td><td>${_esc(String(val))}</td></tr>` : '';
+  const hd = (txt) => `<tr class="p-hd"><td colspan="2">${_esc(txt)}</td></tr>`;
 
   let rows = '';
   rows += hd('Trabajo');
@@ -311,7 +313,7 @@ function _rtImprimir(id) {
   if (d.insumos.length) {
     rows += hd('Insumos');
     insTable = `<table class="p-ins"><thead><tr><th>Producto</th><th>Dosis/ha</th><th>Total</th><th>Costo</th></tr></thead><tbody>
-      ${d.insumos.map(i => `<tr><td>${i.nombre}</td><td>${i.dosis_ha || '—'}</td><td>${i.total || '—'}</td><td>${i.costo ? '$'+fNum(i.costo) : '—'}</td></tr>`).join('')}
+      ${d.insumos.map(i => `<tr><td>${_esc(i.nombre)}</td><td>${_esc(i.dosis_ha || '—')}</td><td>${_esc(String(i.total || '—'))}</td><td>${i.costo ? '$'+fNum(i.costo) : '—'}</td></tr>`).join('')}
       ${d.costoIns ? `<tr class="p-tot"><td colspan="3">Total insumos</td><td>$${fNum(d.costoIns)}</td></tr>` : ''}
     </tbody></table>`;
     rows += `<tr><td colspan="2">${insTable}</td></tr>`;
@@ -329,11 +331,9 @@ function _rtImprimir(id) {
     if (d.rendimientoHa != null) rows += fila('Rendimiento', fNum(d.rendimientoHa) + ' kg/ha');
     if (d.esPorRollo && d.cantidad_rollos != null) rows += fila('Rollos', d.cantidad_rollos);
   }
-  if (d.porcentaje != null) rows += fila('Porcentaje', d.porcentaje + '%');
-  if (d.observaciones) rows += fila('Observaciones', d.observaciones);
 
   const html = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">
-  <title>Orden de Trabajo — ${titulo}</title>
+  <title>Orden de Trabajo — ${_esc(titulo)}</title>
   <style>
     @page { size:A4; margin:18mm 20mm; }
     body { font-family:Arial,sans-serif; font-size:12px; color:#111; }
@@ -348,8 +348,8 @@ function _rtImprimir(id) {
     .p-tot td { font-weight:700; background:#f8f8f8; }
   </style></head>
   <body>
-    <h1>Orden de Trabajo — ${titulo}</h1>
-    <div class="sub">${d.fecha ? fFecha(d.fecha) : ''}${d.campania ? ' · Campaña ' + d.campania : ''}${d.lote ? ' · ' + d.lote : ''}</div>
+    <h1>Orden de Trabajo — ${_esc(titulo)}</h1>
+    <div class="sub">${_esc([d.fecha && fFecha(d.fecha), d.campania && 'Campaña ' + d.campania, d.lote].filter(Boolean).join(' · '))}</div>
     <table>${rows}</table>
   </body></html>`;
 

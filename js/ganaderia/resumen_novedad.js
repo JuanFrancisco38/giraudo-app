@@ -144,7 +144,7 @@ function _rnMostrarModal(nov, d, resumen, rows, cols, sinListaNota) {
         <button class="rn-modal-cerrar" onclick="document.getElementById('rn-modal-wrap').remove()">✕</button>
       </div>
       <div class="rn-modal-body">
-        <table class="rn-tabla">${html}</table>
+        <table class="rn-tabla"><colgroup><col style="width:38%"><col></colgroup>${html}</table>
       </div>
       <div class="rn-modal-footer">
         <button class="btn btn-secondary" style="font-size:13px" onclick="_rnCopiar('${nov.id}')">📋 Copiar</button>
@@ -199,8 +199,8 @@ function _rnImprimir(id) {
   const titulo = d.subtipo || d.tipo || 'Novedad';
 
   const fila = (label, val) => val != null && val !== '' && val !== '—'
-    ? `<tr><td class="p-lbl">${label}</td><td>${val}</td></tr>` : '';
-  const hd = (txt) => `<tr class="p-hd"><td colspan="2">${txt}</td></tr>`;
+    ? `<tr><td class="p-lbl">${_esc(label)}</td><td>${_esc(String(val))}</td></tr>` : '';
+  const hd = (txt) => `<tr class="p-hd"><td colspan="2">${_esc(txt)}</td></tr>`;
 
   let tableRows = '';
   tableRows += hd(`${ico} Novedad`);
@@ -219,19 +219,19 @@ function _rnImprimir(id) {
     tableRows += hd('Resumen');
     resumen.forEach(([k, v]) => { tableRows += fila(k, v != null ? String(v) : null); });
   }
-  if (sinListaNota) tableRows += `<tr><td colspan="2" style="color:#8B1A2F;font-size:11px">${sinListaNota}</td></tr>`;
+  if (sinListaNota) tableRows += `<tr><td colspan="2" style="color:#8B1A2F;font-size:11px">${_esc(sinListaNota)}</td></tr>`;
 
   let animTable = '';
   if (rows && rows.length && cols.length) {
     tableRows += hd('Animales (' + rows.length + ')');
-    animTable = `<table class="p-anim"><thead><tr>${cols.map(c => `<th>${c.label}</th>`).join('')}</tr></thead>
-      <tbody>${rows.map(r => `<tr>${cols.map(c => `<td>${r[c.id] != null ? String(r[c.id]) : '—'}</td>`).join('')}</tr>`).join('')}</tbody>
+    animTable = `<table class="p-anim"><thead><tr>${cols.map(c => `<th>${_esc(c.label)}</th>`).join('')}</tr></thead>
+      <tbody>${rows.map(r => `<tr>${cols.map(c => `<td>${_esc(r[c.id] != null ? String(r[c.id]) : '—')}</td>`).join('')}</tr>`).join('')}</tbody>
     </table>`;
     tableRows += `<tr><td colspan="2">${animTable}</td></tr>`;
   }
 
   const html = `<!DOCTYPE html><html lang="es"><head><meta charset="utf-8">
-  <title>Novedad — ${titulo}</title>
+  <title>Novedad — ${_esc(titulo)}</title>
   <style>
     @page { size:A4; margin:18mm 20mm; }
     body { font-family:Arial,sans-serif; font-size:12px; color:#111; }
@@ -245,8 +245,8 @@ function _rnImprimir(id) {
     .p-anim td { font-size:11px; padding:3px 6px; }
   </style></head>
   <body>
-    <h1>${ico} ${titulo}</h1>
-    <div class="sub">${d.fecha ? fFecha(d.fecha) : ''}${d.rodeo ? ' · ' + d.rodeo : ''}${d.campania ? ' · ' + d.campania : ''}</div>
+    <h1>${ico} ${_esc(titulo)}</h1>
+    <div class="sub">${_esc([d.fecha && fFecha(d.fecha), d.rodeo, d.campania].filter(Boolean).join(' · '))}</div>
     <table>${tableRows}</table>
   </body></html>`;
 

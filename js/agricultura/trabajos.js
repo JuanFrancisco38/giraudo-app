@@ -1724,7 +1724,7 @@ async function resolverParteId(nombre) {
 
 async function cargarTrabajos() {
   const [rows] = await Promise.all([
-    sb('GET', 'trabajos', '', '?select=id,fecha,created_at,tipo_labor,hectareas,tarifa_ha,cultivo,campania,cantidad_rollos,rendimiento,origen_id,trabajo_origen_id,lotes(campo,lote,partes(nombre)),trabajo_insumos(*),trabajo_contratista(costo,partes(nombre)),trabajo_maquinaria(tarifa_gasoil,cobro_total_pesos,maquinaria(nombre),empleados(nombre))&order=fecha.desc,id.desc'),
+    sb('GET', 'trabajos', '', '?select=id,fecha,created_at,tipo_labor,hectareas,tarifa_ha,cultivo,campania,cantidad_rollos,rendimiento,origen_id,trabajo_origen_id,lotes(campo,lote,partes(nombre)),trabajo_insumos(*),trabajo_contratista(costo,partes(nombre)),trabajo_maquinaria(horas,tarifa_gasoil,cobro_total_pesos,maquinaria(nombre),empleados(nombre))&order=fecha.desc,id.desc'),
     cargarDatosCostosInsumos()
   ]);
   trabajosTodos = rows || [];
