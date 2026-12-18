@@ -2,6 +2,9 @@
 
 let arcaCtl = null;        // control en memoria: no se vuelve a pedir el Excel
 let arcaPendiente = false; // hay un formulario precargado desde el control
+let arcaControles = [];    // controles guardados que muestra el historial
+let arcaEsperado = null;   // firma y período de la casilla desde la que se sube
+let arcaVista = 0;         // para descartar respuestas que llegan cuando ya se cambió de pantalla
 
 const _arcaTxt = v => _esc(String(v ?? ''));
 const _arcaPesos = v => '$' + (Number(v) || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -15,6 +18,7 @@ function _arcaPeriodoTxt({ desde, hasta }) {
 }
 
 function _arcaCaja(html, ancha) {
+  arcaVista++;
   let ov = document.getElementById('arca-overlay');
   if (!ov) {
     ov = document.createElement('div');
@@ -26,25 +30,115 @@ function _arcaCaja(html, ancha) {
 }
 
 function cerrarControlArca() {
+  arcaVista++;
   const ov = document.getElementById('arca-overlay');
   if (ov) ov.style.display = 'none';
 }
 
 function abrirControlArca() {
   if (!esAdmin()) return;
-  if (arcaCtl?.res) arcaMostrarResultado();
-  else arcaVentanaSubida();
+  arcaHistorial();
+}
+
+// ── Historial ───────────────────────────────────────────────────────────────
+
+const _arcaHoy = () => new Date().toLocaleDateString('sv');
+const _arcaMesTxt = mes => `${ARCA_MESES[Number(mes.slice(5, 7)) - 1]} ${mes.slice(0, 4)}`;
+const _arcaDiaMes = ts => new Date(ts).toLocaleDateString('es-AR', { day: '2-digit', month: '2-digit' });
+const _arcaSubido = c => {
+  const quien = c.actualizado_por || c.creado_por;
+  return `Subido el ${_arcaDiaMes(c.actualizado_at || c.created_at)}${quien ? ' por ' + quien : ''}`;
+};
+
+async function arcaHistorial() {
+  const cabecera = `
+    <div class="arca-cab">
+      <div><h3>Control con ARCA</h3><p>Un control por mes y por firma. Cada Excel que subís queda guardado y se vuelve a comparar con lo cargado cada vez que lo abrís.</p></div>
+      <button class="arca-x" aria-label="Cerrar" onclick="cerrarControlArca()">×</button>
+    </div>
+    <button class="arca-btn principal arca-subir" onclick="arcaVentanaSubida()">Subir Excel de ARCA</button>`;
+  _arcaCaja(cabecera + '<p class="arca-vacio">Cargando historial…</p>', true);
+  const vista = arcaVista;
+  const hoy = _arcaHoy();
+  const [controles, datos] = await Promise.all([
+    sb('GET', 'arca_controles', '', `?periodo_desde=gte.${arcaMeses(hoy).pop()}-01&order=periodo_desde.desc`),
+    _arcaLeerCargado(),
+  ]);
+  if (vista !== arcaVista) return;
+  if (!controles || !datos) {
+    // Sin datos no se muestra la grilla: "Sin subir" sería mentira
+    _arcaCaja(cabecera + `<div class="arca-lista"><p class="arca-vacio">No se pudo cargar el historial.</p></div>
+      <button class="arca-btn arca-subir" onclick="arcaHistorial()">Reintentar</button>`, true);
+    return;
+  }
+  arcaControles = controles;
+  const filas = arcaGrilla(controles, hoy).map(({ mes, celdas }) => `
+    <div class="arca-mes">
+      <div class="arca-mes-nombre"><strong>${_arcaMesTxt(mes)}</strong>${mes === hoy.slice(0, 7) ? '<small>en curso</small>' : ''}</div>
+      ${celdas.map(c => _arcaCelda(mes, c, datos)).join('')}
+    </div>`).join('');
+  _arcaCaja(cabecera + `<div class="arca-mes arca-titulos"><span></span><span>Francisco J. Giraudo</span><span>Giraudo SH</span></div>
+    <div class="arca-grilla">${filas}</div>`, true);
+}
+
+function _arcaCelda(mes, { firma, controles }, datos) {
+  const nombre = `<span class="arca-firma-nombre">${_arcaTxt(firma)}</span>`;
+  if (!controles.length) {
+    return `<div class="arca-celda">${nombre}
+      <strong class="arca-estado">Sin subir</strong><span>Todavía no cargaste el Excel</span>
+      <div class="arca-acciones"><button class="arca-btn borde" onclick="arcaSubirEn('${firma}', '${mes}')">Subir Excel</button></div></div>`;
+  }
+  return `<div class="arca-pila">${controles.map(c => {
+    const n = arcaResumenControl(c, datos.boletas, datos.ignorados);
+    const [cls, estado] = n.cant_faltan ? ['rojo', `${n.cant_faltan} ${n.cant_faltan === 1 ? 'falta' : 'faltan'} cargar`]
+      : n.cant_importe_distinto ? ['ambar', `${n.cant_importe_distinto} con importe distinto`] : ['verde', 'Al día'];
+    const rango = c.periodo_desde.slice(0, 7) === c.periodo_hasta.slice(0, 7) ? '' : `<span>${_arcaPeriodoTxt({ desde: c.periodo_desde, hasta: c.periodo_hasta })}</span>`;
+    return `<div class="arca-celda ${cls}">${nombre}
+      <strong class="arca-estado">${estado}</strong>${rango}
+      <span>${n.cant_arca} en ARCA · ${n.cant_cargadas} ya ${n.cant_cargadas === 1 ? 'cargada' : 'cargadas'}</span>
+      <small>${_arcaTxt(_arcaSubido(c))}</small>
+      <div class="arca-acciones">
+        <button class="arca-btn principal" onclick="arcaAbrir('${c.id}')">Abrir</button>
+        <button class="arca-btn" onclick="arcaReemplazar('${c.id}')">Reemplazar Excel</button>
+      </div></div>`;
+  }).join('')}</div>`;
+}
+
+function arcaSubirEn(firma, mes) {
+  const [y, m] = mes.split('-').map(Number);
+  arcaVentanaSubida({ firma, desde: mes + '-01', hasta: new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10) });
+}
+
+function arcaReemplazar(id) {
+  const c = arcaControles.find(x => String(x.id) === String(id));
+  if (c) arcaVentanaSubida({ firma: c.firma, desde: c.periodo_desde, hasta: c.periodo_hasta });
+}
+
+async function arcaAbrir(id) {
+  const c = arcaControles.find(x => String(x.id) === String(id));
+  const comprobantes = c?.detalle?.comprobantes;
+  if (!comprobantes?.length) { toast('Ese control no tiene comprobantes guardados. Reemplazá el Excel', 'var(--rojo)'); return; }
+  arcaCtl = { firma: c.firma, comprobantes, periodo: { desde: c.periodo_desde, hasta: c.periodo_hasta }, archivo: c.archivo_nombre,
+    subido: c.actualizado_at || c.created_at, res: null, cargadas: [], ignorados: [], tab: 'faltan', ignorando: null };
+  const vista = arcaVista;
+  const datos = await _arcaConsultar();
+  if (vista !== arcaVista) return;
+  if (!datos) { toast('❌ No se pudo consultar lo cargado. Probá de nuevo', 'var(--rojo)'); return; }
+  Object.assign(arcaCtl, datos);
+  arcaReclasificar();
 }
 
 // ── Subida ──────────────────────────────────────────────────────────────────
 
-function arcaVentanaSubida() {
+function arcaVentanaSubida(esperado = null) {
   arcaCtl = null;
+  arcaEsperado = esperado;
   _arcaCaja(`
     <div class="arca-cab">
       <div><h3>Control con ARCA</h3><p>Subí el Excel de “Mis Comprobantes Recibidos” y te marco lo que falta cargar.</p></div>
       <button class="arca-x" aria-label="Cerrar" onclick="cerrarControlArca()">×</button>
     </div>
+    <button class="arca-btn" style="align-self:flex-start" onclick="arcaHistorial()">← Volver al historial</button>
     <div id="arca-firma"></div>
     <label class="arca-drop" ondragover="event.preventDefault()" ondrop="event.preventDefault(); arcaLeerArchivo(event.dataTransfer.files[0])">
       <input type="file" id="arca-archivo" accept=".xlsx,.xls,.csv" hidden onchange="arcaLeerArchivo(this.files[0])">
@@ -74,7 +168,7 @@ async function arcaLeerArchivo(file) {
   if (!firma) { toast('El archivo no es de ninguna de las dos firmas', 'var(--rojo)'); return; }
 
   arcaCtl = { ...firma, comprobantes: datos.comprobantes, periodo: periodoArca(datos.comprobantes), archivo: file.name,
-    leido: new Date(), res: null, cargadas: [], ignorados: [], tab: 'faltan', ignorando: null };
+    subido: null, res: null, cargadas: [], ignorados: [], tab: 'faltan', ignorando: null };
   document.getElementById('arca-firma').innerHTML =
     `<div class="arca-ok">Firma detectada en el archivo: ${_arcaTxt(firma.firma)} (CUIT ${_arcaTxt(firma.cuit)})</div>`;
   document.getElementById('arca-leido').innerHTML =
@@ -85,7 +179,7 @@ async function arcaLeerArchivo(file) {
 // ── Comparación ─────────────────────────────────────────────────────────────
 
 // null = falló la consulta (no es lo mismo que "no hay nada cargado")
-async function _arcaConsultar() {
+async function _arcaLeerCargado() {
   const boletas = [];
   for (let desde = 0; ; desde += 1000) {
     const pag = await sb('GET', 'boletas', '', `?select=id,fecha,proveedor,monto,observaciones&order=id&limit=1000&offset=${desde}`);
@@ -93,23 +187,61 @@ async function _arcaConsultar() {
     boletas.push(...pag);
     if (pag.length < 1000) break;
   }
-  const ignorados = await sb('GET', 'arca_ignorados', '', `?firma=eq.${encodeURIComponent(arcaCtl.firma)}`);
+  const ignorados = await sb('GET', 'arca_ignorados', '', '?order=created_at');
   if (!ignorados) return null;
-  return { cargadas: agruparCargadas(boletas, arcaCtl.firma), ignorados };
+  return { boletas, ignorados };
+}
+
+async function _arcaConsultar() {
+  const datos = await _arcaLeerCargado();
+  if (!datos) return null;
+  return { cargadas: agruparCargadas(datos.boletas, arcaCtl.firma), ignorados: datos.ignorados.filter(i => i.firma === arcaCtl.firma) };
 }
 
 async function arcaComparar() {
   if (!arcaCtl) return;
+  const ctl = arcaCtl, vista = arcaVista;
   const btn = document.getElementById('arca-comparar');
+  const soltar = () => { if (btn) { btn.disabled = false; btn.textContent = 'Comparar con lo cargado'; } };
   if (btn) { btn.disabled = true; btn.textContent = 'Comparando…'; }
   const datos = await _arcaConsultar();
-  if (!datos) {
-    toast('❌ No se pudo consultar lo cargado. Probá de nuevo', 'var(--rojo)');
-    if (btn) { btn.disabled = false; btn.textContent = 'Comparar con lo cargado'; }
-    return;
-  }
-  Object.assign(arcaCtl, datos);
+  if (vista !== arcaVista || ctl !== arcaCtl) return;
+  if (!datos) { toast('❌ No se pudo consultar lo cargado. Probá de nuevo', 'var(--rojo)'); soltar(); return; }
+
+  const { desde, hasta } = ctl.periodo;
+  const clave = arcaClavePeriodo(ctl.firma, desde, hasta);
+  const nombre = (firma, p) => `${firma} – ${_arcaPeriodoTxt(p)}`;
+  const e = arcaEsperado;
+  if (e && arcaClavePeriodo(e.firma, e.desde, e.hasta) !== clave
+    && !confirm(`El archivo es de ${nombre(ctl.firma, ctl.periodo)}, no de ${nombre(e.firma, e)}. ¿Guardarlo como control de ${nombre(ctl.firma, ctl.periodo)}?`)) { soltar(); return; }
+
+  const previos = await sb('GET', 'arca_controles', '', `?select=id,creado_por,actualizado_at,created_at&firma=eq.${encodeURIComponent(ctl.firma)}&periodo_desde=eq.${desde}&periodo_hasta=eq.${hasta}`);
+  if (vista !== arcaVista || ctl !== arcaCtl) return;
+  const previo = previos?.[0];
+  if (previo && !confirm(`Ya hay un control de ${nombre(ctl.firma, ctl.periodo)} (subido el ${_arcaDiaMes(previo.actualizado_at || previo.created_at)}). ¿Reemplazarlo con este archivo?`)) { soltar(); return; }
+
+  Object.assign(ctl, datos);
+  // Si no se pudo saber si ya existe, no se escribe a ciegas
+  const guardado = previos ? await _arcaGuardar(ctl, previo) : null;
+  if (!guardado) toast('⚠ El control no se pudo guardar en el historial', 'var(--rojo)');
+  ctl.subido = guardado?.actualizado_at || new Date().toISOString();
+  if (vista !== arcaVista || ctl !== arcaCtl) return;
   arcaReclasificar();
+}
+
+// Foto del control al momento de subirlo. Devuelve la fila guardada o null
+async function _arcaGuardar(ctl, previo) {
+  const usuario = USUARIO?.usuario || null;
+  const fila = {
+    firma: ctl.firma, periodo_desde: ctl.periodo.desde, periodo_hasta: ctl.periodo.hasta, archivo_nombre: ctl.archivo,
+    ...arcaCantidades(clasificarArca(ctl.comprobantes, ctl.cargadas, ctl.ignorados)),
+    detalle: { comprobantes: ctl.comprobantes },
+    actualizado_at: new Date().toISOString(), actualizado_por: usuario,
+  };
+  const r = previo
+    ? await sb('PATCH', 'arca_controles', fila, `?id=eq.${previo.id}`)
+    : await sb('POST', 'arca_controles', { ...fila, creado_por: usuario });
+  return r?.[0] || null;
 }
 
 function arcaReclasificar() {
@@ -163,16 +295,20 @@ function _arcaFila(x, i) {
 }
 
 function arcaMostrarResultado() {
-  const { res, tab, firma, periodo, leido } = arcaCtl;
+  const { res, tab, firma, periodo } = arcaCtl;
+  const subido = new Date(arcaCtl.subido);
   const tarjeta = (cls, titulo, n) => `<div class="arca-card ${cls}"><span>${titulo}</span><strong>${n}</strong></div>`;
   const filas = res[tab];
   _arcaCaja(`
     <div class="arca-cab">
       <div><h3>Control con ARCA</h3>
-        <p>${_arcaTxt(firma)} · ${_arcaPeriodoTxt(periodo)} · archivo leído ${fmtFecha(leido.toLocaleDateString('sv'))} a las ${leido.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}</p></div>
+        <p>${_arcaTxt(firma)} · ${_arcaPeriodoTxt(periodo)} · archivo subido ${fmtFecha(subido.toLocaleDateString('sv'))} a las ${subido.toLocaleTimeString('es-AR', { hour: '2-digit', minute: '2-digit' })}</p></div>
       <button class="arca-x" aria-label="Cerrar" onclick="cerrarControlArca()">×</button>
     </div>
-    <button class="arca-btn" style="align-self:flex-start" onclick="arcaVentanaSubida()">Subir otro Excel</button>
+    <div class="arca-acciones">
+      <button class="arca-btn" onclick="arcaHistorial()">← Volver al historial</button>
+      <button class="arca-btn" onclick="arcaVentanaSubida({ firma: arcaCtl.firma, ...arcaCtl.periodo })">Reemplazar Excel</button>
+    </div>
     <div class="arca-cards">
       ${tarjeta('', 'En ARCA', res.enArca)}${tarjeta('verde', 'Ya cargadas', res.coinciden.length)}
       ${tarjeta('rojo', 'Faltan cargar', res.faltan.length)}${tarjeta('ambar', 'No están en ARCA', res.noEnArca.length)}

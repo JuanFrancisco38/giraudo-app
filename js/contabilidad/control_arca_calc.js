@@ -152,6 +152,44 @@ function clasificarArca(comprobantes, cargadas, ignorados) {
   return res;
 }
 
+// ── Historial ───────────────────────────────────────────────────────────────
+
+const ARCA_FIRMAS_HISTORIAL = ['Francisco J. Giraudo', 'Giraudo SH'];
+const arcaClavePeriodo = (firma, desde, hasta) => `${firma}|${desde}|${hasta}`;
+
+// Los últimos n meses como 'yyyy-mm', el actual primero
+function arcaMeses(hoy, n = 12) {
+  const [y, m] = hoy.split('-').map(Number);
+  return Array.from({ length: n }, (_, i) => new Date(Date.UTC(y, m - 1 - i, 1)).toISOString().slice(0, 7));
+}
+
+// Cada control cae en el mes de periodo_desde; una casilla puede tener más de un rango
+function arcaGrilla(controles, hoy) {
+  return arcaMeses(hoy).map(mes => ({
+    mes,
+    celdas: ARCA_FIRMAS_HISTORIAL.map(firma => ({
+      firma,
+      controles: (controles || []).filter(c => c.firma === firma && String(c.periodo_desde).slice(0, 7) === mes)
+        .sort((a, b) => String(a.periodo_hasta).localeCompare(String(b.periodo_hasta))),
+    })),
+  }));
+}
+
+// Números de un control guardado contra lo cargado hoy
+function arcaResumenControl(control, boletas, ignorados) {
+  const res = clasificarArca(control.detalle?.comprobantes || [], agruparCargadas(boletas, control.firma),
+    (ignorados || []).filter(i => i.firma === control.firma));
+  return { res, ...arcaCantidades(res) };
+}
+
+function arcaCantidades(res) {
+  return {
+    cant_arca: res.enArca, cant_cargadas: res.coinciden.length, cant_faltan: res.faltan.length,
+    cant_importe_distinto: res.coinciden.filter(c => c.difiere).length,
+    cant_no_en_arca: res.noEnArca.length, cant_ignoradas: res.ignoradas.length,
+  };
+}
+
 function itemsDesdeArca(c) {
   const item = (descripcion_a, neto, pct_iva, iva) => ({
     rubro: '', descripcion_a, subtotal: neto, pct_iva, iva, total: _arcaRedondo(neto + iva),
@@ -173,5 +211,6 @@ function cuitConGuiones(d) {
 
 if (typeof module !== 'undefined') {
   module.exports = { arcaNumero, arcaFecha, parsearArca, firmaDeArca, periodoArca, normalizarNumeroCbte,
-    agruparCargadas, arcaNombreParecido, claveArca, clasificarArca, itemsDesdeArca, numeroCbteArca, cuitConGuiones };
+    agruparCargadas, arcaNombreParecido, claveArca, clasificarArca, itemsDesdeArca, numeroCbteArca, cuitConGuiones,
+    arcaClavePeriodo, arcaMeses, arcaGrilla, arcaResumenControl, arcaCantidades };
 }

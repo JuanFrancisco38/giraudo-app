@@ -3191,6 +3191,21 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
   .arca-fila .a .arca-btn { flex:1; padding:0 8px; }
   .arca-motivo { width:100%; } .arca-motivo select, .arca-motivo input { min-height:44px; width:100%; border:1px solid #d6cdc2; border-radius:8px; padding:0 8px; }
   .arca-vacio { padding:24px; text-align:center; color:#6b625b; margin:0; }
+  .arca-acciones { display:flex; flex-wrap:wrap; gap:8px; }
+  .arca-subir { align-self:flex-end; }
+  .arca-grilla, .arca-pila { display:flex; flex-direction:column; gap:14px; }
+  .arca-mes { display:grid; grid-template-columns:170px repeat(2,minmax(0,1fr)); gap:14px; align-items:stretch; }
+  .arca-titulos { font-size:13px; font-weight:700; color:#6b625b; }
+  .arca-mes-nombre { padding-top:16px; } .arca-mes-nombre small { display:block; font-size:12px; color:#6b625b; }
+  .arca-celda { display:flex; flex-direction:column; gap:6px; background:#faf7f3; border:1px solid #d6cdc2; border-radius:10px; padding:16px 18px; font-size:13px; }
+  .arca-celda .arca-acciones { margin-top:auto; padding-top:6px; }
+  .arca-celda small { font-size:12px; color:#6b625b; }
+  .arca-estado { font-size:18px; color:#6b625b; }
+  .arca-firma-nombre { display:none; font-size:12px; font-weight:700; color:#6b625b; }
+  .arca-celda.rojo { background:#fdeceb; border:2px solid #b3261e; } .arca-celda.rojo .arca-estado { color:#9c1f18; }
+  .arca-celda.ambar { background:#fff4dc; border-color:#ecd49a; } .arca-celda.ambar .arca-estado { color:#7a4f00; }
+  .arca-celda.verde { background:#e8f5ec; border-color:#bfe0c9; } .arca-celda.verde .arca-estado { color:#1a6335; }
+  .arca-btn.borde { border-color:var(--bordo); color:var(--bordo); font-weight:700; }
   #arca-barra { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; background:#e8f5ec; border:1px solid #bfe0c9; border-radius:8px; padding:12px 14px; margin-bottom:14px; font-size:13px; }
   .arca-alerta { width:100%; color:#9c1f18; font-weight:600; }
   @media(max-width:900px){
@@ -3203,6 +3218,13 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
     .arca-fila .n { grid-area:3/1/auto/-1; font-size:13px; color:#6b625b; }
     .arca-fila .a { grid-column:1/-1; }
     .arca-motivo select, .arca-motivo input { font-size:16px; }
+    #arca-overlay .arca-btn { min-height:48px; }
+    .arca-subir { align-self:stretch; }
+    .arca-titulos { display:none; }
+    .arca-mes { grid-template-columns:minmax(0,1fr); gap:10px; background:#fff; border:1px solid #e4ddd3; border-radius:12px; padding:12px; }
+    .arca-mes-nombre { padding-top:0; font-size:16px; }
+    .arca-firma-nombre { display:block; }
+    .arca-celda .arca-acciones .arca-btn { flex:1; }
     #form-boleta > div[style*='1fr 1fr'] { grid-template-columns:minmax(0,1fr) !important; }
     #form-boleta input, #form-boleta select { max-width:100%; min-width:0; box-sizing:border-box; }
   }

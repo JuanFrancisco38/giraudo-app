@@ -65,6 +65,9 @@ npm test             # corre test_margenes.js y test_alquileres.js
   Juan ya lo corrió. Dejar anotado para referencia.
 - `sql/27_control_arca.sql` — tablas `arca_ignorados` y `arca_controles` (solo admin) para
   "Control con ARCA". Ya aplicada (las tablas responden en Supabase).
+- `sql/28_control_arca_historial.sql` — agrega `actualizado_at` y `actualizado_por` a
+  `arca_controles` y un índice único (firma, periodo_desde, periodo_hasta). Correr ANTES de
+  publicar el historial del control con ARCA. Ya aplicada (las columnas responden en Supabase).
 - `sql/26_trabajos_moneda.sql` — columnas para guardar lo cargado en U$S en `trabajo_insumos`,
   `trabajos` (tarifa) y `trabajo_contratista`. Los importes siguen en pesos. Juan ya lo corrió.
 - `sql/25_permisos_tareas.sql` — asigna `secciones_tareas` y `landing='tareas'` a marcos

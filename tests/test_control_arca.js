@@ -105,5 +105,23 @@ const mixto = A.parsearArca([ENC, fila('03/11/2026', '1 - Factura A', 1, 1, COOP
 const im = A.itemsDesdeArca(mixto);
 ok('no gravado + exentas y percepciones aparte', im.length === 3 && im[1].total === 90 && im[2].total === 30 && suma(mixto) === 1330, im);
 
+console.log('\n── Historial ──');
+const meses = A.arcaMeses('2026-12-18');
+ok('12 meses, el actual primero', meses.length === 12 && meses[0] === '2026-12' && meses[11] === '2026-01', meses);
+ok('cruza el año', A.arcaMeses('2027-02-01')[2] === '2026-12');
+ok('clave firma + período', A.arcaClavePeriodo('Giraudo SH', '2026-11-01', '2026-11-30') === 'Giraudo SH|2026-11-01|2026-11-30'
+  && A.arcaClavePeriodo('Giraudo SH', '2026-11-01', '2026-11-30') !== A.arcaClavePeriodo('Francisco J. Giraudo', '2026-11-01', '2026-11-30'));
+const ctl = (firma, desde, hasta) => ({ firma, periodo_desde: desde, periodo_hasta: hasta, detalle: { comprobantes } });
+const grilla = A.arcaGrilla([ctl('Giraudo SH', '2026-11-01', '2026-12-31'), ctl('Giraudo SH', '2026-11-01', '2026-11-30'),
+  ctl('Francisco J. Giraudo', '2026-10-01', '2026-10-31'), ctl('Giraudo SH', '2025-12-01', '2025-12-31')], '2026-12-18');
+ok('grilla: 12 filas, Francisco J. y SH', grilla.length === 12 && grilla[0].celdas.map(c => c.firma).join() === 'Francisco J. Giraudo,Giraudo SH');
+ok('varios meses van bajo periodo_desde', grilla[1].celdas[1].controles.map(c => c.periodo_hasta).join() === '2026-11-30,2026-12-31' && !grilla[0].celdas[1].controles.length);
+ok('cada firma en su columna', grilla[2].celdas[0].controles.length === 1 && !grilla[2].celdas[1].controles.length);
+ok('más de 12 meses queda afuera', grilla.flatMap(f => f.celdas.flatMap(c => c.controles)).length === 3);
+const vivo = A.arcaResumenControl(ctl('Giraudo SH', '2026-11-01', '2026-11-30'), BOLETAS,
+  [{ firma: 'Giraudo SH', cuit_emisor: '30716874709', tipo_cbte: '1', punto_venta: 4, numero: 54 },
+   { firma: 'Francisco J. Giraudo', cuit_emisor: '30999228565', tipo_cbte: '63', punto_venta: 3, numero: 79047 }]);
+ok('números en vivo, solo ignorados de la firma', vivo.cant_arca === 10 && vivo.cant_cargadas === 1 && vivo.cant_faltan === 8 && vivo.cant_ignoradas === 1, vivo);
+
 console.log(`\n${pass} pasados · ${fail} fallidos`);
 if (fail > 0) process.exit(1);
