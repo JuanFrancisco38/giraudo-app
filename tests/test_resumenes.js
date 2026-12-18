@@ -69,6 +69,8 @@ ok('cobro desde trabajo_maquinaria', () => resumenTrabajoDatos(tTercero, []).cob
 ok('tarifa total 158 rollos × 22000', () => resumenTrabajoDatos(tTercero, []).tarifaTotal === 3476000);
 ok('horas desde trabajo_maquinaria', () => resumenTrabajoDatos(tTercero, []).horas === 6);
 ok('texto de tercero muestra cliente y cobro', () => { const s = resumenTrabajoTexto(resumenTrabajoDatos(tTercero, [])); return s.includes('Cliente: Pérez S.A.') && s.includes('Cobro total: $3476000'); });
+ok('tercero: etiquetas Tarifa cobrada / Total cobrado', () => { const s = resumenTrabajoTexto(resumenTrabajoDatos(tTercero, [])); return s.includes('Tarifa cobrada: $22000/rollo') && s.includes('Total cobrado: $3476000') && !s.includes('Tarifa total'); });
+ok('propio: etiquetas sin cambios', () => { const s = resumenTrabajoTexto(resumenTrabajoDatos(tBase, [])); return s.includes('Tarifa: $5000/ha') && s.includes('Tarifa total: $500000') && !s.includes('cobrad'); });
 ok('dosis/ha calculada de cantidad y hectáreas', () => resumenTrabajoDatos(tBase, []).insumos[0].dosis_ha === '3 lt/ha');
 ok('dosis/ha null sin número', () => resumenTrabajoDatos({ ...tBase, trabajo_insumos: [{ insumo: 'X', cantidad: 'a gusto' }] }, []).insumos[0].dosis_ha === null);
 

@@ -49,6 +49,8 @@ function resumenTrabajoDatos(t, _tarifasTrabajos) {
     // Para terceros: el lote tiene propietario (mismo criterio que editarTrabajo)
     esTercero: !!t.lotes?.partes?.nombre,
     cliente: t.lotes?.partes?.nombre || null,
+    lblTarifa: t.lotes?.partes?.nombre ? 'Tarifa cobrada' : 'Tarifa',
+    lblTarifaTotal: t.lotes?.partes?.nombre ? 'Total cobrado' : 'Tarifa total',
     cobro: t.trabajo_maquinaria?.[0]?.cobro_total_pesos ?? null,
     // Insumos
     insumos: insList.map(i => ({
@@ -123,8 +125,8 @@ function resumenTrabajoTexto(d, _fmt) {
   if (d.tarifaTotal || d.costoTotal) {
     lineas.push('');
     lineas.push('— Costos —');
-    if (d.tarifaHa) add('Tarifa', '$' + fNum(d.tarifaHa) + (d.esPorRollo ? '/rollo' : '/ha'));
-    if (d.tarifaTotal) add('Tarifa total', '$' + fNum(d.tarifaTotal));
+    if (d.tarifaHa) add(d.lblTarifa, '$' + fNum(d.tarifaHa) + (d.esPorRollo ? '/rollo' : '/ha'));
+    if (d.tarifaTotal) add(d.lblTarifaTotal, '$' + fNum(d.tarifaTotal));
     if (d.costoTotal) add('Costo total', '$' + fNum(d.costoTotal));
     if (d.costoHa) add('Costo por ha', '$' + fNum(d.costoHa) + '/ha');
   }
@@ -219,8 +221,8 @@ function _rtMostrarModal(t, d) {
   // Costos
   if (d.tarifaTotal || d.costoTotal) {
     html += sec('💰 Costos');
-    if (d.tarifaHa) html += row('Tarifa', '$' + fNum(d.tarifaHa) + (d.esPorRollo ? '/rollo' : '/ha'));
-    if (d.tarifaTotal) html += row('Tarifa total', fPesos(d.tarifaTotal));
+    if (d.tarifaHa) html += row(d.lblTarifa, '$' + fNum(d.tarifaHa) + (d.esPorRollo ? '/rollo' : '/ha'));
+    if (d.tarifaTotal) html += row(d.lblTarifaTotal, fPesos(d.tarifaTotal));
     if (d.costoTotal)  html += row('Costo total',  fPesos(d.costoTotal));
     if (d.costoHa)     html += row('Costo/ha',     fPesos(d.costoHa));
   }
@@ -320,8 +322,8 @@ function _rtImprimir(id) {
   }
   if (d.tarifaTotal || d.costoTotal) {
     rows += hd('Costos');
-    if (d.tarifaHa) rows += fila('Tarifa', '$' + fNum(d.tarifaHa) + (d.esPorRollo ? '/rollo' : '/ha'));
-    if (d.tarifaTotal) rows += fila('Tarifa total', '$' + fNum(d.tarifaTotal));
+    if (d.tarifaHa) rows += fila(d.lblTarifa, '$' + fNum(d.tarifaHa) + (d.esPorRollo ? '/rollo' : '/ha'));
+    if (d.tarifaTotal) rows += fila(d.lblTarifaTotal, '$' + fNum(d.tarifaTotal));
     if (d.costoTotal)  rows += fila('Costo total',  '$' + fNum(d.costoTotal));
     if (d.costoHa)     rows += fila('Costo/ha',     '$' + fNum(d.costoHa) + '/ha');
   }
