@@ -1747,6 +1747,9 @@ function normTipoTrab(s) {
     .replace(/á/g,'a').replace(/é/g,'e').replace(/í/g,'i').replace(/ó/g,'o').replace(/ú/g,'u').replace(/ñ/g,'n').trim();
 }
 
+// Texto de la base que va dentro de HTML
+const _trabTxt = v => _esc(String(v ?? ''));
+
 function _celda(t, key) {
   const tl = t.tipo_labor || '';
   switch(key) {
@@ -1755,22 +1758,22 @@ function _celda(t, key) {
     case 'tipo_labor': {
       const labelTl = TIPO_LABEL_TRAB[tl] || tl || '—';
       const hint = t.trabajo_origen_id ? ' <span style="font-size:10px;color:#aaa">· con enrollado</span>' : '';
-      return `<span style="font-size:13px">${labelTl}${hint}</span>`;
+      return `<span style="font-size:13px">${_trabTxt(labelTl)}${hint}</span>`;
     }
     case 'propietario':
-      return `<span style="font-size:13px">${t.lotes?.partes?.nombre || '—'}</span>`;
+      return `<span style="font-size:13px">${_trabTxt(t.lotes?.partes?.nombre || '—')}</span>`;
     case 'campo':
-      return `<span style="font-size:13px">${t.lotes?.campo || '—'}</span>`;
+      return `<span style="font-size:13px">${_trabTxt(t.lotes?.campo || '—')}</span>`;
     case 'lote':
-      return `<span style="font-size:13px">${t.lotes?.lote || '—'}</span>`;
+      return `<span style="font-size:13px">${_trabTxt(t.lotes?.lote || '—')}</span>`;
     case 'hectareas':
       return `<span style="font-size:13px">${t.hectareas != null ? t.hectareas : '—'}</span>`;
     case 'cultivo':
-      return `<span style="font-size:13px">${t.cultivo || '—'}</span>`;
+      return `<span style="font-size:13px">${_trabTxt(t.cultivo || '—')}</span>`;
     case 'campania':
-      return `<span style="font-size:13px">${t.campania || '—'}</span>`;
+      return `<span style="font-size:13px">${_trabTxt(t.campania || '—')}</span>`;
     case 'contratista':
-      return `<span style="font-size:13px">${t.trabajo_contratista?.[0]?.partes?.nombre || 'Propio'}</span>`;
+      return `<span style="font-size:13px">${_trabTxt(t.trabajo_contratista?.[0]?.partes?.nombre || 'Propio')}</span>`;
     case 'tarifa_ha': {
       const val = t.tarifa_ha
         || (tarifasTrabajos || []).find(r => normTipoTrab(r.tipo) === normTipoTrab(tl))?.tarifa_ha
@@ -1790,20 +1793,20 @@ function _celda(t, key) {
       const insList = t.trabajo_insumos || [];
       return insList.length
         ? `<span style="font-size:12px;line-height:1.8">${insList.map(i => {
-            const precio = i.costo_total ? ` <span style="color:#666;font-size:11px">$${fmtNum(i.costo_total)}</span>` : i.cantidad ? ` <span style="color:#aaa;font-size:11px">(${i.cantidad})</span>` : '';
-            return `${i.insumo || ''}${precio}`;
+            const precio = i.costo_total ? ` <span style="color:#666;font-size:11px">$${fmtNum(i.costo_total)}</span>` : i.cantidad ? ` <span style="color:#aaa;font-size:11px">(${_trabTxt(i.cantidad)})</span>` : '';
+            return `${_trabTxt(i.insumo)}${precio}`;
           }).join('<br>')}</span>`
         : '<span style="color:#aaa;font-size:12px">—</span>';
     }
     case 'dosis_ha': {
       const insList = t.trabajo_insumos || [];
       if (!insList.length) return '<span style="color:#aaa">—</span>';
-      return `<span style="font-size:11px;line-height:1.8;color:#555">${insList.map(i => i.dosis_ha || i.dosis || '—').join('<br>')}</span>`;
+      return `<span style="font-size:11px;line-height:1.8;color:#555">${insList.map(i => _trabTxt(i.dosis_ha || i.dosis || '—')).join('<br>')}</span>`;
     }
     case 'dosis_total': {
       const insList = t.trabajo_insumos || [];
       if (!insList.length) return '<span style="color:#aaa">—</span>';
-      return `<span style="font-size:11px;line-height:1.8;color:#555">${insList.map(i => i.cantidad || '—').join('<br>')}</span>`;
+      return `<span style="font-size:11px;line-height:1.8;color:#555">${insList.map(i => _trabTxt(i.cantidad || '—')).join('<br>')}</span>`;
     }
     case 'costo_ha': {
       const insList = t.trabajo_insumos || [];
@@ -1840,7 +1843,7 @@ function _celda(t, key) {
     case 'operario': {
       const maqRows = t.trabajo_maquinaria || [];
       const nombre = maqRows[0]?.empleados?.nombre || null;
-      return nombre ? `<span style="font-size:13px">${nombre}</span>` : '<span style="color:#aaa">—</span>';
+      return nombre ? `<span style="font-size:13px">${_trabTxt(nombre)}</span>` : '<span style="color:#aaa">—</span>';
     }
     case 'porcentaje':
       return `<span style="font-size:13px">${t.porcentaje != null ? t.porcentaje + '%' : '—'}</span>`;
@@ -1875,7 +1878,7 @@ function _buildTrabHead(cols, filterOptions) {
     let filtro;
     if (col?.filterType === 'select') {
       const opts = (filterOptions?.[k] || []);
-      const optHtml = `<option value="">Todos</option>` + opts.map(v => `<option value="${v}">${v}</option>`).join('');
+      const optHtml = `<option value="">Todos</option>` + opts.map(v => `<option value="${_trabTxt(v)}">${_trabTxt(v)}</option>`).join('');
       filtro = `<select data-col-filter="${k}" onchange="filtrarTrabajosReset()" style="width:90px;max-width:100%;border:1px solid var(--gris-borde);border-radius:4px;padding:2px 4px;font-size:10px">${optHtml}</select>`;
     } else {
       filtro = `<input type="text" data-col-filter="${k}" placeholder="Filtrar…" oninput="filtrarTrabajosReset()" style="width:80px;max-width:100%;border:1px solid var(--gris-borde);border-radius:4px;padding:2px 4px;font-size:10px;font-weight:400">`;
@@ -1995,12 +1998,12 @@ function _celdaInsumo(ins, k, t) {
   switch (k) {
     case 'insumos': {
       const costo = ins.costo_total ? ` <span style="color:#666;font-size:11px">$${fmtNum(ins.costo_total)}</span>` : '';
-      return `<span style="font-size:12px">${ins.insumo || '—'}${costo}</span>`;
+      return `<span style="font-size:12px">${_trabTxt(ins.insumo || '—')}${costo}</span>`;
     }
     case 'dosis_ha':
-      return `<span style="font-size:11px;color:#555">${ins.dosis_ha || ins.dosis || '—'}</span>`;
+      return `<span style="font-size:11px;color:#555">${_trabTxt(ins.dosis_ha || ins.dosis || '—')}</span>`;
     case 'dosis_total':
-      return `<span style="font-size:11px;color:#555">${ins.cantidad || '—'}</span>`;
+      return `<span style="font-size:11px;color:#555">${_trabTxt(ins.cantidad || '—')}</span>`;
     case 'costo_ha': {
       const has = t?.hectareas || 0;
       const val = ins.costo_total && has ? Math.round(ins.costo_total / has) : null;

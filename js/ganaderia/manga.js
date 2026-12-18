@@ -784,17 +784,20 @@ async function guardarIndicesManuales(rodeoId, campania) {
   } else toast('❌ Error al guardar', 'var(--rojo)');
 }
 
+// Texto de la base que va dentro de HTML
+const _novTxt = v => _esc(String(v ?? ''));
+
 function renderTabNovedades(novedades) {
   return `<div class="card-body" style="padding-top:12px">
     ${novedades.length ? `<div class="table-wrap"><table>
       <thead><tr><th>Fecha</th><th>Tipo</th><th>Detalle</th><th>Cant.</th><th></th></tr></thead>
       <tbody>${novedades.map(n => {
         const ico = ICONOS_NOV[n.tipo] || '📝';
-        const det = n.subtipo ? `<span class="badge badge-gray" style="font-size:11px">${n.subtipo}</span> ` : '';
+        const det = n.subtipo ? `<span class="badge badge-gray" style="font-size:11px">${_novTxt(n.subtipo)}</span> ` : '';
         return `<tr>
           <td>${fmtFecha(n.fecha)}</td>
-          <td>${ico} <strong>${n.tipo || '—'}</strong></td>
-          <td>${det}${n.descripcion || '—'}</td>
+          <td>${ico} <strong>${_novTxt(n.tipo || '—')}</strong></td>
+          <td>${det}${_novTxt(n.descripcion || '—')}</td>
           <td>${n.cantidad ?? '—'}</td>
           <td style="white-space:nowrap">
             <button class="btn btn-secondary" style="padding:2px 8px;font-size:11px" onclick="abrirResumenNovedad('${n.id}')">👁️</button>
@@ -818,10 +821,10 @@ function renderTabTrabajos(trabajos) {
       <thead><tr><th>Fecha</th><th>Tipo</th><th>Producto</th><th>Dosis</th><th>Cant.</th><th>Veterinario</th><th>Obs.</th><th></th></tr></thead>
       <tbody>${trabajos.map(t => `<tr>
         <td>${fmtFecha(t.fecha)}</td>
-        <td><span class="badge badge-bordo">${t.tipo || '—'}</span></td>
-        <td>${t.producto || '—'}</td><td>${t.dosis || '—'}</td>
-        <td>${t.cantidad_animales || '—'}</td><td>${t.veterinario || '—'}</td>
-        <td>${t.observaciones || '—'}</td>
+        <td><span class="badge badge-bordo">${_novTxt(t.tipo || '—')}</span></td>
+        <td>${_novTxt(t.producto || '—')}</td><td>${_novTxt(t.dosis || '—')}</td>
+        <td>${_novTxt(t.cantidad_animales || '—')}</td><td>${_novTxt(t.veterinario || '—')}</td>
+        <td>${_novTxt(t.observaciones || '—')}</td>
         <td><button class="btn btn-danger" style="padding:2px 8px;font-size:11px" onclick="borrarTrabajoManga('${t.id}')">🗑️</button></td>
       </tr>`).join('')}</tbody>
     </table></div>`
@@ -1083,11 +1086,11 @@ function renderVistaGlobal() {
       <thead><tr><th>Fecha</th><th>Rodeo</th><th>Tipo</th><th>Detalle</th><th>Cant.</th><th></th></tr></thead>
       <tbody>${pag.map(n => {
         const ico = ICONOS_NOV[n.tipo] || '📝';
-        const det = n.subtipo ? `<span class="badge badge-gray" style="font-size:11px">${n.subtipo}</span> ` : '';
+        const det = n.subtipo ? `<span class="badge badge-gray" style="font-size:11px">${_novTxt(n.subtipo)}</span> ` : '';
         return `<tr>
-          <td>${fmtFecha(n.fecha)}</td><td>${getNombre(n.rodeo_id)}</td>
-          <td>${ico} ${n.tipo || '—'}</td>
-          <td>${det}${n.descripcion || '—'}</td>
+          <td>${fmtFecha(n.fecha)}</td><td>${_novTxt(getNombre(n.rodeo_id))}</td>
+          <td>${ico} ${_novTxt(n.tipo || '—')}</td>
+          <td>${det}${_novTxt(n.descripcion || '—')}</td>
           <td>${n.cantidad ?? '—'}</td>
           <td style="white-space:nowrap">
             <button class="btn btn-secondary" style="padding:2px 8px;font-size:11px" onclick="abrirResumenNovedad('${n.id}')">👁️</button>
