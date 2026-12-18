@@ -71,7 +71,9 @@ function parsearArca(filas) {
     comprobantes.push(c);
   }
   if (!comprobantes.length) return { error: 'El archivo no tiene comprobantes' };
-  return { comprobantes };
+  // "Mis Comprobantes Recibidos - CUIT 20162269047", arriba de los encabezados
+  const titulo = filas.slice(0, iEnc).map(f => (f || []).join(' ').trim()).filter(Boolean).join(' ');
+  return { comprobantes, titulo };
 }
 
 function _arcaFirmas() {
@@ -80,11 +82,31 @@ function _arcaFirmas() {
   return { [arcaDigitos(k.CUIT_GIRAUDO_SH)]: ['Giraudo SH', k.CUIT_GIRAUDO_SH], [arcaDigitos(k.CUIT_FJG)]: ['Francisco J. Giraudo', k.CUIT_FJG] };
 }
 
-function firmaDeArca(comprobantes) {
-  const receptores = [...new Set(comprobantes.map(c => c.receptor))];
-  const f = receptores.length === 1 ? _arcaFirmas()[receptores[0]] : null;
+// La firma sale del título; sin título, del CUIT receptor más repetido.
+// ARCA mezcla en el mismo archivo comprobantes al DNI y sin receptor.
+function firmaDeArca(comprobantes, titulo) {
+  const firmas = _arcaFirmas();
+  const cuits = [], porDni = [];
+  for (const c of comprobantes) {
+    const r = c.receptor || '';
+    if (r.length === 11) cuits.push(r);
+    else if (r.length === 7 || r.length === 8) {
+      const cuit = Object.keys(firmas).find(k => k.slice(2, 10) === r.padStart(8, '0'));
+      if (cuit) porDni.push(cuit);
+    }
+  }
+  if (new Set(cuits.filter(c => firmas[c])).size > 1) return null;
+  const veces = new Map();
+  for (const c of cuits.length ? cuits : porDni) veces.set(c, (veces.get(c) || 0) + 1);
+  const frecuente = [...veces].sort((a, b) => b[1] - a[1])[0]?.[0];
+  const delTitulo = String(titulo || '').match(/CUIT\D*(\d{2}-?\d{8}-?\d)/i)?.[1];
+  const indicados = [...new Set([delTitulo && arcaDigitos(delTitulo), frecuente].filter(Boolean))];
+  const f = indicados.length === 1 ? firmas[indicados[0]] : null;
   return f ? { firma: f[0], cuit: f[1] } : null;
 }
+
+// Diferencias chicas son redondeo (sobre todo en facturas en dólares)
+const arcaImporteDistinto = (cargado, arca) => Math.abs(cargado - arca) > Math.max(1, Math.abs(arca) * 0.001);
 
 function periodoArca(comprobantes) {
   const fechas = comprobantes.map(c => c.fecha).sort();
@@ -140,7 +162,7 @@ function clasificarArca(comprobantes, cargadas, ignorados) {
     const g = buscar(c);
     if (g) usadas.add(g);
     if (c.esNota) res.notas.push(c);
-    else if (g) res.coinciden.push({ ...c, cargada: g, difiere: Math.abs(g.total - c.total) > 1 });
+    else if (g) res.coinciden.push({ ...c, cargada: g, difiere: arcaImporteDistinto(g.total, c.total) });
     else if (ign.has(claveArca(c))) res.ignoradas.push(c);
     else res.faltan.push(c);
   }

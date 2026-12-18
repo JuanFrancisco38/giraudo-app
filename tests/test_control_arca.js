@@ -105,6 +105,34 @@ const mixto = A.parsearArca([ENC, fila('03/11/2026', '1 - Factura A', 1, 1, COOP
 const im = A.itemsDesdeArca(mixto);
 ok('no gravado + exentas y percepciones aparte', im.length === 3 && im[1].total === 90 && im[2].total === 30 && suma(mixto) === 1330, im);
 
+console.log('\n── Archivo con DNI y receptores vacíos ──');
+const rec = r => ({ 'Nro. Doc. Receptor': r });
+const PROV = ['20111111112', 'PROVEEDOR UNO'];
+const FJ = [['Mis Comprobantes Recibidos - CUIT 20162269047'], ENC,
+  fila('03/11/2026', '1 - Factura A', 1, 1, PROV, 4578655.13, rec('20162269047')),
+  fila('04/11/2026', '1 - Factura A', 1, 2, PROV, 6646465.50, rec('20162269047')),
+  fila('05/11/2026', '11 - Factura C', 1, 3, PROV, 100, rec('16226904')),
+  fila('06/11/2026', '6 - Factura B', 1, 4, COOP, 100, rec('16226904')),
+  fila('07/11/2026', '17 - Liquidación de Servicios Públicos clase A', 1, 5, PROV, 100, rec('')),
+  fila('08/11/2026', '18 - Liquidación de Servicios Públicos clase B', 1, 6, PROV, 100, rec('')),
+  fila('09/11/2026', '2 - Nota de Débito A', 1, 7, PROV, 100, rec('20162269047')),
+  fila('10/11/2026', '3 - Nota de Crédito A', 1, 8, PROV, 100, rec('20162269047'))];
+const fj = A.parsearArca(FJ);
+const firmaDe = (filas, titulo) => { const d = A.parsearArca(filas); return A.firmaDeArca(d.comprobantes, titulo ?? d.titulo)?.firma || null; };
+ok('parsearArca devuelve el título', fj.titulo.includes('CUIT 20162269047'), fj.titulo);
+ok('firma = Francisco J. Giraudo', firmaDe(FJ) === 'Francisco J. Giraudo');
+ok('sin título: el CUIT más repetido', firmaDe(FJ.slice(1)) === 'Francisco J. Giraudo');
+ok('sin título y solo DNI', firmaDe([ENC, FJ[4]]) === 'Francisco J. Giraudo');
+ok('título de otro CUIT se rechaza', firmaDe(FJ, 'Mis Comprobantes Recibidos - CUIT 20999999999') === null);
+ok('título y receptores de firmas distintas se rechaza', firmaDe(FJ, 'CUIT 30715991183') === null);
+ok('receptores de las dos firmas se rechaza', firmaDe([...FJ, fila('11/11/2026', TA, 1, 9, PROV, 1)]) === null);
+const carg = A.agruparCargadas([boleta('1', '2026-11-03', 'Proveedor Uno', 4451779.41, '1-1'), boleta('2', '2026-11-04', 'Proveedor Uno', 6645019.92, '1-2')], 'Giraudo SH');
+const rfj = A.clasificarArca(fj.comprobantes, carg, []);
+ok('las notas van aparte y no cuentan en En ARCA', rfj.notas.length === 2 && rfj.enArca === 6, [rfj.notas.length, rfj.enArca]);
+const dif = n => rfj.coinciden.find(c => c.numero === n)?.difiere;
+ok('4.578.655,13 contra 4.451.779,41 → importe distinto', dif(1) === true);
+ok('6.646.465,50 contra 6.645.019,92 → coincide', dif(2) === false);
+
 console.log('\n── Historial ──');
 const meses = A.arcaMeses('2026-12-18');
 ok('12 meses, el actual primero', meses.length === 12 && meses[0] === '2026-12' && meses[11] === '2026-01', meses);

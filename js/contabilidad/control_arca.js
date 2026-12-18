@@ -130,6 +130,14 @@ async function arcaAbrir(id) {
 
 // ── Subida ──────────────────────────────────────────────────────────────────
 
+const ARCA_SIN_ARCHIVO = '<strong>Elegí o arrastrá el archivo</strong><br><small>Excel o CSV de ARCA</small>';
+
+function _arcaError(msg) {
+  const caja = document.getElementById('arca-error');
+  if (caja) { caja.textContent = msg; caja.hidden = !msg; }
+  if (msg) toast(msg, 'var(--rojo)');
+}
+
 function arcaVentanaSubida(esperado = null) {
   arcaCtl = null;
   arcaEsperado = esperado;
@@ -142,8 +150,9 @@ function arcaVentanaSubida(esperado = null) {
     <div id="arca-firma"></div>
     <label class="arca-drop" ondragover="event.preventDefault()" ondrop="event.preventDefault(); arcaLeerArchivo(event.dataTransfer.files[0])">
       <input type="file" id="arca-archivo" accept=".xlsx,.xls,.csv" hidden onchange="arcaLeerArchivo(this.files[0])">
-      <span id="arca-leido"><strong>Elegí o arrastrá el archivo</strong><br><small>Excel o CSV de ARCA</small></span>
+      <span id="arca-leido">${ARCA_SIN_ARCHIVO}</span>
     </label>
+    <div id="arca-error" class="arca-error" role="alert" hidden></div>
     <button class="arca-btn principal" id="arca-comparar" disabled onclick="arcaComparar()">Comparar con lo cargado</button>`);
 }
 
@@ -152,6 +161,9 @@ async function arcaLeerArchivo(file) {
   arcaCtl = null;
   document.getElementById('arca-firma').innerHTML = '';
   document.getElementById('arca-comparar').disabled = true;
+  document.getElementById('arca-leido').innerHTML = ARCA_SIN_ARCHIVO;
+  document.getElementById('arca-archivo').value = ''; // permite volver a elegir el mismo archivo
+  _arcaError('');
   let datos;
   try {
     const esCsv = /\.csv$/i.test(file.name);
@@ -163,9 +175,9 @@ async function arcaLeerArchivo(file) {
     console.error(e);
     datos = { error: 'No se pudo leer el archivo' };
   }
-  if (datos.error) { toast(datos.error, 'var(--rojo)'); return; }
-  const firma = firmaDeArca(datos.comprobantes);
-  if (!firma) { toast('El archivo no es de ninguna de las dos firmas', 'var(--rojo)'); return; }
+  if (datos.error) { _arcaError(datos.error); return; }
+  const firma = firmaDeArca(datos.comprobantes, datos.titulo);
+  if (!firma) { _arcaError('El archivo no es de ninguna de las dos firmas'); return; }
 
   arcaCtl = { ...firma, comprobantes: datos.comprobantes, periodo: periodoArca(datos.comprobantes), archivo: file.name,
     subido: null, res: null, cargadas: [], ignorados: [], tab: 'faltan', ignorando: null };

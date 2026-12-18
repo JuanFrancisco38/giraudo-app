@@ -99,7 +99,7 @@ tr:hover td{background:var(--gris)}
 .alert-warning{background:var(--amarillo-claro);border-left:3px solid var(--amarillo)}
 .alert-success{background:var(--verde-claro);border-left:3px solid var(--verde)}
 .alert-info{background:var(--cielo-claro);border-left:3px solid var(--cielo)}
-.toast{position:fixed;bottom:24px;right:24px;background:var(--bordo);color:white;padding:12px 20px;border-radius:8px;font-size:13px;font-weight:500;opacity:0;transform:translateY(10px);transition:all 0.3s;z-index:1000;pointer-events:none}
+.toast{position:fixed;bottom:24px;right:24px;background:var(--bordo);color:white;padding:12px 20px;border-radius:8px;font-size:13px;font-weight:500;opacity:0;transform:translateY(10px);transition:all 0.3s;z-index:10000;pointer-events:none}
 .toast.show{opacity:1;transform:translateY(0)}
 .empty-state{text-align:center;padding:48px 24px;color:var(--texto-suave)}
 .empty-state .icon{font-size:40px;margin-bottom:12px}
