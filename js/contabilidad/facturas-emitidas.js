@@ -213,6 +213,39 @@ async function guardarFacturaEmitida() {
 
 let femitTodas = [];
 let femitPagina = 1;
+let femitAnio = anioActual(); // '' = todos
+
+function femitAlEntrar() { femitAnio = anioActual(); femitPagina = 1; }
+function femitElegirAnio(anio) { femitAnio = anio; filtrarFemitReset(); }
+
+// Filtrado único: tabla, totales y Excel
+function _femitFiltradas({ sinAnio = false } = {}) {
+  const fFirma = document.getElementById('fe-filtro-firma')?.value || '';
+  const fCamp = document.getElementById('fe-filtro-campania')?.value || '';
+  const fBusca = (document.getElementById('fe-filtro-busca')?.value || '').trim().toLowerCase();
+  return filtrarPorAnio(femitTodas, sinAnio ? '' : femitAnio).filter(r => {
+    let e = {}; try { e = JSON.parse(r.observaciones || '{}'); } catch(err) {}
+    if (fFirma && e.firma !== fFirma) return false;
+    if (fCamp && (e.campania || '') !== fCamp) return false;
+    if (fBusca) {
+      const texto = `${r.proveedor || ''} ${e.numero_comprobante || ''}`.toLowerCase();
+      if (!texto.includes(fBusca)) return false;
+    }
+    return true;
+  });
+}
+
+// Tarjetas de año y "Pendiente de cobro" (suma todos los años)
+function renderFemitAnios() {
+  const fmt = v => fmtMonto(v, 'ARS');
+  const todas = _femitFiltradas({ sinAnio: true });
+  pintarTarjetasAnio(document.getElementById('fe-anios'), resumenPorAnio(aniosDe(femitTodas), todas), femitAnio, 'femitElegirAnio', fmt);
+  const pend = todas.filter(r => { try { return JSON.parse(r.observaciones || '{}').cobro !== 'Cobrada'; } catch (e) { return true; } });
+  document.getElementById('fe-total-pendiente').textContent = fmt(pend.reduce((s, r) => s + (r.monto || 0), 0));
+  document.getElementById('fe-cant-pendiente').textContent = pend.length + ' ítem' + (pend.length !== 1 ? 's' : '');
+  const otras = deOtrosAnios(pend, femitAnio);
+  document.getElementById('fe-pendiente-otros').textContent = otras ? `Incluye ${fmt(otras.total)} de ${otras.cuales}` : '';
+}
 
 function filtrarFemitReset() { femitPagina = 1; renderFacturasEmitidas(); }
 function irPaginaFemit(p) { femitPagina = p; renderFacturasEmitidas(); window.scrollTo({ top: document.getElementById('section-facturas_emitidas').offsetTop, behavior: 'smooth' }); }
@@ -238,43 +271,33 @@ function renderFacturasEmitidas() {
   const fFirma = document.getElementById('fe-filtro-firma')?.value || '';
   const fCamp = document.getElementById('fe-filtro-campania')?.value || '';
   const fBusca = (document.getElementById('fe-filtro-busca')?.value || '').trim().toLowerCase();
-  const emitidas = femitTodas.filter(r => {
-    let e = {}; try { e = JSON.parse(r.observaciones || '{}'); } catch(err) {}
-    if (fFirma && e.firma !== fFirma) return false;
-    if (fCamp && (e.campania || '') !== fCamp) return false;
-    if (fBusca) {
-      const texto = `${r.proveedor || ''} ${e.numero_comprobante || ''}`.toLowerCase();
-      if (!texto.includes(fBusca)) return false;
-    }
-    return true;
-  });
+  renderFemitAnios();
+  const emitidas = _femitFiltradas();
 
   if (!emitidas.length) {
     const hayFiltro = fFirma || fCamp || fBusca;
-    tbody.innerHTML = `<tr><td colspan="18"><div class="empty-state"><div class="icon">🧾</div><h3>${hayFiltro ? 'Sin resultados para el filtro' : 'Sin facturas emitidas'}</h3><p>${hayFiltro ? 'Probá con otra búsqueda, firma o campaña' : 'Subí un PDF o foto de la factura'}</p></div></td></tr>`;
-    ['fe-total-facturado','fe-total-cobrado','fe-total-pendiente','fe-total-iva'].forEach(id => document.getElementById(id).textContent = fmtMonto(0, 'ARS'));
-    ['fe-cant','fe-cant-cobrado','fe-cant-pendiente'].forEach(id => document.getElementById(id).textContent = '0 ítems');
+    const v = !hayFiltro && vacioPorAnio('facturas emitidas', femitAnio, femitTodas.length);
+    tbody.innerHTML = `<tr><td colspan="18"><div class="empty-state"><div class="icon">🧾</div><h3>${v ? v.titulo : hayFiltro ? 'Sin resultados para el filtro' : 'Sin facturas emitidas'}</h3><p>${v ? v.ayuda : hayFiltro ? 'Probá con otra búsqueda, firma o campaña' : 'Subí un PDF o foto de la factura'}</p></div></td></tr>`;
+    ['fe-total-facturado','fe-total-cobrado','fe-total-iva'].forEach(id => document.getElementById(id).textContent = fmtMonto(0, 'ARS'));
+    ['fe-cant','fe-cant-cobrado'].forEach(id => document.getElementById(id).textContent = '0 ítems');
     const cr = document.getElementById('fe-resumen-concepto');
     if (cr) cr.innerHTML = '<p style="font-size:13px;color:var(--texto-suave)">Sin datos.</p>';
     document.getElementById('femit-paginador').innerHTML = '';
     return;
   }
 
-  const tot = { fact: 0, iva: 0, cobrado: 0, cobradoCant: 0, pendiente: 0, pendienteCant: 0 };
+  const tot = { fact: 0, iva: 0, cobrado: 0, cobradoCant: 0 };
   emitidas.forEach(r => {
     const e = JSON.parse(r.observaciones || '{}');
     tot.fact += r.monto || 0;
     tot.iva += e.iva || 0;
     if (e.cobro === 'Cobrada') { tot.cobrado += r.monto || 0; tot.cobradoCant++; }
-    else { tot.pendiente += r.monto || 0; tot.pendienteCant++; }
   });
   document.getElementById('fe-total-facturado').textContent = fmtMonto(tot.fact, 'ARS');
   document.getElementById('fe-total-iva').textContent = fmtMonto(tot.iva, 'ARS');
   document.getElementById('fe-total-cobrado').textContent = fmtMonto(tot.cobrado, 'ARS');
-  document.getElementById('fe-total-pendiente').textContent = fmtMonto(tot.pendiente, 'ARS');
   document.getElementById('fe-cant').textContent = emitidas.length + ' ítem' + (emitidas.length !== 1 ? 's' : '');
   document.getElementById('fe-cant-cobrado').textContent = tot.cobradoCant + ' ítem' + (tot.cobradoCant !== 1 ? 's' : '');
-  document.getElementById('fe-cant-pendiente').textContent = tot.pendienteCant + ' ítem' + (tot.pendienteCant !== 1 ? 's' : '');
 
   const porConcepto = {};
   emitidas.forEach(r => {

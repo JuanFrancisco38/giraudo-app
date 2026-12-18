@@ -392,11 +392,11 @@ function renderBoletasAnios() {
     try { return JSON.parse(r.observaciones || '{}').pago !== 'Paga'; } catch (e) { return true; }
   });
   const suma = l => l.reduce((s, r) => s + (r.monto || 0), 0);
-  const otras = bolAnio ? impagas.filter(r => anioDe(r.fecha) !== bolAnio) : [];
+  const otras = deOtrosAnios(impagas, bolAnio);
   document.getElementById('bol-total-adeudado').textContent = fmt(suma(impagas));
   document.getElementById('bol-cant-adeudado').textContent = impagas.length + ' ítem' + (impagas.length !== 1 ? 's' : '');
   const nota = document.getElementById('bol-adeudado-otros');
-  nota.textContent = otras.length ? `Incluye ${fmt(suma(otras))} de ${otras.every(r => anioDe(r.fecha) < bolAnio) ? 'años anteriores' : 'otros años'}` : '';
+  nota.textContent = otras ? `Incluye ${fmt(otras.total)} de ${otras.cuales}` : '';
 }
 
 function renderBoletas() {

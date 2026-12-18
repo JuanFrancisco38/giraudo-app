@@ -135,18 +135,9 @@ function exportarBoletas() {
 function exportarFacturasEmitidas() {
   const fFirma = document.getElementById('fe-filtro-firma')?.value || '';
   const fCamp  = document.getElementById('fe-filtro-campania')?.value || '';
-  const fBusca = (document.getElementById('fe-filtro-busca')?.value || '').trim().toLowerCase();
 
-  const rows = femitTodas.filter(r => {
-    let e = {}; try { e = JSON.parse(r.observaciones || '{}'); } catch(_) {}
-    if (fFirma && e.firma !== fFirma) return false;
-    if (fCamp  && e.campania !== fCamp) return false;
-    if (fBusca) {
-      const texto = `${r.proveedor||''} ${e.numero_comprobante||''} ${e.campania||''} ${e.firma||''} ${r.concepto||''}`.toLowerCase();
-      if (!texto.includes(fBusca)) return false;
-    }
-    return true;
-  });
+  const rows = _femitFiltradas();
+  if (!rows.length) { toast('No hay facturas con los filtros actuales', 'var(--tierra)'); return; }
 
   const cabecera = ['Fecha','N° Comprobante','Firma','Cliente','Rubro','Descripción','Cant.','Unidad','C. Unit.','Moneda C.U.','Destino','Vto.','T.C.','Subtotal','%IVA','IVA $','Total $','Campaña','Estado cobro'];
   const filas = rows.map(r => {
@@ -175,24 +166,16 @@ function exportarFacturasEmitidas() {
     ];
   });
 
-  const nombre = slugFiltro('facturas_emitidas', fCamp, fFirma) || 'facturas_emitidas';
-  exportarXlsx([{ nombre: 'Facturas Emitidas', filas: [cabecera, ...filas] }], nombre);
+  const nombre = slugFiltro('facturas_emitidas', femitAnio || 'todos_los_anios', fCamp, fFirma);
+  exportarXlsx([{ nombre: femitAnio ? `Emitidas ${femitAnio}` : 'Facturas Emitidas', filas: [cabecera, ...filas] }], nombre);
 }
 
 // ── LIQUIDACIONES DE GRANOS ──────────────────────────────────────────────────
 function exportarLiqGranos() {
-  const fBusca = (document.getElementById('liqgr-filtro-busca')?.value || '').trim().toLowerCase();
   const fFirma = document.getElementById('liqgr-f-firma')?.value || '';
   const fRazon = document.getElementById('liqgr-f-razon')?.value || '';
   const fCamp  = document.getElementById('liqgr-f-camp')?.value || '';
-
-  const rows = liqgrTodas.filter(l => {
-    if (fFirma && l.firma        !== fFirma) return false;
-    if (fRazon && l.razon_social !== fRazon) return false;
-    if (fCamp  && l.campania     !== fCamp)  return false;
-    if (fBusca && !`${l.razon_social||''} ${l.numero||''} ${l.grano||''}`.toLowerCase().includes(fBusca)) return false;
-    return true;
-  });
+  const rows = _liqgrGetFiltered();
 
   const cabecera = ['Firma','Razón Social','Fecha','Grano','N° Liquidación','Campaña','Kg','Precio TT','Subtotal','IVA','Op. c/IVA','Comisión c/IVA','Derecho Registro','Sellados Cba.','Flete Puerto c/IVA','Ganancias','IVA 5,8%','Total Ret. AFIP','Total Deducciones','IVA RG2300','Neto a Cobrar'];
   const filas = rows.map(l => [
@@ -203,16 +186,14 @@ function exportarLiqGranos() {
     l.iva_rg2300, l.neto_cobrar
   ]);
 
-  const nombre = slugFiltro('liq_granos', fRazon, fCamp, fFirma) || 'liquidaciones_granos';
-  exportarXlsx([{ nombre: 'Liquidaciones Granos', filas: [cabecera, ...filas] }], nombre);
+  const nombre = slugFiltro('liq_granos', liqgrAnio || 'todos_los_anios', fRazon, fCamp, fFirma);
+  exportarXlsx([{ nombre: liqgrAnio ? `Liq. Granos ${liqgrAnio}` : 'Liquidaciones Granos', filas: [cabecera, ...filas] }], nombre);
 }
 
 // ── CERTIFICACIONES DE GRANOS ────────────────────────────────────────────────
 function exportarCertificaciones() {
   const fBusca = (document.getElementById('cert-filtro-busca')?.value || '').trim().toLowerCase();
-  const rows = fBusca
-    ? certTodas.filter(row => { const c = parseCert(row); return `${c.depositario||''} ${c.coe||''} ${c.grano||''}`.toLowerCase().includes(fBusca); })
-    : certTodas;
+  const rows = _certFiltradas();
 
   const cabecera = ['Fecha','COE','CTGS','Grano','Kg Bruto','Merma','Kg Neto','Depositario','Estado'];
   const filas = rows.map(row => {
@@ -220,15 +201,15 @@ function exportarCertificaciones() {
     return [c.fecha || row.fecha, c.coe || '', c.ctgs || '', c.grano || '', c.kg_bruto || '', c.merma || '', c.kg_neto || '', c.depositario || '', row.estado || ''];
   });
 
-  const nombre = slugFiltro('certificaciones', fBusca) || 'certificaciones_granos';
-  exportarXlsx([{ nombre: 'Certificaciones', filas: [cabecera, ...filas] }], nombre);
+  const nombre = slugFiltro('certificaciones', certAnio || 'todos_los_anios', fBusca);
+  exportarXlsx([{ nombre: certAnio ? `Certificaciones ${certAnio}` : 'Certificaciones', filas: [cabecera, ...filas] }], nombre);
 }
 
 // ── LIQUIDACIONES DE HACIENDA ────────────────────────────────────────────────
 function exportarLiqHacienda() {
-  const fAnio  = document.getElementById('lh-filtro-anio')?.value || '';
+  const fAnio  = liqhacAnio;
   const fBusca = (document.getElementById('liqhac-filtro-busca')?.value || '').trim().toLowerCase();
-  const rows = (fAnio ? liqhacTodas.filter(l => (l.fecha||'').startsWith(fAnio)) : liqhacTodas)
+  const rows = filtrarPorAnio(liqhacTodas, fAnio)
     .filter(l => !fBusca || `${l.consignatario||''} ${l.numero||''}`.toLowerCase().includes(fBusca));
 
   const cabecera = ['Fecha','N° Liquidación','Consignatario','Cabezas','Categoría','Kg Totales','Kg/Animal','Precio $','Subtotal','Comisión','IVA','Ret. Ganancias','Total Neto'];
@@ -241,7 +222,7 @@ function exportarLiqHacienda() {
     ];
   });
 
-  const nombre = slugFiltro('liq_hacienda', fAnio) || 'liquidaciones_hacienda';
+  const nombre = slugFiltro('liq_hacienda', fAnio || 'todos_los_anios');
   exportarXlsx([{ nombre: 'Liq. Hacienda', filas: [cabecera, ...filas] }], nombre);
 }
 

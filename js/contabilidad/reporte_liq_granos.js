@@ -16,17 +16,17 @@ const CAMPOS_REP_LIQGR = [
   { id: 'neto_cobrar',         label: 'Neto a cobrar',      def: true  },
 ];
 
-function _liqgrGetFiltered() {
+function _liqgrGetFiltered({ sinAnio = false, sinFecha = false } = {}) {
   const fBusca = (document.getElementById('liqgr-filtro-busca')?.value || '').trim().toLowerCase();
   const fFirma = document.getElementById('liqgr-f-firma')?.value || '';
   const fRazon = document.getElementById('liqgr-f-razon')?.value || '';
-  const fFecha = document.getElementById('liqgr-f-fecha')?.value || '';
+  const fFecha = sinFecha ? '' : document.getElementById('liqgr-f-fecha')?.value || '';
   const fGrano = document.getElementById('liqgr-f-grano')?.value || '';
   const fNum   = (document.getElementById('liqgr-f-num')?.value  || '').trim().toLowerCase();
   const fObs   = document.getElementById('liqgr-f-obs')?.value   || '';
   const fCamp  = document.getElementById('liqgr-f-camp')?.value  || '';
 
-  return liqgrTodas.filter(l => {
+  return filtrarPorAnio(liqgrTodas, sinAnio ? '' : liqgrAnio).filter(l => {
     if (fBusca && !`${l.razon_social||''} ${l.numero||''} ${l.grano||''}`.toLowerCase().includes(fBusca)) return false;
     if (fFirma && l.firma        !== fFirma) return false;
     if (fRazon && l.razon_social !== fRazon) return false;
@@ -41,6 +41,9 @@ function _liqgrGetFiltered() {
 
 function _liqgrFiltroDesc() {
   const p = [];
+  if (liqgrAnio) p.push('Año: ' + liqgrAnio);
+  const fFecha = document.getElementById('liqgr-f-fecha')?.value || '';
+  if (fFecha) p.push('Fecha: ' + fFecha.split('-').reverse().join('/'));
   const fFirma = document.getElementById('liqgr-f-firma')?.value || '';
   const fRazon = document.getElementById('liqgr-f-razon')?.value || '';
   const fGrano = document.getElementById('liqgr-f-grano')?.value || '';
@@ -119,6 +122,7 @@ function _ejecutarReporteLiqGranos() {
   const hoy = new Date().toLocaleDateString('es-AR', { day: '2-digit', month: 'long', year: 'numeric' });
   const filtroDesc = _liqgrFiltroDesc();
 
+  const titulo = 'Liquidaciones de Granos' + (liqgrAnio ? ' ' + liqgrAnio : '');
   const tablaCols = cols.map(c =>
     `<th style="background:#166534;color:#fff;padding:7px 10px;font-size:12px;text-align:left;white-space:nowrap">${c.label}</th>`
   ).join('');
@@ -129,7 +133,7 @@ function _ejecutarReporteLiqGranos() {
   ).join('');
 
   const html = `<!DOCTYPE html><html lang="es"><head><meta charset="UTF-8">
-  <title>Liquidaciones de Granos</title>
+  <title>${titulo}</title>
   <style>
     @media print { @page { margin:15mm 12mm; } .no-print { display:none; } }
     body { font-family:Arial,sans-serif; color:#222; margin:0; padding:20px; }
@@ -140,7 +144,7 @@ function _ejecutarReporteLiqGranos() {
   </style></head><body>
   <div style="display:flex;justify-content:space-between;align-items:flex-start">
     <div>
-      <h1>📄 Liquidaciones de Granos</h1>
+      <h1>📄 ${titulo}</h1>
       <div class="sub">Reporte · ${hoy}</div>
       <div class="sub" style="color:#166534">${filtroDesc}</div>
     </div>

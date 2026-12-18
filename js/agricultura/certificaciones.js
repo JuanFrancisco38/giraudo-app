@@ -82,6 +82,20 @@ function parseCert(c) {
 
 let certTodas = [];
 let certPagina = 1;
+let certAnio = anioActual(); // '' = todos
+let certLiqs = [];
+
+const _certFecha = row => parseCert(row).fecha;
+function certAlEntrar() { certAnio = anioActual(); certPagina = 1; }
+function certElegirAnio(anio) { certAnio = anio; certPagina = 1; renderResumenCert(certTodas, certLiqs); renderCertificaciones(); }
+
+function _certFiltradas({ sinAnio = false } = {}) {
+  const fBusca = (document.getElementById('cert-filtro-busca')?.value || '').trim().toLowerCase();
+  return filtrarPorAnio(certTodas, sinAnio ? '' : certAnio, _certFecha).filter(row => {
+    const c = parseCert(row);
+    return !fBusca || `${c.depositario || ''} ${c.coe || ''} ${c.grano || ''}`.toLowerCase().includes(fBusca);
+  });
+}
 
 function irPaginaCert(p) { certPagina = p; renderCertificaciones(); window.scrollTo({ top: document.getElementById('section-certificaciones').offsetTop, behavior: 'smooth' }); }
 
@@ -91,7 +105,8 @@ async function cargarCertificaciones() {
     sb('GET', 'liquidaciones_granos', '', '?campania=eq.25/26')
   ]);
   certTodas = certs || [];
-  renderResumenCert(certTodas, liqs || []);
+  certLiqs = liqs || [];
+  renderResumenCert(certTodas, certLiqs);
   renderCertificaciones();
 }
 
@@ -109,15 +124,19 @@ function renderResumenCert(certs, liqs) {
     kgVendidoPorGrano[g] = (kgVendidoPorGrano[g] || 0) + (parseFloat(l.kg) || 0);
   });
 
-  // kg depositados por grano → depositario
+  // kg depositados por grano → depositario (del año elegido)
   const porGrano = {};
+  // El stock es un saldo: descuenta las ventas de la campaña de todo lo depositado
+  const depositadoTotal = {};
   certs.forEach(row => {
     const c = parseCert(row);
     const g = norm(c.grano) || 'Sin especificar';
     const dep = norm(c.depositario) || 'Sin depositario';
     const kg = parseFloat(c.kg_neto) || 0;
     if (!porGrano[g]) porGrano[g] = {};
-    porGrano[g][dep] = (porGrano[g][dep] || 0) + kg;
+    const delAnio = !certAnio || anioDe(c.fecha) === certAnio;
+    porGrano[g][dep] = (porGrano[g][dep] || 0) + (delAnio ? kg : 0);
+    depositadoTotal[g] = (depositadoTotal[g] || 0) + kg;
   });
 
   if (!Object.keys(porGrano).length) {
@@ -128,7 +147,7 @@ function renderResumenCert(certs, liqs) {
   const filas = [];
   Object.entries(porGrano).forEach(([grano, deps]) => {
     const totalGrano = Object.values(deps).reduce((s, k) => s + k, 0);
-    const stockRem = totalGrano - (kgVendidoPorGrano[grano] || 0);
+    const stockRem = depositadoTotal[grano] - (kgVendidoPorGrano[grano] || 0);
     const depEntries = Object.entries(deps);
     depEntries.forEach(([dep, kg], i) => {
       const esUltimo = i === depEntries.length - 1;
@@ -148,12 +167,16 @@ function filtrarCertReset() { certPagina = 1; renderCertificaciones(); }
 
 function renderCertificaciones() {
   const fBusca = (document.getElementById('cert-filtro-busca')?.value || '').trim().toLowerCase();
-  const rows = fBusca ? certTodas.filter(row => { const c = parseCert(row); return `${c.depositario || ''} ${c.coe || ''} ${c.grano || ''}`.toLowerCase().includes(fBusca); }) : certTodas;
+  pintarTarjetasAnio(document.getElementById('cert-anios'),
+    resumenPorAnio(aniosDe(certTodas, _certFecha), _certFiltradas({ sinAnio: true }), { fecha: _certFecha, monto: row => parseCert(row).kg_neto }),
+    certAnio, 'certElegirAnio', v => fmtKg(v), ['certificación', 'certificaciones']);
+  const rows = _certFiltradas();
   const tbody = document.getElementById('tabla-cert');
   if (!tbody) return;
   const pag = document.getElementById('cert-paginador');
   if (!rows || !rows.length) {
-    tbody.innerHTML = `<tr><td colspan="9"><div class="empty-state"><div class="icon">📋</div><h3>${fBusca ? 'Sin resultados para la búsqueda' : 'Sin certificaciones'}</h3></div></td></tr>`;
+    const v = !fBusca && vacioPorAnio('certificaciones', certAnio, certTodas.length);
+    tbody.innerHTML = `<tr><td colspan="9"><div class="empty-state"><div class="icon">📋</div><h3>${v ? v.titulo : fBusca ? 'Sin resultados para la búsqueda' : 'Sin certificaciones'}</h3>${v ? `<p>${v.ayuda}</p>` : ''}</div></td></tr>`;
     if (pag) pag.innerHTML = '';
     return;
   }

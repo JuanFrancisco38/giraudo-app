@@ -20,5 +20,19 @@ const r = A.resumenPorAnio(A.aniosDe(filas, undefined, HOY), filas);
 ok('cantidad y total por tarjeta, "Todos" al final',
   JSON.stringify(r.map(t => [t.anio, t.cant, t.total])) === '[["2027",0,0],["2026",2,15],["2025",1,1],["",4,18]]', r);
 
+console.log('\n── Por sección ──');
+const tres = A.aniosDe(filas, undefined, HOY);
+ok('liquidaciones: total por neto a cobrar', A.resumenPorAnio(tres, [{ fecha: '2026-02-01', neto_cobrar: 7 }], { monto: l => l.neto_cobrar })[1].total === 7);
+const fechaCert = c => c.extra.fecha;
+const certs = [{ extra: { fecha: '2026-03-01', kg: '100' } }, { extra: { fecha: '2027-01-01', kg: '50' } }];
+const rc = A.resumenPorAnio(A.aniosDe(certs, fechaCert, HOY), certs, { fecha: fechaCert, monto: c => c.extra.kg });
+ok('certificaciones: fecha propia y kg', JSON.stringify(rc.map(t => t.total)) === '[50,100,150]', rc);
+ok('notas: la tarjeta trae sus filas para separar monedas', r[1].filas.length === 2);
+ok('saldo: impagas de años anteriores', JSON.stringify(A.deOtrosAnios(filas.slice(0, 3), '2027')) === '{"total":16,"cuales":"años anteriores"}');
+ok('saldo: con años posteriores dice "otros años"', A.deOtrosAnios(filas.slice(0, 3), '2025').cuales === 'otros años');
+ok('saldo: nada que aclarar en "Todos" o en el mismo año', A.deOtrosAnios(filas, '') === null && A.deOtrosAnios(filas.slice(0, 2), '2026') === null);
+ok('tabla vacía del año', A.vacioPorAnio('certificaciones', '2027', 3).titulo === 'Sin certificaciones en 2027');
+ok('sin datos de ningún año no menciona las tarjetas', !A.vacioPorAnio('certificaciones', '2027', 0) && !A.vacioPorAnio('certificaciones', '', 3));
+
 console.log(`\n${pass} pasados · ${fail} fallidos`);
 if (fail > 0) process.exit(1);

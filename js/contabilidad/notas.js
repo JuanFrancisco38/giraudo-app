@@ -181,6 +181,21 @@ async function guardarNota(tipo) {
   } else toast('❌ Error al guardar', 'var(--rojo)');
 }
 
+function notaAlEntrar(tipo) { notaState[tipo].anio = anioActual(); notaState[tipo].pagina = 1; }
+function notaElegirAnio(tipo, anio) { notaState[tipo].anio = anio; filtrarNotaReset(tipo); }
+function notaElegirAnio_nc(anio) { notaElegirAnio('nota_credito', anio); }
+function notaElegirAnio_nd(anio) { notaElegirAnio('nota_debito', anio); }
+
+// "$ X · USD Y", como el total de la sección
+function _notaTotal(filas) {
+  const tot = { ARS: 0, USD: 0 };
+  filas.forEach(r => {
+    let e = {}; try { e = JSON.parse(r.observaciones || '{}'); } catch (err) {}
+    tot[e.moneda === 'USD' ? 'USD' : 'ARS'] += r.monto || 0;
+  });
+  return ['ARS', 'USD'].filter(m => tot[m]).map(m => fmtMonto(tot[m], m)).join(' · ') || '$ 0';
+}
+
 function filtrarNotaReset(tipo) { notaState[tipo].pagina = 1; renderNotas(tipo); }
 function irPaginaNota(tipo, p) { notaState[tipo].pagina = p; renderNotas(tipo); window.scrollTo({ top: document.getElementById(`section-${tipo === 'nota_credito' ? 'notas_credito' : 'notas_debito'}`).offsetTop, behavior: 'smooth' }); }
 function irPaginaNota_nc(p) { irPaginaNota('nota_credito', p); }
@@ -201,27 +216,24 @@ function renderNotas(tipo) {
   if (!tbody) return;
 
   const fBusca = (document.getElementById(`${cfg.pref}-filtro-busca`)?.value || '').trim().toLowerCase();
-  const notas = fBusca
+  const anio = st.anio ?? anioActual();
+  const buscadas = fBusca
     ? st.todas.filter(r => { let e = {}; try { e = JSON.parse(r.observaciones || '{}'); } catch(err) {} return `${r.proveedor || ''} ${e.numero_comprobante || ''}`.toLowerCase().includes(fBusca); })
     : st.todas;
+  pintarTarjetasAnio(document.getElementById(`${cfg.pref}-anios`), resumenPorAnio(aniosDe(st.todas), buscadas), anio,
+    `notaElegirAnio_${cfg.pref}`, (_, t) => _notaTotal(t.filas));
+  const notas = filtrarPorAnio(buscadas, anio);
 
   if (!notas.length) {
-    tbody.innerHTML = `<tr><td colspan="11"><div class="empty-state"><div class="icon">📝</div><h3>${fBusca ? 'Sin resultados para la búsqueda' : `Sin ${cfg.label}s`}</h3></div></td></tr>`;
+    const v = !fBusca && vacioPorAnio(tipo === 'nota_credito' ? 'notas de crédito' : 'notas de débito', anio, st.todas.length);
+    tbody.innerHTML = `<tr><td colspan="11"><div class="empty-state"><div class="icon">📝</div><h3>${v ? v.titulo : fBusca ? 'Sin resultados para la búsqueda' : `Sin ${cfg.label}s`}</h3>${v ? `<p>${v.ayuda}</p>` : ''}</div></td></tr>`;
     document.getElementById(`${cfg.pref}-total-sum`).textContent = fmtMonto(0, 'ARS');
     document.getElementById(`${cfg.pref}-cant`).textContent = '0 ítems';
     document.getElementById(`${cfg.pref}-paginador`).innerHTML = '';
     return;
   }
 
-  const tot = { ARS: 0, USD: 0 };
-  notas.forEach(r => {
-    const m = (JSON.parse(r.observaciones || '{}').moneda === 'USD') ? 'USD' : 'ARS';
-    tot[m] += r.monto || 0;
-  });
-  const partes = [];
-  if (tot.ARS) partes.push(fmtMonto(tot.ARS, 'ARS'));
-  if (tot.USD) partes.push(fmtMonto(tot.USD, 'USD'));
-  document.getElementById(`${cfg.pref}-total-sum`).textContent = partes.length ? partes.join(' · ') : '$ 0';
+  document.getElementById(`${cfg.pref}-total-sum`).textContent = _notaTotal(notas);
   document.getElementById(`${cfg.pref}-cant`).textContent = notas.length + ' ítem' + (notas.length !== 1 ? 's' : '');
 
   const totalPag = Math.ceil(notas.length / FILAS_POR_PAGINA) || 1;

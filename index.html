@@ -1106,15 +1106,10 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
 
     <!-- LIQUIDACIONES HACIENDA -->
     <div id="section-liq_hacienda" class="section">
+        <div id="liqhac-anios" class="anio-fila" aria-label="Año"></div>
       <div class="resumen-box">
         <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;margin-bottom:14px">
           <h4 style="margin:0">📊 Resumen ventas hacienda</h4>
-          <div style="display:flex;align-items:center;gap:8px">
-            <label style="font-size:13px;color:var(--texto-suave)">Año:</label>
-            <select id="lh-filtro-anio" onchange="renderLiqHacienda()" style="padding:5px 10px;border:1px solid var(--gris-borde);border-radius:6px;font-size:13px">
-              <option value="">Todos</option>
-            </select>
-          </div>
         </div>
         <div class="resumen-grid">
           <div class="resumen-item"><div class="ri-label">Total cabezas vendidas</div><div class="ri-value" id="lh-res-cabezas">0</div></div>
@@ -1171,6 +1166,7 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
 
     <!-- LIQUIDACIONES GRANOS -->
     <div id="section-liq_granos" class="section">
+        <div id="liqgr-anios" class="anio-fila" aria-label="Año"></div>
       <div class="card" style="margin-bottom:16px">
         <div class="card-header">
           <h3>📊 Resumen por grano — Campaña 25/26</h3>
@@ -1200,7 +1196,7 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
             <select id="liqgr-f-grano" onchange="filtrarLiqGrReset()" style="font-size:12px;padding:4px 6px;border:1px solid var(--gris-borde);border-radius:6px"><option value="">Grano: Todos</option><option>Maíz</option><option>Soja</option><option>Trigo</option><option>Girasol</option><option>Sorgo</option></select>
             <select id="liqgr-f-obs" onchange="filtrarLiqGrReset()" style="font-size:12px;padding:4px 6px;border:1px solid var(--gris-borde);border-radius:6px"><option value="">Obs: Todas</option><option>Venta</option><option>Canje</option><option>Ajuste calidad</option></select>
             <select id="liqgr-f-camp" onchange="filtrarLiqGrReset()" style="font-size:12px;padding:4px 6px;border:1px solid var(--gris-borde);border-radius:6px"><option value="">Campaña: Todas</option></select>
-            <input type="date" id="liqgr-f-fecha" oninput="filtrarLiqGrReset()" autocomplete="off" style="font-size:12px;padding:4px 6px;border:1px solid var(--gris-borde);border-radius:6px">
+            <input type="date" id="liqgr-f-fecha" data-sin-default oninput="liqgrFiltroFecha(this.value)" autocomplete="off" style="font-size:12px;padding:4px 6px;border:1px solid var(--gris-borde);border-radius:6px">
             <input type="text" id="liqgr-f-num" oninput="filtrarLiqGrReset()" placeholder="N° For./COE..." style="font-size:12px;padding:4px 6px;border:1px solid var(--gris-borde);border-radius:6px;width:110px">
             <input type="text" id="liqgr-filtro-busca" placeholder="🔎 Buscar..." oninput="filtrarLiqGrReset()" style="padding:4px 8px;border:1px solid var(--gris-borde);border-radius:6px;font-size:12px;width:160px">
             <button class="btn btn-primary" onclick="toggleForm('form-liqgr')">+ Registrar</button>
@@ -1250,6 +1246,7 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
 
     <!-- CERTIFICACIONES -->
     <div id="section-certificaciones" class="section">
+        <div id="cert-anios" class="anio-fila" aria-label="Año"></div>
       <div class="card">
         <div class="card-header"><h3>📋 Certificaciones de depósito — Campaña 25/26</h3>
           <div style="display:flex;gap:8px;flex-wrap:wrap">
@@ -1966,6 +1963,7 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
 
     <!-- FACTURAS EMITIDAS -->
     <div id="section-facturas_emitidas" class="section">
+        <div id="fe-anios" class="anio-fila" aria-label="Año"></div>
       <div class="card">
         <div class="card-header">
           <h3>🧾 Facturas emitidas — Carga con IA</h3>
@@ -2050,6 +2048,7 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
             <div style="font-size:12px;color:var(--tierra);font-weight:600;margin-bottom:4px">⏳ Pendiente</div>
             <div style="font-size:18px;font-weight:700;color:var(--tierra);margin-top:6px" id="fe-total-pendiente">$0</div>
             <div style="font-size:11px;color:var(--texto-suave)" id="fe-cant-pendiente">0 ítems</div>
+            <div style="font-size:11px;color:var(--tierra);font-weight:600" id="fe-pendiente-otros"></div>
           </div>
           <div style="background:var(--bordo-claro);border-radius:8px;padding:12px;border:1px solid var(--bordo-suave)">
             <div style="font-size:12px;color:var(--bordo);font-weight:600;margin-bottom:4px">IVA débito fiscal</div>
@@ -2078,6 +2077,7 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
 
     <!-- NOTAS DE CREDITO -->
     <div id="section-notas_credito" class="section">
+        <div id="nc-anios" class="anio-fila" aria-label="Año"></div>
       <div class="card">
         <div class="card-header">
           <h3>📝 Notas de crédito recibidas</h3>
@@ -2131,6 +2131,7 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
 
     <!-- NOTAS DE DEBITO -->
     <div id="section-notas_debito" class="section">
+        <div id="nd-anios" class="anio-fila" aria-label="Año"></div>
       <div class="card">
         <div class="card-header">
           <h3>📝 Notas de débito recibidas</h3>
@@ -3079,6 +3080,7 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
 <script src="https://cdn.jsdelivr.net/npm/xlsx-js-style@1.2.0/dist/xlsx.bundle.js"></script>
 <script src="js/exportar.js"></script>
 <script src="js/sueldos.js"></script>
+<script src="js/filtro_anio.js"></script>
 <script src="js/core.js"></script>
 <script src="js/auth.js"></script>
 <script src="js/ganaderia/animales.js"></script>
@@ -3109,7 +3111,6 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
 <script src="js/contabilidad/reporte_liq_granos.js"></script>
 <script src="js/contabilidad/resumen-granos.js"></script>
 <script src="js/contabilidad/movimientos.js"></script>
-<script src="js/filtro_anio.js"></script>
 <script src="js/contabilidad/control_arca_calc.js"></script>
 <script src="js/contabilidad/control_arca.js"></script>
 <script src="js/contabilidad/boletas.js"></script>

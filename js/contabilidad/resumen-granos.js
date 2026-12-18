@@ -81,6 +81,7 @@ async function cargarResumenGranos() {
   document.getElementById('rg-flete').textContent = fmt(sum('flete_puerto_civa'));
   document.getElementById('rg-neto').textContent = fmt(sum('neto_cobrar'));
 
+  const dolar = getDolar();
   const info = document.getElementById('dolar-info');
   if (dolar) info.textContent = `${localStorage.getItem('dolar_fuente') || 'Dólar'}: ${fmtMonto(dolar, 'ARS')} (${localStorage.getItem('dolar_fecha') || ''})`;
 }

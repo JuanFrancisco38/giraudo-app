@@ -182,13 +182,13 @@ function showSection(id, el) {
   if (id === 'manga') cargarManga();
   if (id === 'maquinaria') cargarMaquinaria();
   if (id === 'agro_dash') cargarAgroDashboard();
-  if (id === 'liq_granos') { cargarLiqGranos(); cargarResumenGranos(); }
-  if (id === 'certificaciones') cargarCertificaciones();
-  if (id === 'facturas_emitidas') cargarFacturasEmitidas();
-  if (id === 'notas_credito') cargarNotas('nota_credito');
-  if (id === 'notas_debito') cargarNotas('nota_debito');
+  if (id === 'liq_granos') { liqgrAlEntrar(); cargarLiqGranos(); cargarResumenGranos(); }
+  if (id === 'certificaciones') { certAlEntrar(); cargarCertificaciones(); }
+  if (id === 'facturas_emitidas') { femitAlEntrar(); cargarFacturasEmitidas(); }
+  if (id === 'notas_credito') { notaAlEntrar('nota_credito'); cargarNotas('nota_credito'); }
+  if (id === 'notas_debito') { notaAlEntrar('nota_debito'); cargarNotas('nota_debito'); }
   if (id === 'mantenimiento') cargarMantenimiento();
-  if (id === 'liq_hacienda') cargarLiqHacienda();
+  if (id === 'liq_hacienda') { liqhacAlEntrar(); cargarLiqHacienda(); }
   if (id === 'cheques') cargarTodosCheques();
   if (id === 'retenciones') alqRenderRetPracticadas();
   if (id === 'dashboard') cargarDashboard();

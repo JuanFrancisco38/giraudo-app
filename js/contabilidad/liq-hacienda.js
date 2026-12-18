@@ -3,6 +3,10 @@ const CATEGORIAS_HACIENDA = ['Terneros invernada','Terneras invernada','Vacas in
 let lhArchivoActual = null;
 let liqhacTodas = [];
 let liqhacPagina = 1;
+let liqhacAnio = anioActual(); // '' = todos
+
+function liqhacAlEntrar() { liqhacAnio = anioActual(); liqhacPagina = 1; }
+function liqhacElegirAnio(anio) { liqhacAnio = anio; filtrarLiqHacReset(); }
 let lhItemSeq = 0;
 
 function irPaginaLiqHac(p) { liqhacPagina = p; renderLiqHacienda(); window.scrollTo({ top: document.getElementById('section-liq_hacienda').offsetTop, behavior: 'smooth' }); }
@@ -144,21 +148,17 @@ async function guardarLiqHacienda() {
 
 async function cargarLiqHacienda() {
   liqhacTodas = await sb('GET', 'liquidaciones_hacienda', '', '?order=fecha.desc') || [];
-  // Poblar filtro de años
-  const sel = document.getElementById('lh-filtro-anio');
-  if (sel) {
-    const anios = [...new Set(liqhacTodas.map(l => (l.fecha || '').slice(0, 4)).filter(Boolean))].sort().reverse();
-    const actual = sel.value;
-    sel.innerHTML = '<option value="">Todos</option>' + anios.map(a => `<option value="${a}" ${a === actual ? 'selected' : ''}>${a}</option>`).join('');
-  }
   renderLiqHacienda();
 }
 
 function filtrarLiqHacReset() { liqhacPagina = 1; renderLiqHacienda(); }
 
 function renderLiqHacienda() {
-  const fAnio = document.getElementById('lh-filtro-anio')?.value || '';
-  const rows = fAnio ? liqhacTodas.filter(l => (l.fecha || '').startsWith(fAnio)) : liqhacTodas;
+  const busca = (document.getElementById('liqhac-filtro-busca')?.value || '').trim().toLowerCase();
+  const buscadas = liqhacTodas.filter(l => !busca || `${l.consignatario || ''} ${l.numero || ''}`.toLowerCase().includes(busca));
+  pintarTarjetasAnio(document.getElementById('liqhac-anios'), resumenPorAnio(aniosDe(liqhacTodas), buscadas, { monto: l => l.total_neto }),
+    liqhacAnio, 'liqhacElegirAnio', v => fmtMonto(v, 'ARS'), ['liquidación', 'liquidaciones']);
+  const rows = filtrarPorAnio(liqhacTodas, liqhacAnio);
   const tbody = document.getElementById('tabla-liqhac');
   if (!tbody) return;
 
@@ -218,7 +218,8 @@ function renderLiqHacienda() {
   const fBusca = (document.getElementById('liqhac-filtro-busca')?.value || '').trim().toLowerCase();
   const filtradas = rows.filter(l => !fBusca || `${l.consignatario || ''} ${l.numero || ''}`.toLowerCase().includes(fBusca));
   if (!filtradas || !filtradas.length) {
-    tbody.innerHTML = `<tr><td colspan="14"><div class="empty-state"><div class="icon">📄</div><h3>${fBusca ? 'Sin resultados para la búsqueda' : 'Sin liquidaciones'}</h3></div></td></tr>`;
+    const v = !fBusca && vacioPorAnio('liquidaciones', liqhacAnio, liqhacTodas.length);
+    tbody.innerHTML = `<tr><td colspan="14"><div class="empty-state"><div class="icon">📄</div><h3>${v ? v.titulo : fBusca ? 'Sin resultados para la búsqueda' : 'Sin liquidaciones'}</h3>${v ? `<p>${v.ayuda}</p>` : ''}</div></td></tr>`;
     if (pag) pag.innerHTML = '';
     return;
   }

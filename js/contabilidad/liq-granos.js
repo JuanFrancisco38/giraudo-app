@@ -116,6 +116,19 @@ async function guardarLiqGrano() {
 
 let liqgrTodas = [];
 let liqgrPagina = 1;
+let liqgrAnio = anioActual(); // '' = todos
+
+function liqgrAlEntrar() {
+  liqgrAnio = anioActual(); liqgrPagina = 1;
+  const fd = document.getElementById('liqgr-f-fecha'); if (fd) fd.value = '';
+}
+function liqgrElegirAnio(anio) {
+  liqgrAnio = anio;
+  const fd = document.getElementById('liqgr-f-fecha'); if (fd) fd.value = '';
+  filtrarLiqGrReset();
+}
+// El filtro de fecha manda; al borrarlo vuelve al año en curso
+function liqgrFiltroFecha(valor) { liqgrAnio = valor ? '' : anioActual(); filtrarLiqGrReset(); }
 
 function irPaginaLiqGr(p) { liqgrPagina = p; renderLiqGranos(); window.scrollTo({ top: document.getElementById('section-liq_granos').offsetTop, behavior: 'smooth' }); }
 
@@ -141,30 +154,17 @@ function filtrarLiqGrReset() { liqgrPagina = 1; renderLiqGranos(); }
 
 function renderLiqGranos() {
   const fBusca = (document.getElementById('liqgr-filtro-busca')?.value || '').trim().toLowerCase();
-  const fFirma = document.getElementById('liqgr-f-firma')?.value || '';
-  const fRazon = document.getElementById('liqgr-f-razon')?.value || '';
-  const fFecha = document.getElementById('liqgr-f-fecha')?.value || '';
-  const fGrano = document.getElementById('liqgr-f-grano')?.value || '';
-  const fNum   = (document.getElementById('liqgr-f-num')?.value || '').trim().toLowerCase();
-  const fObs   = document.getElementById('liqgr-f-obs')?.value || '';
-  const fCamp  = document.getElementById('liqgr-f-camp')?.value || '';
 
-  const rows = liqgrTodas.filter(l => {
-    if (fBusca && !`${l.razon_social||''} ${l.numero||''} ${l.grano||''}`.toLowerCase().includes(fBusca)) return false;
-    if (fFirma && l.firma !== fFirma) return false;
-    if (fRazon && l.razon_social !== fRazon) return false;
-    if (fFecha && l.fecha !== fFecha) return false;
-    if (fGrano && l.grano !== fGrano) return false;
-    if (fNum && !(l.numero||'').toLowerCase().includes(fNum)) return false;
-    if (fObs && l.observacion !== fObs) return false;
-    if (fCamp && l.campania !== fCamp) return false;
-    return true;
-  });
+  pintarTarjetasAnio(document.getElementById('liqgr-anios'),
+    resumenPorAnio(aniosDe(liqgrTodas), _liqgrGetFiltered({ sinAnio: true, sinFecha: true }), { monto: l => l.neto_cobrar }),
+    liqgrAnio, 'liqgrElegirAnio', v => fmtMonto(v, 'ARS'), ['liquidación', 'liquidaciones']);
+  const rows = _liqgrGetFiltered();
   const tbody = document.getElementById('tabla-liqgr');
   if (!tbody) return;
   const pag = document.getElementById('liqgr-paginador');
   if (!rows || !rows.length) {
-    tbody.innerHTML = `<tr><td colspan="23"><div class="empty-state"><div class="icon">📄</div><h3>${fBusca ? 'Sin resultados para la búsqueda' : 'Sin liquidaciones'}</h3></div></td></tr>`;
+    const v = !fBusca && vacioPorAnio('liquidaciones', liqgrAnio, liqgrTodas.length);
+    tbody.innerHTML = `<tr><td colspan="23"><div class="empty-state"><div class="icon">📄</div><h3>${v ? v.titulo : fBusca ? 'Sin resultados para la búsqueda' : 'Sin liquidaciones'}</h3>${v ? `<p>${v.ayuda}</p>` : ''}</div></td></tr>`;
     if (pag) pag.innerHTML = '';
     return;
   }
