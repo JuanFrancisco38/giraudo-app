@@ -26,6 +26,16 @@ async function _alqCargarPartes() {
   _alqPartes = data || [];
 }
 
+function _alqIndiceDe(contrato, mesIndiceStr) {
+  return indiceDe(_alqIndices, contrato, mesIndiceStr);
+}
+
+// Neto de la cuota de la ficha abierta, con sus descuentos y ajustes.
+function _alqNeto(total, retencion) {
+  const a = sumaAjustes(_alqFicha && _alqFicha.ajustes);
+  return netoCuota(total, retencion, a.descuentos, a.ajustesFavor);
+}
+
 // ── Tabs ───────────────────────────────────────────────────────────────────────
 function alqSwitchTab(tab, el) {
   _alqTabActiva = tab;
@@ -107,7 +117,7 @@ function _alqRenderResumenCamp(el, contratos, cuotas, docs, camps, campSel) {
         <td style="text-align:center">${q.numero}</td>
         <td>${_alqFmtMes(q.mes)}</td>
         <td style="text-align:right">${q.total != null ? fmtPesos(q.neto != null ? q.neto : q.total) : '—'}</td>
-        <td>${f.length ? `<span style="color:var(--rojo);font-size:12px">${f.join(', ')}</span>` : '<span style="color:var(--verde)">✓ OK</span>'}</td>
+        <td>${f.length ? `<span style="color:var(--rojo);font-size:12px">${_alqListaFaltantes(c, f)}</span>` : '<span style="color:var(--verde)">✓ OK</span>'}</td>
         <td><button class="btn-sm" onclick="alqAbrirFicha('${_esc(c.id)}','${_esc(q.id)}');alqSwitchTab('ficha',null)">Abrir ficha</button></td>
       </tr>`;
     }).join('');
@@ -140,11 +150,11 @@ function _alqRenderResumenCamp(el, contratos, cuotas, docs, camps, campSel) {
       <td><span class="badge-${c.sentido === 'paga' ? 'rojo' : 'verde'}">${c.sentido === 'paga' ? 'Paga' : 'Cobra'}</span></td>
       <td style="text-align:center">${q.numero}</td>
       <td>${_alqFmtMes(q.mes)}</td>
-      <td style="text-align:right">${q.kg != null ? fmtNum(q.kg) : '—'}</td>
+      <td style="text-align:right">${q.kg != null ? fmtCantidad(q.kg, c) + (haySoja ? ' ' + unidadesContrato(c).cantidad : '') : '—'}</td>
       <td style="text-align:right">${q.total != null ? fmtPesos(q.total) : '<span style="color:var(--texto-suave)">sin índice</span>'}</td>
       <td style="text-align:right">${q.neto != null ? fmtPesos(q.neto) : '—'}</td>
       <td style="text-align:right">${q.retencion != null ? fmtPesos(q.retencion) : '—'}</td>
-      <td><span class="${badgeEst}">${estado}</span>${f.length ? `<br><span style="font-size:10px;color:var(--rojo)">Falta: ${f.join(', ')}</span>` : ''}</td>
+      <td><span class="${badgeEst}">${estado}</span>${f.length ? `<br><span style="font-size:10px;color:var(--rojo)">Falta: ${_alqListaFaltantes(c, f)}</span>` : ''}</td>
       <td style="text-align:center;color:var(--texto-suave);font-size:12px">${q.fecha_pago ? q.fecha_pago.slice(0, 10) : '—'}</td>
     </tr>`;
   };
@@ -156,6 +166,8 @@ function _alqRenderResumenCamp(el, contratos, cuotas, docs, camps, campSel) {
   const cuotasFiltradas = cuotas.filter(q => campania(q.mes) === campSel);
   const contratosMap = {};
   contratos.forEach(c => { contratosMap[c.id] = c; });
+
+  const haySoja = cuotasFiltradas.some(q => unidadesContrato(contratosMap[q.contrato_id]).producto === 'soja');
 
   const filas = cuotasFiltradas.map(q => {
     const c = contratosMap[q.contrato_id];
@@ -193,7 +205,7 @@ function _alqRenderResumenCamp(el, contratos, cuotas, docs, camps, campSel) {
       ${faltantesVencidas.length ? `
         <div style="margin-top:8px;padding:8px 10px;background:var(--bordo-claro);border-radius:6px;font-size:12px">
           ⚠ Documentos faltantes en ${faltantesVencidas.length} cuota${faltantesVencidas.length > 1 ? 's' : ''} vencida${faltantesVencidas.length > 1 ? 's' : ''}:
-          ${faltantesVencidas.map(x => `<strong>${_esc(x.contrato.nombre)}</strong> c${x.cuota.numero}: <span style="color:var(--rojo)">${x.faltantes.map(_alqNombreFaltante).join(', ')}</span>`).join(' · ')}
+          ${faltantesVencidas.map(x => `<strong>${_esc(x.contrato.nombre)}</strong> c${x.cuota.numero}: <span style="color:var(--rojo)">${x.faltantes.map(k => _alqNombreFaltante(k, x.contrato)).join(', ')}</span>`).join(' · ')}
         </div>` : ''}
     </div>
 
@@ -205,7 +217,7 @@ function _alqRenderResumenCamp(el, contratos, cuotas, docs, camps, campSel) {
         <table class="tabla-base" style="width:100%">
           <thead><tr>
             <th>Contrato</th><th>Sentido</th><th>N°</th><th>Mes</th>
-            <th style="text-align:right">Kg</th>
+            <th style="text-align:right">${haySoja ? 'Cantidad' : 'Kg'}</th>
             <th style="text-align:right">Total</th>
             <th style="text-align:right">Neto</th>
             <th style="text-align:right">Retención</th>
@@ -264,8 +276,8 @@ function _alqRenderContratos() {
         </div>
       </div>
       <div style="display:flex;gap:24px;flex-wrap:wrap;margin-top:10px;font-size:13px">
-        <span>📐 ${fmtNum(c.hectareas)} ha</span>
-        <span>⚖️ ${fmtNum(c.kg_por_ha)} kg/ha</span>
+        <span>📐 ${fmtCantidad(c.hectareas, c)} ha</span>
+        <span>⚖️ ${fmtCantidad(c.kg_por_ha, c)} ${unidadesContrato(c).cantidad}/ha</span>
         <span>📅 ${c.base === 'anual' ? 'Anual' : 'Mensual'} · cada ${c.meses_entre_cuotas} mes${c.meses_entre_cuotas > 1 ? 'es' : ''}</span>
         <span>🔢 ${c.cantidad_cuotas} cuotas</span>
         <span>📊 Índice del mes ${c.indice_mes}</span>
@@ -296,14 +308,14 @@ async function alqVerCuotas(cid) {
   const contrato = _alqContratos.find(x => x.id === cid);
   el.innerHTML = `
     <table class="tabla-base" style="width:100%;font-size:12px">
-      <thead><tr><th>N°</th><th>Mes</th><th>Mes índice</th><th>Campaña</th><th style="text-align:right">Kg</th><th style="text-align:right">Índice</th><th style="text-align:right">Total</th><th style="text-align:right">Neto</th><th></th></tr></thead>
+      <thead><tr><th>N°</th><th>Mes</th><th>Mes índice</th><th>Campaña</th><th style="text-align:right">${unidadesContrato(contrato).cantidad === 'qq' ? 'qq' : 'Kg'}</th><th style="text-align:right">Índice</th><th style="text-align:right">Total</th><th style="text-align:right">Neto</th><th></th></tr></thead>
       <tbody>
         ${cuotas.map(c => `<tr>
           <td>${c.numero}</td>
           <td>${_alqFmtMes(c.mes)}</td>
           <td>${_alqFmtMes(c.mes_indice)}</td>
           <td>${c.campania || '—'}</td>
-          <td style="text-align:right">${fmtNum(c.kg)}</td>
+          <td style="text-align:right">${fmtCantidad(c.kg, contrato)}</td>
           <td style="text-align:right">${c.indice != null ? fmtNum(c.indice, 4) : '<span style="color:var(--texto-suave)">—</span>'}</td>
           <td style="text-align:right">${c.total != null ? fmtPesos(c.total) : '—'}</td>
           <td style="text-align:right">${c.neto != null ? fmtPesos(c.neto) : '—'}</td>
@@ -313,7 +325,7 @@ async function alqVerCuotas(cid) {
     </table>`;
 }
 
-// ── Índice MAG ────────────────────────────────────────────────────────────────
+// ── Índices ───────────────────────────────────────────────────────────────────
 async function _alqRenderIndices() {
   const cont = document.getElementById('alq-tabla-indices');
   if (!cont) return;
@@ -326,9 +338,32 @@ async function _alqRenderIndices() {
   const _hoy = new Date();
   const _mesActual = `${_hoy.getFullYear()}-${String(_hoy.getMonth() + 1).padStart(2, '0')}-01`;
 
-  // Mapear mes_indice → lista de etiquetas "NombreContrato #N"
+  // Una sección por serie. Con solo novillo se ve igual que siempre.
+  const serieDeCuota = cta => {
+    const c = _alqContratos.find(x => x.id === cta.contrato_id);
+    return (c && c.serie_indice) || 'novillo_mag';
+  };
+  const series = Object.keys(ALQ_SERIES).filter(s =>
+    _alqIndices.some(x => (x.serie || 'novillo_mag') === s) || todasCuotas.some(q => serieDeCuota(q) === s));
+
+  if (!series.length) {
+    cont.innerHTML = '<div class="empty-state"><div class="icon">📊</div><h3>Sin índices cargados</h3></div>';
+    return;
+  }
+
+  cont.innerHTML = series.map(serie => {
+    const titulo = series.length === 1 && serie === 'novillo_mag' ? ''
+      : `<h4 style="margin:14px 0 6px;font-size:13px">${ALQ_SERIES[serie].etiquetaSerie}</h4>`;
+    return titulo + _alqTablaIndices(serie,
+      todasCuotas.filter(q => serieDeCuota(q) === serie),
+      _alqIndices.filter(x => (x.serie || 'novillo_mag') === serie), _mesActual);
+  }).join('');
+}
+
+function _alqTablaIndices(serie, cuotas, indices, _mesActual) {
+  const u = ALQ_SERIES[serie];
   const usoPorMes = {};
-  for (const cta of todasCuotas) {
+  for (const cta of cuotas) {
     const mi = cta.mes_indice;
     if (!usoPorMes[mi]) usoPorMes[mi] = [];
     const contrato = _alqContratos.find(x => x.id === cta.contrato_id);
@@ -337,19 +372,14 @@ async function _alqRenderIndices() {
   }
 
   // Meses requeridos que NO tienen índice cargado
-  const mesesConIndice = new Set(_alqIndices.map(x => x.mes));
-  const mesesSinIndice = [...new Set(todasCuotas.map(c => c.mes_indice))]
+  const mesesConIndice = new Set(indices.map(x => x.mes));
+  const mesesSinIndice = [...new Set(cuotas.map(c => c.mes_indice))]
     .filter(m => !mesesConIndice.has(m))
     .sort();
 
-  if (!_alqIndices.length && !mesesSinIndice.length) {
-    cont.innerHTML = '<div class="empty-state"><div class="icon">📊</div><h3>Sin índices cargados</h3></div>';
-    return;
-  }
-
   let html = `
-    <table class="tabla-base" style="width:100%">
-      <thead><tr><th>Mes</th><th>Promedio $/kg</th><th>Fuente</th><th>Captura</th><th>Se usa en</th><th></th></tr></thead>
+    <div class="table-wrap"><table class="tabla-base" style="width:100%">
+      <thead><tr><th>Mes</th><th>Promedio ${u.precio}</th><th>Fuente</th><th>Captura</th><th>Se usa en</th><th></th></tr></thead>
       <tbody>`;
 
   // Primero filas de meses requeridos sin índice
@@ -361,24 +391,24 @@ async function _alqRenderIndices() {
         <td style="color:var(--rojo);font-weight:600">${_alqFmtMes(m)} <span style="font-size:11px">Sin cargar</span></td>
         <td colspan="3" style="color:var(--rojo);font-size:12px">— índice no cargado —</td>
         <td style="font-size:12px">${uso}</td>
-        <td><button class="btn-sm" onclick="alqNuevoIndiceParaMes('${m}')">+ Cargar</button></td>
+        <td><button class="btn-sm" onclick="alqNuevoIndiceParaMes('${m}','${serie}')">+ Cargar</button></td>
       </tr>`;
     } else {
       html += `<tr style="color:var(--texto-suave)">
         <td>${_alqFmtMes(m)} <span style="font-size:11px">A cargar a fin de mes</span></td>
         <td colspan="3" style="font-size:12px">—</td>
         <td style="font-size:12px">${uso}</td>
-        <td><button class="btn-sm" onclick="alqNuevoIndiceParaMes('${m}')">+ Cargar</button></td>
+        <td><button class="btn-sm" onclick="alqNuevoIndiceParaMes('${m}','${serie}')">+ Cargar</button></td>
       </tr>`;
     }
   }
 
   // Luego los índices cargados
-  for (const idx of _alqIndices) {
+  for (const idx of indices) {
     const uso = (usoPorMes[idx.mes] || []).join(', ') || '<span style="color:var(--texto-suave)">—</span>';
     html += `<tr>
       <td>${_alqFmtMes(idx.mes)}</td>
-      <td style="text-align:right;font-weight:600">${fmtNum(idx.promedio, 4)}</td>
+      <td style="text-align:right;font-weight:600">${fmtNum(idx.promedio, 4)}${_alqDetalleSoja(idx)}</td>
       <td style="font-size:11px;color:var(--texto-suave)">${_esc(idx.fuente || '—')}</td>
       <td>${idx.captura_url
           ? `<a href="${idx.captura_url}" target="_blank" class="btn-sm">Ver</a>`
@@ -388,8 +418,14 @@ async function _alqRenderIndices() {
     </tr>`;
   }
 
-  html += '</tbody></table>';
-  cont.innerHTML = html;
+  return html + '</tbody></table></div>';
+}
+
+// Línea chica de respaldo para índices de soja.
+function _alqDetalleSoja(idx) {
+  if (!idx || unidadesContrato(idx).producto !== 'soja' || !idx.periodo_desde) return '';
+  const corta = f => f.slice(8, 10) + '/' + f.slice(5, 7);
+  return `<div style="font-size:11px;font-weight:400;color:var(--texto-suave)">promedio del ${corta(idx.periodo_desde)} al ${corta(idx.periodo_hasta)} · ${fmtPesos(idx.valor_origen)}/tn · Granar</div>`;
 }
 
 // ── Modal nuevo contrato ───────────────────────────────────────────────────────
@@ -483,14 +519,42 @@ function _alqAbrirModalContrato(c) {
           </div>
         </div>
 
+        <div class="form-row">
+          <label>Se paga en *</label>
+          <select id="alqc-serie" onchange="alqcSerieChange()" style="width:100%">
+            <option value="novillo_mag" ${!c || !c.serie_indice || c.serie_indice==='novillo_mag' ? 'selected':''}>kg de novillo (índice MAG)</option>
+            <option value="soja_semana" ${c && c.serie_indice==='soja_semana' ? 'selected':''}>qq de soja — promedio última semana hábil (Granar)</option>
+            <option value="soja_mes"    ${c && c.serie_indice==='soja_mes'    ? 'selected':''}>qq de soja — promedio del mes (Granar)</option>
+          </select>
+        </div>
+
+        <fieldset style="border:1px solid var(--gris-borde);border-radius:8px;padding:10px">
+          <legend style="font-size:12px;color:var(--texto-suave);padding:0 4px">Superficie (opcional: desglose)</legend>
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:10px">
+            <div class="form-row"><label>Hectáreas totales</label>
+              <input id="alqc-hastot" type="number" step="any" value="${c && c.has_totales != null ? c.has_totales : ''}" oninput="alqcSuperficie()" style="width:100%"></div>
+            <div class="form-row"><label>Monte</label>
+              <input id="alqc-monte" type="number" step="any" value="${c && c.has_monte != null ? c.has_monte : ''}" oninput="alqcSuperficie()" style="width:100%"></div>
+            <div class="form-row"><label>Canal / Bajo</label>
+              <input id="alqc-canal" type="number" step="any" value="${c && c.has_canal_bajo != null ? c.has_canal_bajo : ''}" oninput="alqcSuperficie()" style="width:100%"></div>
+            <div class="form-row"><label>Parte del campo</label>
+              <div style="display:flex;gap:4px;align-items:center">
+                <input id="alqc-num" type="number" min="1" value="${c && c.fraccion_num != null ? c.fraccion_num : ''}" oninput="alqcSuperficie()" style="width:50%" aria-label="numerador">
+                <span>/</span>
+                <input id="alqc-den" type="number" min="1" value="${c && c.fraccion_den != null ? c.fraccion_den : ''}" oninput="alqcSuperficie()" style="width:50%" aria-label="denominador">
+              </div></div>
+          </div>
+          <div id="alqc-sup-info" style="font-size:12px;color:var(--texto-suave);margin-top:6px"></div>
+        </fieldset>
+
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
           <div class="form-row">
             <label>Hectáreas *</label>
-            <input id="alqc-has" type="number" step="0.01" value="${c ? c.hectareas : ''}" style="width:100%">
+            <input id="alqc-has" type="number" step="any" value="${c ? c.hectareas : ''}" style="width:100%">
           </div>
           <div class="form-row">
-            <label>Kg/ha *</label>
-            <input id="alqc-kgha" type="number" step="0.01" value="${c ? c.kg_por_ha : ''}" style="width:100%">
+            <label id="alqc-kgha-lbl">Kg/ha *</label>
+            <input id="alqc-kgha" type="number" step="any" value="${c ? c.kg_por_ha : ''}" style="width:100%">
           </div>
         </div>
 
@@ -526,6 +590,17 @@ function _alqAbrirModalContrato(c) {
           </div>
         </div>
 
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+          <div class="form-row">
+            <label>Vigencia desde</label>
+            <input id="alqc-fini" type="date" value="${c && c.fecha_inicio ? c.fecha_inicio : ''}" style="width:100%">
+          </div>
+          <div class="form-row">
+            <label>Vigencia hasta</label>
+            <input id="alqc-ffin" type="date" value="${c && c.fecha_fin ? c.fecha_fin : ''}" style="width:100%">
+          </div>
+        </div>
+
         <div style="display:flex;gap:16px;flex-wrap:wrap">
           <label><input type="checkbox" id="alqc-factura" ${!c || c.requiere_factura ? 'checked':''}>  Requiere factura</label>
           <label><input type="checkbox" id="alqc-retencion" ${c && c.requiere_retencion ? 'checked':''}>  Requiere retención</label>
@@ -554,6 +629,8 @@ function _alqAbrirModalContrato(c) {
     </div>
   </div>`;
   document.body.insertAdjacentHTML('beforeend', html);
+  alqcSerieChange();
+  alqcSuperficie();
 
   // Mostrar CUIT si la parte elegida no tiene cuit
   document.getElementById('alqc-parte').addEventListener('change', function() {
@@ -572,6 +649,35 @@ function _alqAbrirModalContrato(c) {
     const parte = _alqPartes.find(p => p.id === c.parte_id);
     if (parte && !parte.cuit) document.getElementById('alqc-cuit-row').style.display = '';
   }
+}
+
+function alqcSerieChange() {
+  const u = unidadesContrato({ serie_indice: document.getElementById('alqc-serie').value });
+  document.getElementById('alqc-kgha-lbl').textContent = (u.cantidad === 'qq' ? 'qq por ha' : 'Kg/ha') + ' *';
+}
+
+function _alqcDesglose() {
+  const n = id => { const v = parseFloat(document.getElementById(id).value); return isNaN(v) ? null : v; };
+  return { has_totales: n('alqc-hastot'), has_monte: n('alqc-monte'), has_canal_bajo: n('alqc-canal'),
+           fraccion_num: n('alqc-num'), fraccion_den: n('alqc-den') };
+}
+
+// Con desglose cargado, las hectáreas se calculan y no se editan a mano.
+function alqcSuperficie() {
+  const d = _alqcDesglose();
+  const hasEl = document.getElementById('alqc-has');
+  const info = document.getElementById('alqc-sup-info');
+  const completo = d.has_totales > 0 && (d.fraccion_num > 0) === (d.fraccion_den > 0);
+  hasEl.readOnly = completo;
+  if (!completo) {
+    info.textContent = d.has_totales > 0 ? 'Completá numerador y denominador (o dejá los dos vacíos).' : '';
+    return;
+  }
+  const pagables = hectareasPagables(d);
+  const efectivas = d.has_totales - (d.has_monte || 0) - (d.has_canal_bajo || 0);
+  const f = x => x.toLocaleString('es-AR', { maximumFractionDigits: 4 });
+  hasEl.value = pagables;
+  info.textContent = `Efectivas: ${f(efectivas)} ha · Le corresponden: ${f(pagables)} ha`;
 }
 
 function alqcEntidadChange(sel) {
@@ -607,8 +713,15 @@ async function alqGuardarContrato(id) {
     : entidadSel;
   if (!entidad) return toast('Indicá la entidad', 'var(--rojo)');
 
+  const serie = document.getElementById('alqc-serie').value;
+  const desglose = _alqcDesglose();
   const data = {
     nombre,
+    serie_indice: serie,
+    unidad_cuenta: unidadesContrato({ serie_indice: serie }).unidadCuenta,
+    ...desglose,
+    fecha_inicio: document.getElementById('alqc-fini').value || null,
+    fecha_fin:    document.getElementById('alqc-ffin').value || null,
     sentido: document.getElementById('alqc-sentido').value,
     parte_id,
     entidad,
@@ -642,7 +755,8 @@ async function alqGuardarContrato(id) {
     if (fallidas) toast(`Contrato creado pero ${fallidas} cuota(s) no se guardaron`, 'var(--rojo)');
     else toast(`Contrato creado con ${data.cantidad_cuotas} cuotas`);
   } else {
-    await sb('PATCH', 'alquiler_contratos', data, `?id=eq.${id}`);
+    const upd = await sb('PATCH', 'alquiler_contratos', data, `?id=eq.${id}`);
+    if (!upd) return toast('Error al guardar contrato', 'var(--rojo)');
     await _alqActualizarCuotas(id, data);
     toast('Contrato actualizado');
   }
@@ -748,38 +862,58 @@ function alqNuevaParte() {
   });
 }
 
-// ── Modal índice MAG ───────────────────────────────────────────────────────────
+// ── Modal de índice ────────────────────────────────────────────────────────────
 function alqNuevoIndice() {
-  _alqAbrirModalIndice(null, null);
+  _alqAbrirModalIndice(null, null, 'novillo_mag');
 }
 
-// Atajo desde el botón "Cargar" de la fila roja
-function alqNuevoIndiceParaMes(mes) {
-  _alqAbrirModalIndice(null, mes);
+// Atajo desde el botón "Cargar" de la fila roja o de la ficha
+function alqNuevoIndiceParaMes(mes, serie) {
+  _alqAbrirModalIndice(null, mes, serie || 'novillo_mag');
 }
 
 function alqEditarIndice(id) {
   const idx = _alqIndices.find(x => x.id === id);
-  if (idx) _alqAbrirModalIndice(idx, null);
+  if (idx) _alqAbrirModalIndice(idx, null, idx.serie || 'novillo_mag');
 }
 
-function _alqAbrirModalIndice(idx, preselMes) {
+function _alqAbrirModalIndice(idx, preselMes, serie) {
+  const v = x => x != null ? x : '';
   const mesValor = idx ? idx.mes.slice(0, 7) : (preselMes ? preselMes.slice(0, 7) : '');
   const html = `
   <div id="alq-modal-idx" class="modal-overlay" onclick="if(event.target===this)alqCerrarModalIndice()">
     <div class="modal-box" style="max-width:420px">
       <div class="modal-header">
-        <h3>${idx ? 'Editar índice' : 'Nuevo índice MAG'}</h3>
+        <h3>${idx ? 'Editar índice' : 'Nuevo índice'}</h3>
         <button class="modal-close" onclick="alqCerrarModalIndice()">✕</button>
       </div>
       <div style="padding:16px;display:flex;flex-direction:column;gap:10px">
         <div class="form-row">
-          <label>Mes *</label>
-          <input id="alqi-mes" type="month" value="${mesValor}" style="width:100%">
+          <label>Serie *</label>
+          <select id="alqi-serie" onchange="alqiSerieChange()" ${idx ? 'disabled' : ''} style="width:100%">
+            ${Object.keys(ALQ_SERIES).map(s => `<option value="${s}" ${s === serie ? 'selected' : ''}>${ALQ_SERIES[s].etiquetaSerie}</option>`).join('')}
+          </select>
         </div>
         <div class="form-row">
+          <label>Mes al que corresponde *</label>
+          <input id="alqi-mes" type="month" value="${mesValor}" onchange="alqiCalcSoja()" style="width:100%">
+        </div>
+        <div class="form-row" id="alqi-novillo">
           <label>Promedio $/kg (4 decimales) *</label>
           <input id="alqi-prom" type="number" step="0.0001" value="${idx ? idx.promedio : ''}" style="width:100%">
+        </div>
+        <div id="alqi-soja" style="display:none;flex-direction:column;gap:10px">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+            <div class="form-row"><label>Desde *</label>
+              <input id="alqi-desde" type="date" value="${v(idx && idx.periodo_desde)}" onchange="alqiCalcSoja()" style="width:100%"></div>
+            <div class="form-row"><label>Hasta *</label>
+              <input id="alqi-hasta" type="date" value="${v(idx && idx.periodo_hasta)}" onchange="alqiCalcSoja()" style="width:100%"></div>
+          </div>
+          <div class="form-row"><label>Promedio en $/tn *</label>
+            <input id="alqi-tn" type="number" step="0.01" value="${v(idx && idx.valor_origen)}" oninput="alqiCalcSoja()" style="width:100%">
+            <div id="alqi-qq" style="font-size:12px;margin-top:4px"></div>
+            <div id="alqi-aviso" style="font-size:12px;color:var(--rojo);margin-top:2px"></div>
+          </div>
         </div>
         <div class="form-row">
           <label>Captura (imagen o PDF)</label>
@@ -788,7 +922,7 @@ function _alqAbrirModalIndice(idx, preselMes) {
         </div>
         <div class="form-row">
           <label>Fuente</label>
-          <input id="alqi-fuente" value="${idx ? _esc(idx.fuente || '') : 'MAG (Cañuelas) · elrural.com'}" style="width:100%">
+          <input id="alqi-fuente" value="${idx ? _esc(idx.fuente || '') : _esc(unidadesContrato({ serie }).fuente)}" style="width:100%">
         </div>
         <div style="display:flex;justify-content:flex-end;gap:8px;padding-top:8px">
           <button class="btn-secondary" onclick="alqCerrarModalIndice()">Cancelar</button>
@@ -798,6 +932,27 @@ function _alqAbrirModalIndice(idx, preselMes) {
     </div>
   </div>`;
   document.body.insertAdjacentHTML('beforeend', html);
+  alqiSerieChange();
+}
+
+function alqiSerieChange() {
+  const u = unidadesContrato({ serie: document.getElementById('alqi-serie').value });
+  const soja = u.producto === 'soja';
+  document.getElementById('alqi-soja').style.display = soja ? 'flex' : 'none';
+  document.getElementById('alqi-novillo').style.display = soja ? 'none' : '';
+  const fuente = document.getElementById('alqi-fuente');
+  if (Object.values(ALQ_SERIES).some(s => s.fuente === fuente.value)) fuente.value = u.fuente;
+  if (soja) alqiCalcSoja();
+}
+
+function alqiCalcSoja() {
+  const serie = document.getElementById('alqi-serie').value;
+  if (unidadesContrato({ serie }).producto !== 'soja') return;
+  const tn = parseFloat(document.getElementById('alqi-tn').value);
+  document.getElementById('alqi-qq').textContent = tn > 0 ? `= $${fmtNum(precioQqDesdeTn(tn), 4)} por qq` : '';
+  const mes = document.getElementById('alqi-mes').value;
+  document.getElementById('alqi-aviso').textContent = avisoRangoSoja(serie, mes ? mes + '-01' : '',
+    document.getElementById('alqi-desde').value, document.getElementById('alqi-hasta').value) || '';
 }
 
 function alqCerrarModalIndice() {
@@ -806,13 +961,24 @@ function alqCerrarModalIndice() {
 }
 
 async function alqGuardarIndice(id) {
-  const mesVal  = document.getElementById('alqi-mes').value;
-  const promVal = document.getElementById('alqi-prom').value;
-  if (!mesVal || !promVal) return toast('Completá mes y promedio', 'var(--rojo)');
+  const mesVal = document.getElementById('alqi-mes').value;
+  const serie  = document.getElementById('alqi-serie').value;
+  const soja   = unidadesContrato({ serie }).producto === 'soja';
+  const valor  = document.getElementById(soja ? 'alqi-tn' : 'alqi-prom').value;
+  if (!mesVal || !valor) return toast('Completá mes y promedio', 'var(--rojo)');
 
-  const promedio = parseFloat(promVal);
-  if (isNaN(promedio) || promedio <= 0) return toast('Promedio inválido', 'var(--rojo)');
-  if (promedio < 100 && !confirm(`El promedio ingresado es ${promedio} $/kg, que parece muy bajo. ¿Confirmar?`)) return;
+  const num = parseFloat(valor);
+  if (isNaN(num) || num <= 0) return toast('Promedio inválido', 'var(--rojo)');
+  let extra = { unidad: '$/kg' };
+  if (soja) {
+    const desde = document.getElementById('alqi-desde').value;
+    const hasta = document.getElementById('alqi-hasta').value;
+    if (!desde || !hasta) return toast('Completá Desde y Hasta', 'var(--rojo)');
+    if (hasta < desde) return toast('"Hasta" es anterior a "Desde"', 'var(--rojo)');
+    if ((num < 100000 || num > 2000000) && !confirm(`El promedio ingresado es ${num} $/tn, que parece muy ${num < 100000 ? 'bajo' : 'alto'}. ¿Confirmar?`)) return;
+    extra = { unidad: '$/qq', periodo_desde: desde, periodo_hasta: hasta, valor_origen: num, unidad_origen: '$/tn' };
+  } else if (num < 100 && !confirm(`El promedio ingresado es ${num} $/kg, que parece muy bajo. ¿Confirmar?`)) return;
+  const promedio = soja ? precioQqDesdeTn(num) : num;
 
   const mes = mesVal + '-01';
 
@@ -825,22 +991,25 @@ async function alqGuardarIndice(id) {
   }
 
   const data = {
+    serie,
     mes,
     promedio,
     captura_url,
-    fuente: document.getElementById('alqi-fuente').value.trim() || null
+    fuente: document.getElementById('alqi-fuente').value.trim() || null,
+    ...extra
   };
 
+  const dup = indiceDe(_alqIndices, { serie_indice: serie }, mes);
+  if (dup && dup.id !== id) {
+    return toast(`Ya existe un índice para ${_alqFmtMes(mes)}. Usá el lápiz para editarlo.`, 'var(--rojo)');
+  }
   if (!id) {
-    const dup = _alqIndices.find(x => x.mes === mes);
-    if (dup) {
-      return toast(`Ya existe un índice para ${_alqFmtMes(mes)}. Usá el lápiz para editarlo.`, 'var(--rojo)');
-    }
     const r = await sb('POST', 'alquiler_indices', data);
     if (!r || !r[0]) return toast('Error al guardar índice', 'var(--rojo)');
     toast('Índice guardado');
   } else {
-    await sb('PATCH', 'alquiler_indices', data, `?id=eq.${id}`);
+    const upd = await sb('PATCH', 'alquiler_indices', data, `?id=eq.${id}`);
+    if (!upd) return toast('Error al guardar índice', 'var(--rojo)');
     toast('Índice actualizado');
   }
 
@@ -850,7 +1019,7 @@ async function alqGuardarIndice(id) {
 
   // Si hay ficha abierta cuyo mes_indice coincide, refrescar indiceObj
   if (_alqFicha && _alqFicha.cuota && _alqFicha.cuota.mes_indice === mes) {
-    _alqFicha.indiceObj = _alqIndices.find(x => x.mes === mes) || null;
+    _alqFicha.indiceObj = _alqIndiceDe(_alqFicha.contrato, mes);
     _alqRenderFicha();
   }
 }
@@ -870,9 +1039,10 @@ async function alqAbrirFicha(cuotaId) {
   const contrato = _alqContratos.find(x => x.id === cuota.contrato_id);
   if (!contrato) return toast('Contrato no encontrado', 'var(--rojo)');
   const docs = await sb('GET', 'alquiler_documentos', '', `?cuota_id=eq.${cuotaId}&order=created_at.asc`) || [];
-  const indiceObj = _alqIndices.find(x => x.mes === cuota.mes_indice) || null;
+  const ajustes = await sb('GET', 'alquiler_ajustes', '', `?cuota_id=eq.${cuotaId}&order=created_at.asc`) || [];
+  const indiceObj = _alqIndiceDe(contrato, cuota.mes_indice);
 
-  _alqFicha = { contrato, cuota, docs, indiceObj };
+  _alqFicha = { contrato, cuota, docs, ajustes, indiceObj };
 
   // Ocultar paneles principales, mostrar ficha
   document.getElementById('alq-tabs').style.display = 'none';
@@ -890,6 +1060,7 @@ function alqVolverDesFicha() {
   // Volver a la pestaña que estaba activa
   if (_alqTabActiva === 'resumen') {
     document.getElementById('alq-panel-resumen').style.display = '';
+    _alqRenderResumen();
   } else {
     document.getElementById('alq-panel-contratos').style.display = '';
   }
@@ -933,20 +1104,21 @@ function _alqRenderFicha() {
     </div>
     <div style="display:flex;gap:24px;flex-wrap:wrap;margin-top:12px">
       <div style="text-align:center">
-        <div style="font-size:11px;color:var(--texto-suave)">Kg</div>
-        <div style="font-size:18px;font-weight:700">${fmtNum(cuota.kg)}</div>
+        <div style="font-size:11px;color:var(--texto-suave)">${unidadesContrato(contrato).cantidad === 'qq' ? 'qq de soja' : 'Kg'}</div>
+        <div style="font-size:18px;font-weight:700">${fmtCantidad(cuota.kg, contrato)}</div>
       </div>
       ${(() => {
         // Usar valores congelados si existen; si no, calcular en vivo desde indiceObj
         const idx  = cuota.indice != null ? cuota.indice : (indiceObj ? indiceObj.promedio : null);
         const tot  = cuota.total  != null ? cuota.total  : (idx != null ? totalCuota(cuota.kg, idx) : null);
-        const net  = cuota.neto   != null ? cuota.neto   : (tot != null ? netoCuota(tot, cuota.retencion) : null);
+        const net  = cuota.neto   != null ? cuota.neto   : (tot != null ? _alqNeto(tot, cuota.retencion) : null);
         const est  = cuota.indice == null && idx != null; // estimado (no congelado)
         const lbl  = est ? ' <span style="font-size:9px;color:var(--texto-suave);vertical-align:middle">est.</span>' : '';
         return `
       <div style="text-align:center">
         <div style="font-size:11px;color:var(--texto-suave)">Índice (${_alqFmtMes(cuota.mes_indice)})</div>
-        <div style="font-size:18px;font-weight:700">${idx != null ? fmtNum(idx, 4) + lbl : '<span style="color:var(--texto-suave)">—</span>'}</div>
+        <div style="font-size:18px;font-weight:700">${idx != null ? fmtNum(idx, 4) + (unidadesContrato(contrato).producto === 'soja' ? ' $/qq' : '') + lbl : '<span style="color:var(--texto-suave)">—</span>'}</div>
+        ${_alqDetalleSoja(indiceObj)}
       </div>
       <div style="text-align:center">
         <div style="font-size:11px;color:var(--texto-suave)">Total</div>
@@ -963,6 +1135,8 @@ function _alqRenderFicha() {
       </div>` : ''}
     </div>
   </div>`;
+
+  html += _alqBloqueAjustes();
 
   // Checklist
   html += '<div class="card" style="padding:16px 20px"><h4 style="margin:0 0 12px;font-size:13px">Checklist de documentos</h4>';
@@ -988,12 +1162,12 @@ function _alqChecklistItems(contrato, cuota, docs, indiceObj) {
   const congelado  = cuota.indice != null;
   items.push({
     key: 'indice_mag',
-    titulo: `Índice MAG · ${_alqFmtMes(cuota.mes_indice)}`,
+    titulo: `Índice ${unidadesContrato(contrato).producto === 'soja' ? 'soja' : 'MAG'} · ${_alqFmtMes(cuota.mes_indice)}`,
     esDoc: false,
     ok: indiceVivo != null,
     congelado,
     detalle: indiceVivo != null
-      ? `${fmtNum(indiceVivo, 4)} $/kg · ${indiceObj ? _esc(indiceObj.fuente || '') : ''}${!congelado ? ' · <em style="color:var(--texto-suave)">estimado — se congela al generar liquidación</em>' : ''}`
+      ? `${fmtNum(indiceVivo, 4)} ${unidadesContrato(contrato).precio} · ${indiceObj ? _esc(indiceObj.fuente || '') : ''}${!congelado ? ' · <em style="color:var(--texto-suave)">estimado — se congela al generar liquidación</em>' : ''}`
       : null,
     urlCaptura: indiceObj ? indiceObj.captura_url : null,
   });
@@ -1038,7 +1212,7 @@ function _alqChecklistFila(item, contrato, cuota) {
         <div style="font-weight:600;font-size:13px">${item.titulo}</div>
         ${ok
           ? `<div style="font-size:12px;color:var(--texto-suave)">${item.detalle || ''}${item.urlCaptura ? ` · <a href="${item.urlCaptura}" target="_blank">Ver captura</a>` : ''}</div>`
-          : `<div style="font-size:12px;color:var(--rojo)">Sin índice cargado · <button class="btn-sm" onclick="alqNuevoIndiceParaMes('${cuota.mes_indice}')">Cargar índice de ${_alqFmtMes(cuota.mes_indice)}</button></div>`}
+          : `<div style="font-size:12px;color:var(--rojo)">Sin índice cargado · <button class="btn-sm" onclick="alqNuevoIndiceParaMes('${cuota.mes_indice}','${contrato.serie_indice || 'novillo_mag'}')">Cargar índice de ${_alqFmtMes(cuota.mes_indice)}</button></div>`}
       </div>
     </div>`;
   }
@@ -1201,7 +1375,7 @@ function _alqDocCamposConIA(tipo, datos, cuota) {
   if (tipo === 'factura' || tipo === 'factura_emitida') {
     const totalIA = Number(datos.total) || 0;
     // Usar total congelado o calcularlo desde índice si está disponible
-    const indiceObj = _alqIndices.find(x => x.mes === cuota.mes_indice);
+    const indiceObj = _alqIndiceDe(_alqFicha.contrato, cuota.mes_indice);
     const totalRef = cuota.total != null ? cuota.total
       : (cuota.indice != null ? totalCuota(cuota.kg, cuota.indice)
         : (indiceObj ? totalCuota(cuota.kg, indiceObj.promedio) : null));
@@ -1382,10 +1556,11 @@ async function alqGuardarDoc(cid, qid, tipo) {
   const rsEl     = document.getElementById('alqdoc-rs');
 
   // ── Validar antes de subir ─────────────────────────────────────────────────
+  const idxLbl = unidadesContrato(_alqFicha.contrato).producto === 'soja' ? 'de soja' : 'MAG';
   if (tipo === 'liq_previa' && cuota.indice == null) {
-    const indiceObj = _alqIndices.find(x => x.mes === cuota.mes_indice);
+    const indiceObj = _alqIndiceDe(_alqFicha.contrato, cuota.mes_indice);
     if (!indiceObj) {
-      toast('⚠ No hay índice cargado para este mes. Cargá el índice MAG primero.', 'var(--rojo)');
+      toast(`⚠ No hay índice cargado para este mes. Cargá el índice ${idxLbl} primero.`, 'var(--rojo)');
       return;
     }
   }
@@ -1394,9 +1569,9 @@ async function alqGuardarDoc(cid, qid, tipo) {
     return;
   }
   if (tipo === 'retencion' && cuota.indice == null) {
-    const indiceObj = _alqIndices.find(x => x.mes === cuota.mes_indice);
+    const indiceObj = _alqIndiceDe(_alqFicha.contrato, cuota.mes_indice);
     if (!indiceObj) {
-      toast('⚠ No hay índice cargado para este mes. Cargá primero el índice MAG.', 'var(--rojo)');
+      toast(`⚠ No hay índice cargado para este mes. Cargá primero el índice ${idxLbl}.`, 'var(--rojo)');
       return;
     }
   }
@@ -1452,18 +1627,18 @@ async function alqGuardarDoc(cid, qid, tipo) {
   const cuotaPatch = {};
 
   if (tipo === 'liq_previa' && cuota.indice == null) {
-    const indiceObj = _alqIndices.find(x => x.mes === cuota.mes_indice);
+    const indiceObj = _alqIndiceDe(_alqFicha.contrato, cuota.mes_indice);
     cuotaPatch.indice = indiceObj.promedio;
     cuotaPatch.total  = totalCuota(cuota.kg, cuotaPatch.indice);
-    cuotaPatch.neto   = netoCuota(cuotaPatch.total, cuota.retencion);
+    cuotaPatch.neto   = _alqNeto(cuotaPatch.total, cuota.retencion);
   }
 
   if (tipo === 'retencion' && monto) {
-    const indiceObj   = _alqIndices.find(x => x.mes === cuota.mes_indice);
+    const indiceObj   = _alqIndiceDe(_alqFicha.contrato, cuota.mes_indice);
     cuotaPatch.indice = cuota.indice != null ? cuota.indice : indiceObj.promedio;
     cuotaPatch.total  = cuota.total  != null ? cuota.total  : totalCuota(cuota.kg, cuotaPatch.indice);
     cuotaPatch.retencion = monto;
-    cuotaPatch.neto   = netoCuota(cuotaPatch.total, monto);
+    cuotaPatch.neto   = _alqNeto(cuotaPatch.total, monto);
     Object.assign(cuotaPatch, await _alqRecalcFechaPago(qid, cuota, cuotaPatch.neto, null));
   }
 
@@ -1490,7 +1665,7 @@ async function alqGuardarDoc(cid, qid, tipo) {
 
   // Recargar docs antes de sincronizar (necesita boleta_id/retencion_id actualizados)
   _alqFicha.docs = await sb('GET', 'alquiler_documentos', '', `?cuota_id=eq.${qid}&order=created_at.asc`) || [];
-  _alqFicha.indiceObj = _alqIndices.find(x => x.mes === _alqFicha.cuota.mes_indice) || null;
+  _alqFicha.indiceObj = _alqIndiceDe(_alqFicha.contrato, _alqFicha.cuota.mes_indice);
 
   // Fase D: sincronizar boleta y retención (idempotente — siempre)
   await _alqSincronizarBoleta(_alqFicha.cuota, _alqFicha.contrato, _alqFicha.docs);
@@ -1533,7 +1708,7 @@ async function alqBorrarDoc(docId, qid) {
     if (doc.tipo === 'retencion') {
       // Retencion borrada: limpiar retencion, neto = total
       patch.retencion = null;
-      if (cuota.total != null) patch.neto = cuota.total;
+      if (cuota.total != null) patch.neto = _alqNeto(cuota.total, 0);
       // Recalc fecha_pago con neto nuevo
       const netoNuevo = patch.neto != null ? patch.neto : cuota.neto;
       Object.assign(patch, await _alqRecalcFechaPago(qid, cuota, netoNuevo, null));
@@ -1558,7 +1733,7 @@ async function alqBorrarDoc(docId, qid) {
   }
 
   _alqFicha.docs = await sb('GET', 'alquiler_documentos', '', `?cuota_id=eq.${qid}&order=created_at.asc`) || [];
-  _alqFicha.indiceObj = _alqIndices.find(x => x.mes === _alqFicha.cuota.mes_indice) || null;
+  _alqFicha.indiceObj = _alqIndiceDe(_alqFicha.contrato, _alqFicha.cuota.mes_indice);
 
   // Si se borró un comprobante, re-sincronizar boleta para actualizar estado pago/cobro
   if (doc && doc.tipo === 'comprobante') {
@@ -1841,8 +2016,131 @@ const _ALQ_NOMBRES_FALTANTE = {
   liq_final:       'Liquidación final',
   comprobante:     'Comprobante de pago',
 };
-function _alqNombreFaltante(key) {
+function _alqNombreFaltante(key, contrato) {
+  if (key === 'indice_mag' && unidadesContrato(contrato).producto === 'soja') return 'Índice soja';
   return _ALQ_NOMBRES_FALTANTE[key] || key;
+}
+// Claves sin traducir, como siempre; en soja no se muestra "indice_mag".
+function _alqListaFaltantes(contrato, f) {
+  const soja = unidadesContrato(contrato).producto === 'soja';
+  return f.map(k => soja && k === 'indice_mag' ? 'indice_soja' : k).join(', ');
+}
+
+// ── Descuentos y ajustes de la cuota ──────────────────────────────────────────
+function _alqBloqueAjustes() {
+  const { cuota, ajustes, indiceObj } = _alqFicha;
+  const idx = cuota.indice != null ? cuota.indice : (indiceObj ? indiceObj.promedio : null);
+  const total = cuota.total != null ? cuota.total : (idx != null ? totalCuota(cuota.kg, idx) : null);
+  const s = sumaAjustes(ajustes);
+  const filas = (ajustes || []).map(a => `
+    <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:13px;padding:6px 0;border-bottom:1px solid var(--gris-borde)">
+      <span style="flex:1;min-width:160px">${_esc(a.concepto)}
+        <span style="font-size:11px;color:var(--texto-suave)">· ${a.tipo === 'ajuste_favor' ? 'Ajuste a favor' : 'Descuento'}${a.fecha ? ' · ' + fmtFecha(a.fecha) : ''}${a.observaciones ? ' · ' + _esc(a.observaciones) : ''}</span></span>
+      <strong>${a.tipo === 'ajuste_favor' ? '+' : '−'} ${fmtPesos(a.monto)}</strong>
+      ${a.comprobante_url ? `<a href="${_esc(a.comprobante_url)}" target="_blank" class="btn-sm">Ver</a>` : ''}
+      <button class="btn-sm btn-danger" onclick="alqBorrarAjuste('${a.id}')">Borrar</button>
+    </div>`).join('');
+  const cadena = total == null ? '' : `
+    <div style="font-size:13px;margin-top:10px">Total ${fmtPesos(total)} − Retención ${fmtPesos(cuota.retencion || 0)} − Descuentos ${fmtPesos(s.descuentos)} + Ajustes ${fmtPesos(s.ajustesFavor)} = <strong>Neto ${fmtPesos(_alqNeto(total, cuota.retencion))}</strong></div>`;
+  return `
+  <div class="card" style="padding:16px 20px;margin-bottom:16px">
+    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap">
+      <h4 style="margin:0;font-size:13px">Descuentos y ajustes</h4>
+      <button class="btn-sm" onclick="alqNuevoAjuste()">+ Agregar</button>
+    </div>
+    ${filas || '<div style="font-size:12px;color:var(--texto-suave);margin-top:8px">Sin descuentos ni ajustes.</div>'}
+    ${cadena}
+  </div>`;
+}
+
+function alqNuevoAjuste() {
+  const html = `
+  <div id="alq-modal-aj" class="modal-overlay" onclick="if(event.target===this)alqCerrarModalAjuste()">
+    <div class="modal-box" style="max-width:420px;max-height:90vh;overflow-y:auto">
+      <div class="modal-header">
+        <h3>Descuento o ajuste</h3>
+        <button class="modal-close" onclick="alqCerrarModalAjuste()">✕</button>
+      </div>
+      <div style="padding:16px;display:flex;flex-direction:column;gap:10px">
+        <div class="form-row"><label>Tipo *</label>
+          <select id="alqa-tipo" style="width:100%">
+            <option value="descuento">Descuento (resta)</option>
+            <option value="ajuste_favor">Ajuste a favor (suma)</option>
+          </select></div>
+        <div class="form-row"><label>Concepto *</label>
+          <input id="alqa-concepto" list="alqa-sugerencias" style="width:100%">
+          <datalist id="alqa-sugerencias"><option value="Impuesto inmobiliario rural"></option></datalist></div>
+        <div class="form-row"><label>Monto *</label><input id="alqa-monto" type="number" step="0.01" min="0" style="width:100%"></div>
+        <div class="form-row"><label>Fecha</label><input id="alqa-fecha" type="date" style="width:100%"></div>
+        <div class="form-row"><label>Comprobante (opcional)</label><input id="alqa-file" type="file" accept="image/*,.pdf"></div>
+        <div class="form-row"><label>Observaciones</label><input id="alqa-obs" style="width:100%"></div>
+        <div style="display:flex;justify-content:flex-end;gap:8px">
+          <button class="btn-secondary" onclick="alqCerrarModalAjuste()">Cancelar</button>
+          <button id="alqa-guardar" class="btn-primary" onclick="alqGuardarAjuste()">Guardar</button>
+        </div>
+      </div>
+    </div>
+  </div>`;
+  document.body.insertAdjacentHTML('beforeend', html);
+}
+
+function alqCerrarModalAjuste() {
+  const m = document.getElementById('alq-modal-aj');
+  if (m) m.remove();
+}
+
+async function alqGuardarAjuste() {
+  const { contrato, cuota } = _alqFicha;
+  const concepto = document.getElementById('alqa-concepto').value.trim();
+  const monto = parseFloat(document.getElementById('alqa-monto').value);
+  if (!concepto || !(monto > 0)) return toast('Completá concepto y monto', 'var(--rojo)');
+
+  const btn = document.getElementById('alqa-guardar');
+  btn.disabled = true;
+  let comprobante_url = null;
+  const file = document.getElementById('alqa-file').files[0];
+  if (file) {
+    comprobante_url = await subirArchivo(file, `alquileres/${contrato.id}/${cuota.id}`);
+    if (!comprobante_url) { btn.disabled = false; return toast('Error al subir el archivo', 'var(--rojo)'); }
+  }
+  const r = await sb('POST', 'alquiler_ajustes', {
+    cuota_id: cuota.id,
+    tipo: document.getElementById('alqa-tipo').value,
+    concepto,
+    monto,
+    fecha: document.getElementById('alqa-fecha').value || null,
+    comprobante_url,
+    observaciones: document.getElementById('alqa-obs').value.trim() || null,
+    creado_por: USUARIO?.usuario || null,
+  });
+  if (!r || !r[0]) { btn.disabled = false; return toast('Error al guardar', 'var(--rojo)'); }
+  alqCerrarModalAjuste();
+  await _alqTrasCambioAjustes();
+  toast('Guardado');
+}
+
+async function alqBorrarAjuste(id) {
+  if (!confirm('¿Borrar este descuento o ajuste?')) return;
+  const ok = await sb('DELETE', 'alquiler_ajustes', '', `?id=eq.${id}`);
+  if (ok === null) return toast('Error al borrar', 'var(--rojo)');
+  await _alqTrasCambioAjustes();
+  toast('Borrado');
+}
+
+// Recarga los ajustes y, si la cuota ya tiene total, guarda el neto nuevo.
+async function _alqTrasCambioAjustes() {
+  const cuota = _alqFicha.cuota;
+  _alqFicha.ajustes = await sb('GET', 'alquiler_ajustes', '', `?cuota_id=eq.${cuota.id}&order=created_at.asc`) || [];
+  if (cuota.total != null) {
+    const patch = { neto: _alqNeto(cuota.total, cuota.retencion) };
+    Object.assign(patch, await _alqRecalcFechaPago(cuota.id, cuota, patch.neto, null));
+    delete patch._sumaCierra;
+    const upd = await sb('PATCH', 'alquiler_cuotas', patch, `?id=eq.${cuota.id}`);
+    if (!upd) toast('No se pudo actualizar el neto de la cuota', 'var(--rojo)');
+    else _alqFicha.cuota = { ...cuota, ...patch };
+    await _alqSincronizarBoleta(_alqFicha.cuota, _alqFicha.contrato, _alqFicha.docs);
+  }
+  _alqRenderFicha();
 }
 
 function _alqFmtMes(mesStr) {
@@ -1906,7 +2204,7 @@ async function alqGenerarLiquidacion(tipoLiq) {
   const esPaga = contrato.sentido === 'paga';
 
   // Validar índice disponible (congelado o en la tabla de índices)
-  const _indiceDisp = cuota.indice != null || _alqIndices.some(x => x.mes === cuota.mes_indice);
+  const _indiceDisp = cuota.indice != null || !!_alqIndiceDe(contrato, cuota.mes_indice);
   if (!_indiceDisp) {
     toast('Cargá primero el índice de ' + _alqFmtMes(cuota.mes_indice), 'var(--rojo)');
     return;
@@ -1936,11 +2234,11 @@ async function alqGenerarLiquidacion(tipoLiq) {
   try {
     // Congelar índice/total si aún no estaban (tanto previa como final)
     if (cuota.indice == null) {
-      const idx = _alqIndices.find(x => x.mes === cuota.mes_indice);
+      const idx = _alqIndiceDe(contrato, cuota.mes_indice);
       if (!idx) throw new Error('Sin índice para ' + _alqFmtMes(cuota.mes_indice));
       const indice = idx.promedio;
       const total  = totalCuota(cuota.kg, indice);
-      const neto   = netoCuota(total, cuota.retencion);
+      const neto   = _alqNeto(total, cuota.retencion);
       await sb('PATCH', 'alquiler_cuotas', { indice, total, neto }, '?id=eq.' + cuota.id);
       _alqFicha.cuota = { ..._alqFicha.cuota, indice, total, neto };
       _alqFicha.indiceObj = idx;
@@ -2018,7 +2316,7 @@ async function alqGenerarLiquidacion(tipoLiq) {
     }
 
     _alqFicha.docs = await sb('GET', 'alquiler_documentos', '', '?cuota_id=eq.' + cuotaFinal.id + '&order=created_at.asc') || [];
-    _alqFicha.indiceObj = _alqIndices.find(x => x.mes === _alqFicha.cuota.mes_indice) || null;
+    _alqFicha.indiceObj = _alqIndiceDe(_alqFicha.contrato, _alqFicha.cuota.mes_indice);
     _alqRenderFicha();
     const filaLabel = tipoLiq === 'previa'
       ? (contrato.sentido === 'cobra' ? 'Liquidación' : 'Liquidación previa')

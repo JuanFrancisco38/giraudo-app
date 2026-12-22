@@ -867,9 +867,9 @@ async function mgCalcularCampania() {
       _mgGet('margen_precios', '?order=campania.desc,producto.asc'),
       _mgGet('tarifas_trabajos', ''),
       _mgGet('tabla_precios', '?order=rubro,producto'),
-      _mgGet('alquiler_contratos', '?select=id,nombre,sentido,campo,hectareas,lotes,activo&activo=eq.true'),
+      _mgGet('alquiler_contratos', '?select=id,nombre,sentido,campo,hectareas,lotes,activo,serie_indice&activo=eq.true'),
       _mgGet('alquiler_cuotas', '?select=id,contrato_id,campania,kg,indice,total,neto,dolar&order=mes.asc'),
-      _mgGet('alquiler_indices', '?select=mes,promedio&order=mes.desc&limit=12'),
+      _mgGet('alquiler_indices', '?select=mes,promedio,serie&order=mes.desc&limit=60'),
       _mgGet('margen_alquiler_campo', ''),
       _mgGet('boletas', '?select=id,fecha,concepto,monto,proveedor,categoria,observaciones'),
       cicloIdsAlfalfa
@@ -1867,9 +1867,9 @@ async function _mgRenderTabMargen(cont, ciclo, lote, headerHtml) {
     _mgGet('margen_precios', '?order=campania.desc,producto.asc'),
     _mgGet('tarifas_trabajos', ''),
     _mgGet('tabla_precios', '?order=rubro,producto'),
-    _mgGet('alquiler_contratos', '?select=id,nombre,sentido,campo,hectareas,lotes,activo&activo=eq.true'),
+    _mgGet('alquiler_contratos', '?select=id,nombre,sentido,campo,hectareas,lotes,activo,serie_indice&activo=eq.true'),
     _mgGet('alquiler_cuotas', '?select=id,contrato_id,campania,kg,indice,total,neto,dolar&order=mes.asc'),
-    _mgGet('alquiler_indices', '?select=mes,promedio&order=mes.desc&limit=12'),
+    _mgGet('alquiler_indices', '?select=mes,promedio,serie&order=mes.desc&limit=60'),
     _mgGet('margen_alquiler_campo', ''),
     _mgGet('boletas', '?select=id,fecha,concepto,monto,proveedor,categoria,observaciones'),
     _mgGet('margen_rollos', `?ciclo_id=eq.${ciclo.id}`),
@@ -2733,9 +2733,9 @@ async function mgRecalcularMargen() {
     _mgGet('margen_precios', '?order=campania.desc,producto.asc'),
     _mgGet('tarifas_trabajos', ''),
     _mgGet('tabla_precios', '?order=rubro,producto'),
-    _mgGet('alquiler_contratos', '?select=id,nombre,sentido,campo,hectareas,lotes,activo&activo=eq.true'),
+    _mgGet('alquiler_contratos', '?select=id,nombre,sentido,campo,hectareas,lotes,activo,serie_indice&activo=eq.true'),
     _mgGet('alquiler_cuotas', '?select=id,contrato_id,campania,kg,indice,total,neto,dolar&order=mes.asc'),
-    _mgGet('alquiler_indices', '?select=mes,promedio&order=mes.desc&limit=12'),
+    _mgGet('alquiler_indices', '?select=mes,promedio,serie&order=mes.desc&limit=60'),
     _mgGet('margen_alquiler_campo', ''),
     _mgGet('boletas', '?select=id,fecha,concepto,monto,proveedor,categoria,observaciones'),
     _mgGet('margen_rollos', `?ciclo_id=eq.${ciclo.id}`),
@@ -2949,9 +2949,9 @@ async function mgAbrirPanelAlquiler() {
   try {
 
   const [contratos, cuotas, indices, manuales, boletasRawP] = await Promise.all([
-    _mgGet('alquiler_contratos', '?select=id,nombre,sentido,campo,hectareas,activo'),
+    _mgGet('alquiler_contratos', '?select=id,nombre,sentido,campo,hectareas,activo,serie_indice'),
     _mgGet('alquiler_cuotas', '?select=id,contrato_id,campania,kg,indice,total,dolar&order=mes.asc'),
-    _mgGet('alquiler_indices', '?select=mes,promedio&order=mes.desc&limit=12'),
+    _mgGet('alquiler_indices', '?select=mes,promedio,serie&order=mes.desc&limit=60'),
     _mgGet('margen_alquiler_campo', ''),
     _mgGet('boletas', '?select=id,fecha,concepto,monto,proveedor,categoria,observaciones'),
   ]);

@@ -259,5 +259,53 @@ console.log('\n── ALQ_TOLERANCIA_PAGO ──');
   assert('tol: valor = 10', ALQ_TOLERANCIA_PAGO, 10);
 }
 
+// ── Soja ──────────────────────────────────────────────────────────────────────
+console.log('\n── soja: superficie y cuotas ──');
+{
+  const A = require('../js/contabilidad/alquileres_calc.js');
+  const base = { has_totales: 535, has_monte: 23.5, has_canal_bajo: 19, fraccion_num: 1 };
+  const h15 = A.hectareasPagables({ ...base, fraccion_den: 15 });
+  const h10 = A.hectareasPagables({ ...base, fraccion_den: 10 });
+  assertClose('has 1/15 = 32,8333…', h15, 32.833333333, 1e-6);
+  assertClose('has 1/10 = 49,25', h10, 49.25, 1e-9);
+  assert('sin desglose usa hectareas', A.hectareasPagables({ hectareas: 278 }), 278);
+  assert('fracción a medias usa hectareas', A.hectareasPagables({ hectareas: 10, has_totales: 100, fraccion_num: 1 }), 10);
+  assertClose('cuota contrato 2 = 123,125', kgCuota({ hectareas: h10, kg_por_ha: 10, base: 'anual', meses_entre_cuotas: 3 }), 123.125, 1e-9);
+  assertClose('cuota contrato 1 = 86,1875', kgCuota({ hectareas: h15, kg_por_ha: 10.5, base: 'anual', meses_entre_cuotas: 3 }), 86.1875, 1e-9);
+  assert('índice $/tn → $/qq', A.precioQqDesdeTn(551788.89), 55178.889);
+  assert('total contrato 2', totalCuota(123.125, 55178.889), 6793900.71);
+  assert('neto con descuento', netoCuota(6793900.71, 0, 100000, 0), 6693900.71);
+  assert('neto con descuento y ajuste', netoCuota(6793900.71, 0, 100000, 50000), 6743900.71);
+  assert('suma de ajustes', A.sumaAjustes([{ tipo: 'descuento', monto: 100 }, { tipo: 'descuento', monto: 20 }, { tipo: 'ajuste_favor', monto: 5 }]),
+    { descuentos: 120, ajustesFavor: 5 });
+
+  console.log('\n── soja: índice por (serie, mes) y unidades ──');
+  const idx = [
+    { id: 'n', mes: '2026-11-01', promedio: 4165.759 },
+    { id: 'm', serie: 'soja_mes', mes: '2026-11-01', promedio: 55178.889 },
+    { id: 's', serie: 'soja_semana', mes: '2026-11-01', promedio: 56000 },
+  ];
+  assert('novillo (sin serie)', A.indiceDe(idx, {}, '2026-11-01').id, 'n');
+  assert('soja mes', A.indiceDe(idx, { serie_indice: 'soja_mes' }, '2026-11-01').id, 'm');
+  assert('soja semana', A.indiceDe(idx, { serie_indice: 'soja_semana' }, '2026-11-01').id, 's');
+  assert('sin índice del mes', A.indiceDe(idx, {}, '2026-12-01'), null);
+  assert('unidades novillo', [A.unidadesContrato({}).cantidad, A.unidadesContrato({}).precio], ['kg', '$/kg']);
+  assert('unidades soja', [A.unidadesContrato({ serie_indice: 'soja_mes' }).cantidad, A.unidadesContrato({ serie_indice: 'soja_mes' }).precio], ['qq', '$/qq']);
+  assert('mes completo cubierto (arranca lunes 2)', A.avisoRangoSoja('soja_mes', '2026-11-01', '2026-11-02', '2026-11-30'), null);
+  assert('mes incompleto avisa', !!A.avisoRangoSoja('soja_mes', '2026-11-01', '2026-11-09', '2026-11-30'), true);
+  assert('semana ok', A.avisoRangoSoja('soja_semana', '2026-06-01', '2026-06-22', '2026-06-26'), null);
+  assert('semana fuera del mes avisa', !!A.avisoRangoSoja('soja_semana', '2026-06-01', '2026-05-25', '2026-05-29'), true);
+}
+
+console.log('\n── márgenes: la soja no contamina la estimación de novillo ──');
+{
+  const fs = require('fs'), vm = require('vm');
+  const ctx = vm.createContext({ module: { exports: {} } });
+  vm.runInContext(fs.readFileSync(require('path').join(__dirname, '../js/agricultura/margenes_calc.js'), 'utf8'), ctx);
+  const idx = [{ serie: 'soja_mes', mes: '2026-11-01', promedio: 55178 }, { serie: 'novillo_mag', mes: '2026-10-01', promedio: 4000 }];
+  assert('contrato novillo toma novillo', vm.runInContext('mgUltimoIndice', ctx)(idx, { serie_indice: 'novillo_mag' }), 4000);
+  assert('contrato soja toma soja', vm.runInContext('mgUltimoIndice', ctx)(idx, { serie_indice: 'soja_mes' }), 55178);
+}
+
 console.log(`\n${passed} pasados · ${failed} fallidos`);
 if (failed) process.exit(1);

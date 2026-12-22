@@ -30,6 +30,86 @@ function sumarMeses(mesStr, n) {
   return _mesStr(añoR, mesR);
 }
 
+// ── Series de índice y unidades ───────────────────────────────────────────────
+const ALQ_SERIES = {
+  novillo_mag: { cantidad: 'kg', precio: '$/kg', producto: 'novillo', unidadCuenta: 'kg de novillo',
+                 fuente: 'MAG (Cañuelas) · elrural.com', etiquetaSerie: 'Novillo MAG' },
+  soja_semana: { cantidad: 'qq', precio: '$/qq', producto: 'soja', unidadCuenta: 'qq de soja',
+                 fuente: 'Granar · Pizarra Soja Rosario', etiquetaSerie: 'Soja – última semana' },
+  soja_mes:    { cantidad: 'qq', precio: '$/qq', producto: 'soja', unidadCuenta: 'qq de soja',
+                 fuente: 'Granar · Pizarra Soja Rosario', etiquetaSerie: 'Soja – mes completo' },
+};
+
+// Sirve para un contrato (serie_indice) o un índice (serie). Sin serie = novillo.
+function unidadesContrato(contrato) {
+  const s = contrato && (contrato.serie_indice || contrato.serie);
+  return ALQ_SERIES[s] || ALQ_SERIES.novillo_mag;
+}
+
+function serieContrato(contrato) {
+  return (contrato && contrato.serie_indice) || 'novillo_mag';
+}
+
+// El índice se busca siempre por (serie, mes).
+function indiceDe(indices, contrato, mes) {
+  const serie = serieContrato(contrato);
+  return (indices || []).find(x => (x.serie || 'novillo_mag') === serie && x.mes === mes) || null;
+}
+
+// Granar publica $/tn; la cuota se calcula en $/qq.
+function precioQqDesdeTn(valorTn) {
+  return Math.round(valorTn / 10 * 10000) / 10000;
+}
+
+// Aviso (no bloqueante) si el rango de la captura no corresponde al mes del índice.
+function avisoRangoSoja(serie, mes, desde, hasta) {
+  if (!mes || !desde || !hasta) return null;
+  if (hasta < desde) return 'La fecha "Hasta" es anterior a "Desde".';
+  const pref = mes.slice(0, 7);
+  const dentro = desde.slice(0, 7) === pref && hasta.slice(0, 7) === pref;
+  if (serie === 'soja_semana') {
+    if (!dentro) return 'El rango no está dentro del mes indicado.';
+    if (Number(hasta.slice(8)) - Number(desde.slice(8)) > 6) return 'El rango abarca más de 7 días.';
+    return null;
+  }
+  const [a, m] = pref.split('-').map(Number);
+  const habiles = [];
+  for (let d = 1; d <= new Date(a, m, 0).getDate(); d++) {
+    const dia = new Date(a, m - 1, d).getDay();
+    if (dia !== 0 && dia !== 6) habiles.push(`${pref}-${String(d).padStart(2, '0')}`);
+  }
+  if (!dentro || desde > habiles[0] || hasta < habiles[habiles.length - 1])
+    return 'Desde/Hasta no cubren el mes indicado completo.';
+  return null;
+}
+
+// ── Superficie ─────────────────────────────────────────────────────────────────
+// Con desglose: (totales − monte − canal/bajo) × fracción. Sin desglose: `hectareas`.
+function hectareasPagables(c) {
+  const tot = Number(c.has_totales) || 0;
+  const num = Number(c.fraccion_num) || 0;
+  const den = Number(c.fraccion_den) || 0;
+  if (!(tot > 0) || (num > 0) !== (den > 0)) return Number(c.hectareas) || 0;
+  const efectivas = tot - (Number(c.has_monte) || 0) - (Number(c.has_canal_bajo) || 0);
+  return den > 0 ? efectivas * num / den : efectivas;
+}
+
+// Cantidades: soja con hasta 4 decimales; novillo como siempre.
+function fmtCantidad(n, contrato) {
+  if (unidadesContrato(contrato).producto !== 'soja') return fmtNum(n);
+  return (Number(n) || 0).toLocaleString('es-AR', { maximumFractionDigits: 4 });
+}
+
+// ── Descuentos y ajustes ──────────────────────────────────────────────────────
+function sumaAjustes(ajustes) {
+  let descuentos = 0, ajustesFavor = 0;
+  (ajustes || []).forEach(a => {
+    if (a.tipo === 'ajuste_favor') ajustesFavor += Number(a.monto) || 0;
+    else descuentos += Number(a.monto) || 0;
+  });
+  return { descuentos: Math.round(descuentos * 100) / 100, ajustesFavor: Math.round(ajustesFavor * 100) / 100 };
+}
+
 // ── Funciones exportables ──────────────────────────────────────────────────────
 
 function kgCuota({ hectareas, kg_por_ha, base, meses_entre_cuotas }) {
@@ -57,9 +137,9 @@ function totalCuota(kg, indice) {
   return Math.round(kg * indice * 100) / 100;
 }
 
-function netoCuota(total, retencion) {
+function netoCuota(total, retencion, descuentos = 0, ajustesFavor = 0) {
   if (total == null) return null;
-  return Math.round((total - (retencion || 0)) * 100) / 100;
+  return Math.round((total - (retencion || 0) - (descuentos || 0) + (ajustesFavor || 0)) * 100) / 100;
 }
 
 // Genera todas las cuotas de un contrato (objetos con numero, mes, mes_indice, campania, kg).
@@ -297,7 +377,7 @@ function resumenCampania(contratos, cuotas, docs, campStr) {
 
     if (contrato.sentido === 'paga') {
       if (estado === 'Pagada') {
-        pagado += cuota.neto || cuota.total || 0;
+        pagado += cuota.neto ?? cuota.total ?? 0;
       } else if (cuota.total != null) {
         porPagar += cuota.neto != null ? cuota.neto : cuota.total;
       }
@@ -320,5 +400,6 @@ if (typeof module !== 'undefined') {
   module.exports = { kgCuota, mesCuota, mesIndice, campania, totalCuota, netoCuota,
     generarCuotas, sumarMeses, fmtPesos, CUIT_GIRAUDO_SH, CUIT_FJG, estadoCuota, faltantes,
     importeEnLetras, ultimoDiaMes, mesLargo, armarBoletaDeAlquiler, resumenCampania,
-    ALQ_TOLERANCIA_PAGO };
+    ALQ_TOLERANCIA_PAGO, unidadesContrato, indiceDe, precioQqDesdeTn, avisoRangoSoja,
+    hectareasPagables, sumaAjustes, fmtCantidad };
 }

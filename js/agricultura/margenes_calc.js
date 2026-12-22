@@ -637,6 +637,13 @@ function mgCicloVivoEnCampania(ciclo, campN) {
   return true;
 }
 
+// Último promedio cargado de la serie del contrato (novillo y soja no se mezclan).
+function mgUltimoIndice(indices, contrato) {
+  const serie = (contrato && contrato.serie_indice) || 'novillo_mag';
+  return (indices || []).filter(i => (i.serie || 'novillo_mag') === serie)
+    .sort((a, b) => (b.mes || '').localeCompare(a.mes || ''))[0]?.promedio ?? null;
+}
+
 // ── Pastaje (C2-2) ────────────────────────────────────────────────────────────
 
 // Genera línea de ingreso de pastaje desde un contrato cobra.
@@ -658,10 +665,8 @@ function mgLineaPastaje(opts) {
   const cuotasCamp = cuotas.filter(q => mgNormalizarCampania(q.campania) === campN);
   if (!cuotasCamp.length) return null;
 
-  // Último índice disponible para estimar cuotas sin total
-  const ultimoIndice = (indices && indices.length)
-    ? [...indices].sort((a, b) => (b.mes || '').localeCompare(a.mes || ''))[0]?.promedio
-    : null;
+  // Último índice disponible (de la serie del contrato) para estimar cuotas sin total
+  const ultimoIndice = mgUltimoIndice(indices, contrato);
 
   let totalArs = 0;
   let esEstimado = false;
@@ -1394,11 +1399,6 @@ function mgAlquilerCampoCampania(campo, campania, contratos, cuotas, manuales, i
     const hectareasBase = contratosAzcona[0].hectareas || null;
     const contIds = new Set(contratosAzcona.map(c => c.id));
 
-    // Último índice disponible para estimación
-    const ultimoIndice = (indices && indices.length)
-      ? [...indices].sort((a, b) => (b.mes || '').localeCompare(a.mes || ''))[0]?.promedio
-      : null;
-
     const cuotasCamp = (cuotas || []).filter(c =>
       contIds.has(c.contrato_id) && mgNormalizarCampania(c.campania) === campN
     );
@@ -1434,6 +1434,7 @@ function mgAlquilerCampoCampania(campo, campania, contratos, cuotas, manuales, i
       } else {
         // Sin total confirmado: estimar con último índice disponible
         estimado = true;
+        const ultimoIndice = mgUltimoIndice(indices, contratosAzcona.find(c => c.id === cuota.contrato_id));
         montoArs = (ultimoIndice && cuota.kg) ? cuota.kg * ultimoIndice : 0;
       }
       totalArs += montoArs;
