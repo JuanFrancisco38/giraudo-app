@@ -60,11 +60,11 @@ assert('descuento baja el monto', item(conDesc, '2026-12', 'ji2d').monto, 669390
 
 console.log('\n── meses siguientes ──');
 const ene = item(c, '2027-01', 'ji1e');
-assert('sin índice: cantidad', [ene.monto, ene.texto], [null, '86,1875 qq est.']);
+assert('sin índice: cantidad', [ene.monto, ene.texto], [null, '86,1875 qq']);
 assert('falta índice y factura', [ene.estado, ene.etiqueta], ['falta', 'Falta índice · Falta factura']);
 assert('enero sin monto', [mes(c, '2027-01').nSinMonto, mes(c, '2027-01').totalPagar], [2, null]);
 assert('marzo estimada', item(c, '2027-03', 'ji2m').estado, 'estimada');
-assert('novillo en kg', item(c, '2027-03', 'azm').texto, '27.800 kg est.');
+assert('novillo en kg', item(c, '2027-03', 'azm').texto, '27.800 kg');
 assert('pagada', item(c, '2026-11', 'azp').estado, 'pagada');
 assert('noviembre sin pagar → vencida', item(c, '2026-11', 'azv').estado, 'vencida');
 

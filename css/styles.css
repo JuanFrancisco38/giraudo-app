@@ -164,17 +164,19 @@ tr:hover td{background:var(--gris)}
 
 /* ── Alquileres: calendario de vencimientos ── */
 .alq-cal-scroll{overflow-x:auto}
-.alq-cal-grilla{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:4px}
+.alq-cal-grilla{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:2px}
 @media (max-width:1099px){.alq-cal-grilla{min-width:960px}}
-.alq-cal-mes{display:flex;flex-direction:column;gap:4px;min-width:0;overflow-wrap:anywhere;padding:5px 4px;font-size:11px;line-height:1.35;border:1.5px solid var(--gris-borde);border-radius:6px}
+.alq-cal-mes{display:flex;flex-direction:column;gap:3px;min-width:0;overflow-wrap:anywhere;padding:4px 1px;font-size:11px;line-height:1.35;border:1.5px solid var(--gris-borde);border-radius:6px}
 .alq-cal-mes.actual{border-color:var(--bordo)}
 .alq-cal-titulo{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:2px;font-weight:700;font-size:12px}
 .alq-cal-hoy{font-size:11px;color:var(--blanco);background:var(--bordo);border-radius:4px;padding:0 4px}
 .alq-cal-suave{color:var(--texto-suave)}
-.alq-cal-item{display:flex;flex-direction:column;width:100%;min-width:0;min-height:36px;padding:3px 4px;font:inherit;font-size:11px;text-align:left;color:var(--texto);background:var(--gris);border:0;border-left:4px solid var(--cal-color,#bdbdb6);border-radius:3px;cursor:pointer;overflow-wrap:anywhere}
+.alq-cal-item{display:flex;flex-direction:column;width:100%;min-width:0;min-height:36px;padding:3px 2px 3px 3px;font:inherit;font-size:11px;text-align:left;color:var(--texto);background:var(--gris);border:0;border-left:4px solid var(--cal-color,#bdbdb6);border-radius:3px;cursor:pointer;overflow-wrap:anywhere}
 .alq-cal-item:hover{background:var(--bordo-claro)}
 .alq-cal-item:focus-visible{outline:2px solid var(--bordo);outline-offset:1px}
-.alq-cal-nombre{font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
+.alq-cal-nombre{font-weight:700;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;max-width:100%}
+.alq-cal-total{letter-spacing:-.35px;overflow-wrap:normal}
+@media (min-width:1100px) and (max-width:1199px){.alq-cal-nombre{-webkit-line-clamp:3}}
 .alq-cal-leyenda{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:8px;font-size:11px;color:var(--texto-suave)}
 .alq-cal-leyenda span{border-left:4px solid var(--cal-color,#bdbdb6);padding-left:5px}
 .alq-cal-item.falta,.alq-cal-leyenda .falta{--cal-color:var(--amarillo)}

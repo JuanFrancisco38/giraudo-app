@@ -269,19 +269,19 @@ function _alqRenderCalendario(fallo) {
     const [año, mm] = m.mes.split('-');
     const resumen = [m.nPagar ? m.nPagar + ' a pagar' : '', m.nCobrar ? m.nCobrar + (m.nCobrar > 1 ? ' cobros' : ' cobro') : '']
       .filter(Boolean).join(' · ');
-    const total = (m.totalPagar != null ? `<div>Total a pagar: <strong>${fmtMontoCorto(m.totalPagar)}</strong></div>` : '')
+    const total = (m.totalPagar != null ? `<div class="alq-cal-total">Total <strong>${fmtMontoCorto(m.totalPagar).replace(/ /g, '&nbsp;')}</strong></div>` : '')
       + (m.nSinMonto ? `<div class="alq-cal-suave">+ ${m.nSinMonto} sin monto</div>` : '');
     return `
       <div class="alq-cal-mes${m.esActual ? ' actual' : ''}" data-mes="${m.mes}">
         <div class="alq-cal-titulo">${_alqFmtMes(m.mes + '-01').split(' ')[0]} ${año.slice(2)}${m.esActual ? '<span class="alq-cal-hoy">Hoy</span>' : ''}</div>
         <div class="alq-cal-suave">${resumen}</div>
         ${total}
-        ${m.items.map(_alqItemCalendario).join('') || '<div class="alq-cal-suave">Sin vencimientos</div>'}
+        ${m.items.map(_alqItemCalendario).join('') || '<div class="alq-cal-suave" title="Sin vencimientos">—</div>'}
       </div>`;
   }).join('');
 
   el.innerHTML = `
-    <div class="card" style="padding:12px 14px;margin-bottom:16px">
+    <div class="card" style="padding:10px 8px;margin-bottom:16px">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
         <h4 style="margin:0;font-size:13px">Vencimientos de alquileres</h4>
         <div style="display:flex;gap:6px">
@@ -306,7 +306,7 @@ function _alqItemCalendario(x) {
     x.contrato.nombre,
     'Contraparte: ' + (parte ? parte.nombre : '—'),
     (x.contrato.sentido === 'cobra' ? 'Cobra: ' : 'Paga: ') + x.contrato.entidad,
-    'Cantidad: ' + x.cantidadTxt,
+    'Cantidad: ' + x.cantidadTxt + (x.monto == null ? ' est.' : ''),
     'Monto: ' + (x.monto != null ? fmtPesos(x.monto) + (x.exacto ? '' : ' (estimado)') : 'sin índice'),
     'Estado: ' + x.etiqueta,
   ].join('\n');

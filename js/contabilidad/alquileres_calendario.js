@@ -67,7 +67,7 @@ function construirCalendario({ contratos, cuotas, documentos, ajustes, indices, 
       const { monto, exacto } = montoCuotaCalendario({ contrato, cuota, indiceObj, ajustes: ajustesDe.get(cuota.id) });
       const { estado, etiqueta } = estadoCalendario({ contrato, cuota, documentos: docsDe.get(cuota.id), indiceObj, mesActual });
       const cantidadTxt = fmtCantidad(cuota.kg, contrato) + ' ' + unidadesContrato(contrato).cantidad;
-      const texto = monto == null ? cantidadTxt + ' est.' : fmtMontoCorto(monto) + (exacto ? '' : ' est.');
+      const texto = monto == null ? cantidadTxt : fmtMontoCorto(monto) + (exacto ? '' : ' est.');
       return { contrato, cuota, monto, exacto, estado, etiqueta, cantidadTxt, texto };
     }).sort((a, b) => (a.contrato.nombre || '').localeCompare(b.contrato.nombre || '', 'es'));
 
