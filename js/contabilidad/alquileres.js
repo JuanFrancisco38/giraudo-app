@@ -7,6 +7,8 @@ let _alqContratos = [];
 let _alqIndices   = [];
 let _alqPartes    = [];
 let _alqTabActiva = 'contratos';
+let _alqCalDatos  = null; // { cuotas, documentos, ajustes } del calendario
+let _alqCalDesde  = -1;   // primer mes mostrado, respecto del actual
 
 async function cargarAlquileres() {
   await Promise.all([_alqCargarContratos(), _alqCargarIndices(), _alqCargarPartes()]);
@@ -240,8 +242,84 @@ function _alqCambiarCampResumen(camp) {
   _alqRenderResumenCamp(el, contratos, cuotas, docs, camps, camp);
 }
 
+// ── Calendario de vencimientos ────────────────────────────────────────────────
+async function _alqCargarCalendario() {
+  const [cuotas, documentos, ajustes] = await Promise.all([
+    sbTodo('alquiler_cuotas', '?order=mes.asc'),
+    sbTodo('alquiler_documentos', '?select=cuota_id,tipo'),
+    sbTodo('alquiler_ajustes', '?select=cuota_id,tipo,monto'),
+  ]);
+  _alqCalDatos = cuotas && documentos && ajustes ? { cuotas, documentos, ajustes } : null;
+  _alqRenderCalendario(!_alqCalDatos);
+}
+
+function _alqRenderCalendario(fallo) {
+  const el = document.getElementById('alq-calendario');
+  if (!el) return;
+  if (!_alqCalDatos) {
+    el.innerHTML = fallo ? '<p style="color:var(--rojo);font-size:13px">No se pudieron cargar los vencimientos</p>' : '';
+    return;
+  }
+  const meses = construirCalendario({ ..._alqCalDatos, contratos: _alqContratos, indices: _alqIndices,
+    hoy: new Date(), desde: _alqCalDesde });
+  const scroll = el.querySelector('.alq-cal-scroll');
+  const x = scroll ? scroll.scrollLeft : 0;
+
+  const columnas = meses.map(m => {
+    const [año, mm] = m.mes.split('-');
+    const resumen = [m.nPagar ? m.nPagar + ' a pagar' : '', m.nCobrar ? m.nCobrar + (m.nCobrar > 1 ? ' cobros' : ' cobro') : '']
+      .filter(Boolean).join(' · ');
+    const total = (m.totalPagar != null ? `<div>Total a pagar: <strong>${fmtMontoCorto(m.totalPagar)}</strong></div>` : '')
+      + (m.nSinMonto ? `<div class="alq-cal-suave">+ ${m.nSinMonto} sin monto</div>` : '');
+    return `
+      <div class="alq-cal-mes${m.esActual ? ' actual' : ''}" data-mes="${m.mes}">
+        <div class="alq-cal-titulo">${_alqFmtMes(m.mes + '-01').split(' ')[0]} ${año.slice(2)}${m.esActual ? '<span class="alq-cal-hoy">Hoy</span>' : ''}</div>
+        <div class="alq-cal-suave">${resumen}</div>
+        ${total}
+        ${m.items.map(_alqItemCalendario).join('') || '<div class="alq-cal-suave">Sin vencimientos</div>'}
+      </div>`;
+  }).join('');
+
+  el.innerHTML = `
+    <div class="card" style="padding:12px 14px;margin-bottom:16px">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px">
+        <h4 style="margin:0;font-size:13px">Vencimientos de alquileres</h4>
+        <div style="display:flex;gap:6px">
+          <button class="btn-sm" onclick="alqCalMover(-1)" aria-label="Mes anterior">◀</button>
+          <button class="btn-sm" onclick="alqCalHoy()">Hoy</button>
+          <button class="btn-sm" onclick="alqCalMover(1)" aria-label="Mes siguiente">▶</button>
+        </div>
+      </div>
+      <div class="alq-cal-scroll"><div class="alq-cal-grilla">${columnas}</div></div>
+      <div class="alq-cal-leyenda">
+        <span class="falta">Falta algo (índice, factura)</span><span class="estimada">Estimada</span>
+        <span class="cobro">Cobro</span><span class="vencida">Vencida</span><span class="pagada">Pagada</span>
+      </div>
+    </div>`;
+  const nuevo = el.querySelector('.alq-cal-scroll');
+  if (nuevo) nuevo.scrollLeft = x;
+}
+
+function _alqItemCalendario(x) {
+  const parte = _alqPartes.find(p => p.id === x.contrato.parte_id);
+  const detalle = [
+    x.contrato.nombre,
+    'Contraparte: ' + (parte ? parte.nombre : '—'),
+    (x.contrato.sentido === 'cobra' ? 'Cobra: ' : 'Paga: ') + x.contrato.entidad,
+    'Cantidad: ' + x.cantidadTxt,
+    'Monto: ' + (x.monto != null ? fmtPesos(x.monto) + (x.exacto ? '' : ' (estimado)') : 'sin índice'),
+    'Estado: ' + x.etiqueta,
+  ].join('\n');
+  return `<button type="button" class="alq-cal-item ${x.estado}" title="${_esc(detalle)}" onclick="alqAbrirFicha('${_esc(x.cuota.id)}')">
+    <span class="alq-cal-nombre">${_esc(x.contrato.nombre)}</span><span>${x.texto}</span></button>`;
+}
+
+function alqCalMover(n) { _alqCalDesde += n; _alqRenderCalendario(); }
+function alqCalHoy()    { _alqCalDesde = -1; _alqRenderCalendario(); }
+
 // ── Contratos ─────────────────────────────────────────────────────────────────
 function _alqRenderContratos() {
+  _alqCargarCalendario();
   const cont = document.getElementById('alq-lista-contratos');
   if (!cont) return;
 
@@ -1016,6 +1094,7 @@ async function alqGuardarIndice(id) {
   alqCerrarModalIndice();
   await _alqCargarIndices();
   _alqRenderIndices();
+  _alqRenderCalendario();
 
   // Si hay ficha abierta cuyo mes_indice coincide, refrescar indiceObj
   if (_alqFicha && _alqFicha.cuota && _alqFicha.cuota.mes_indice === mes) {
@@ -1063,6 +1142,7 @@ function alqVolverDesFicha() {
     _alqRenderResumen();
   } else {
     document.getElementById('alq-panel-contratos').style.display = '';
+    _alqCargarCalendario();
   }
 }
 

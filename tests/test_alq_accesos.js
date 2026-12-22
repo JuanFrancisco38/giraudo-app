@@ -18,7 +18,7 @@ const tablas = {
   alquiler_documentos: [], alquiler_indices: [], alquiler_ajustes: [], partes: [],
 };
 const elementos = {};
-const el = id => elementos[id] || (elementos[id] = { id, innerHTML: '', style: {}, classList: { add() {}, remove() {} } });
+const el = id => elementos[id] || (elementos[id] = { id, innerHTML: '', style: {}, classList: { add() {}, remove() {} }, querySelector: () => null });
 const avisos = [];
 const ctx = vm.createContext({
   document: { getElementById: el, querySelector: () => null, querySelectorAll: () => [] },
@@ -27,9 +27,10 @@ const ctx = vm.createContext({
     return (tablas[tabla] || []).filter(r => filtros.every(([, k, v]) => String(r[k]) === v));
   },
   toast: msg => avisos.push(msg), showSection: () => {},
+  sbTodo: async tabla => tablas[tabla] || [],
   fmtNum: n => String(n), fmtFecha: f => f,
 });
-for (const f of ['alquileres_calc.js', 'alquileres.js'])
+for (const f of ['alquileres_calc.js', 'alquileres_calendario.js', 'alquileres.js'])
   vm.runInContext(fs.readFileSync(path.join(__dirname, '../js/contabilidad', f), 'utf8'), ctx);
 const run = codigo => vm.runInContext(codigo, ctx);
 const tick = () => new Promise(r => setTimeout(r, 10));

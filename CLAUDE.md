@@ -82,6 +82,10 @@ npm test             # corre test_margenes.js y test_alquileres.js
 - `sql/29_alquileres_soja.sql` — series de índice (novillo/soja), desglose de hectáreas en
   contratos y tabla `alquiler_ajustes`. Ya aplicada (las columnas responden en Supabase).
 
+## Alquileres
+- El calendario de vencimientos (pestaña Contratos) calcula en `js/contabilidad/alquileres_calendario.js`
+  (puro, sin DOM); el dibujo está en `_alqRenderCalendario` de `alquileres.js`. No guarda nada.
+
 ## Permisos de pantallas
 - Toda sección nueva se agrega a `SECCION_MODULO` en `js/auth.js`.
   Si no está en el mapa, queda visible solo para admin.
