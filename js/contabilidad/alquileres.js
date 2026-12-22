@@ -118,7 +118,7 @@ function _alqRenderResumenCamp(el, contratos, cuotas, docs, camps, campSel) {
         <td>${_alqFmtMes(q.mes)}</td>
         <td style="text-align:right">${q.total != null ? fmtPesos(q.neto != null ? q.neto : q.total) : '—'}</td>
         <td>${f.length ? `<span style="color:var(--rojo);font-size:12px">${_alqListaFaltantes(c, f)}</span>` : '<span style="color:var(--verde)">✓ OK</span>'}</td>
-        <td><button class="btn-sm" onclick="alqAbrirFicha('${_esc(c.id)}','${_esc(q.id)}');alqSwitchTab('ficha',null)">Abrir ficha</button></td>
+        <td><button class="btn-sm" onclick="alqAbrirFicha('${_esc(q.id)}')">Abrir ficha</button></td>
       </tr>`;
     }).join('');
     return `<div class="card" style="margin-bottom:16px">
@@ -2012,7 +2012,7 @@ async function alqAbrirFichaDesdeCuota(cuotaId) {
   if (!contrato) return;
   // Navegar a Alquileres y abrir ficha
   showSection('alquileres', document.querySelector('.nav-item[onclick*="alquileres"]'));
-  alqAbrirFicha(contrato.id, cuotaId);
+  await alqAbrirFicha(cuotaId);
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
