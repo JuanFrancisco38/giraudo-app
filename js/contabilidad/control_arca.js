@@ -369,20 +369,21 @@ let arcaPorCargar = []; // comprobantes del cuadro "Sin documento" abierto
 
 function arcaSinDocumento(indices) {
   const elegidos = indices.map(i => arcaCtl.res.faltan[i]).filter(Boolean);
-  arcaPorCargar = elegidos.filter(itemsSumanTotal);
-  const malos = elegidos.filter(c => !itemsSumanTotal(c));
+  arcaPorCargar = elegidos.filter(itemsSinDocumento);
+  const malos = elegidos.filter(c => !itemsSinDocumento(c));
   if (malos.length) {
     arcaCtl.revisar = new Set([...(arcaCtl.revisar || []), ...malos.map(claveArca)]);
     arcaMostrarResultado();
-    toast(`${malos.length === 1 ? '1 comprobante no suma' : malos.length + ' comprobantes no suman'} el total de ARCA. Usá Cargar para revisarlo`, 'var(--tierra)');
+    toast(`${malos.length === 1 ? '1 comprobante no cierra' : malos.length + ' comprobantes no cierran'} con el total de ARCA. Usá Cargar para revisarlo`, 'var(--tierra)');
   }
   if (!arcaPorCargar.length) return;
   const campos = document.getElementById('bol-campo').innerHTML;
   const lineas = arcaPorCargar.map((c, i) => {
     const rubro = rubroSugerido(c, arcaCtl.boletas);
     const pago = pagoPorDefecto(c);
+    const impuestos = impuestosNoDiscriminados(c);
     return `<div class="arca-sd">
-      <span class="quien"><strong>${_arcaTxt(c.denominacion)}</strong><br>${fmtFecha(c.fecha)} · ${numeroCbteArca(c)} · <strong>${_arcaPesos(c.total)}</strong></span>
+      <span class="quien"><strong>${_arcaTxt(c.denominacion)}</strong><br>${fmtFecha(c.fecha)} · ${numeroCbteArca(c)} · <strong>${_arcaPesos(c.total)}</strong>${impuestos ? `<br>Incluye ${_arcaPesos(impuestos)} de impuestos no discriminados` : ''}</span>
       <select class="sd-rubro" aria-label="Rubro" onchange="arcaSdRevisar()"><option value="">— Elegir rubro —</option>${rubroOptions(rubro)}</select>
       <select class="sd-pago" aria-label="Pago"><option${pago === 'Paga' ? ' selected' : ''}>Paga</option><option${pago === 'Impaga' ? ' selected' : ''}>Impaga</option></select>
       <select class="sd-campo" aria-label="Campo">${campos}</select></div>`;

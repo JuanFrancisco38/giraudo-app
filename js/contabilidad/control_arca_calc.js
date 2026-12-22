@@ -242,14 +242,25 @@ function rubroSugerido(c, boletas) {
 const ARCA_CODIGOS_TIQUE = new Set([81, 82, 83, 111, 112, 113, 114]);
 const pagoPorDefecto = c => (ARCA_CODIGOS_TIQUE.has(Number(c.tipoCod)) ? 'Paga' : 'Impaga');
 
-const itemsSumanTotal = c => Math.abs(itemsDesdeArca(c).reduce((a, it) => a + it.total, 0) - c.total) <= 0.05;
+// ARCA no informa los impuestos al combustible: en los tiques el total supera a neto + IVA.
+// Devuelve los ítems para cargar sin documento, o null si hay que revisar con "Cargar"
+const ARCA_MAX_NO_DISCRIMINADO = 0.3;
+const ARCA_NO_DISCRIMINADO = 'Impuestos no discriminados (ARCA)';
+function itemsSinDocumento(c) {
+  const items = itemsDesdeArca(c);
+  const dif = _arcaRedondo(c.total - items.reduce((a, it) => a + it.total, 0));
+  if (Math.abs(dif) <= 0.05) return items;
+  if (dif < 0 || dif > c.total * ARCA_MAX_NO_DISCRIMINADO) return null;
+  return [...items, { rubro: '', descripcion_a: ARCA_NO_DISCRIMINADO, subtotal: dif, pct_iva: 0, iva: 0, total: dif }];
+}
+const impuestosNoDiscriminados = c => itemsSinDocumento(c)?.find(it => it.descripcion_a === ARCA_NO_DISCRIMINADO)?.total || 0;
 
 // Cabecera e ítems de una factura cargada sin documento, con el formato del formulario
 function boletaSinDocumento(c, { firma, rubro, pago, campo }) {
   return {
     cab: { fecha: c.fecha, firma, proveedor: c.denominacion, cuit_proveedor: cuitConGuiones(c.cuit), numero_comprobante: numeroCbteArca(c),
       vencimiento: '', tipo_cambio: c.tipoCambio || 0, campania: '', pago, campo },
-    items: itemsDesdeArca(c).map(it => ({ ...it, rubro, descripcion_a: it.descripcion_a || `${c.tipoNombre} · cargado desde ARCA`,
+    items: (itemsSinDocumento(c) || []).map(it => ({ ...it, rubro, descripcion_a: it.descripcion_a || `${c.tipoNombre} · cargado desde ARCA`,
       cantidad: 0, unidad: '', costo_unitario: 0, moneda_costo: 'ARS', destino: '' })),
   };
 }
@@ -266,5 +277,5 @@ if (typeof module !== 'undefined') {
   module.exports = { arcaNumero, arcaFecha, parsearArca, firmaDeArca, periodoArca, normalizarNumeroCbte,
     agruparCargadas, arcaNombreParecido, claveArca, clasificarArca, itemsDesdeArca, numeroCbteArca, cuitConGuiones,
     arcaClavePeriodo, arcaMeses, arcaGrilla, arcaResumenControl, arcaCantidades,
-    rubroSugerido, pagoPorDefecto, itemsSumanTotal, boletaSinDocumento };
+    rubroSugerido, pagoPorDefecto, itemsSinDocumento, impuestosNoDiscriminados, boletaSinDocumento };
 }

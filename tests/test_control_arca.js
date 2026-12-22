@@ -169,7 +169,13 @@ ok('una fila por alícuota con neto, IVA y total', filas.length === 2 && filas[0
 ok('datos de ARCA y marcas', filas[0].concepto === 'Tique Factura A · cargado desde ARCA' && filas[0].categoria === 'Fletes' && filas[0].archivo_url === null
   && o.numero_comprobante === '0030-00038454' && o.cuit_proveedor === '30-53344030-0' && o.sin_documento === true && o.origen === 'arca' && o.pago === 'Paga' && o.vencimiento === '');
 ok('tipo C: un solo ítem por el total', A.boletaSinDocumento({ ...tique, tipoCod: '11' }, {}).items.length === 1);
-ok('ítems que no suman el total: rechazado', A.itemsSumanTotal(tique) && !A.itemsSumanTotal({ ...tique, total: 342.06 }));
+const coop = { ...tique, alicuotas: [{ pct: 21, neto: 54802.48, iva: 11508.52 }], total: 75000.05 };
+const sd = A.boletaSinDocumento(coop, { firma: 'Giraudo SH', rubro: 'Combustibles y Lubricantes' }).items;
+ok('tique de combustible: ítem por la diferencia, mismo rubro y total de ARCA', sd.length === 2 && sd[1].total === 8689.05 && sd[1].subtotal === 8689.05 && sd[1].iva === 0 && sd[1].pct_iva === 0
+  && sd[1].descripcion_a === 'Impuestos no discriminados (ARCA)' && sd[1].rubro === sd[0].rubro && Math.abs(sd[0].total + sd[1].total - 75000.05) < 0.001 && A.impuestosNoDiscriminados(coop) === 8689.05, sd);
+ok('diferencia mayor al 30%: rechazado', A.itemsSinDocumento({ ...coop, total: 95000 }) === null);
+ok('total menor que la suma: rechazado', A.itemsSinDocumento({ ...coop, total: 66000 }) === null);
+ok('si ya sumaba, sin ítem extra', A.itemsSinDocumento(tique).length === 2 && A.impuestosNoDiscriminados(tique) === 0);
 const nuevas = JSON.parse(D.obsConDocumento(filas[0].observaciones, '2026-12-22'));
 ok('al adjuntar preserva el resto', JSON.stringify(nuevas) === JSON.stringify({ ...o, sin_documento: false, documento_agregado_el: '2026-12-22' }));
 ok('agruparCargadas marca la que no tiene documento', A.agruparCargadas(filas.map((f, k) => ({ id: 'f' + k, ...f })), 'Giraudo SH')[0].sinDocId === 'f1');
