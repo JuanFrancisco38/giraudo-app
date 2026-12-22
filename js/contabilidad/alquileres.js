@@ -1134,6 +1134,7 @@ function _alqRenderFicha() {
         <div style="font-size:18px;font-weight:700">U$D ${fmtNum(cuota.neto / cuota.dolar, 0)}</div>
       </div>` : ''}
     </div>
+    ${_alqLineaSaldo()}
   </div>`;
 
   html += _alqBloqueAjustes();
@@ -1148,6 +1149,14 @@ function _alqRenderFicha() {
   html += '</div>';
 
   document.getElementById('alq-panel-ficha').innerHTML = html;
+}
+
+function _alqLineaSaldo() {
+  const { contrato, cuota, docs } = _alqFicha;
+  if (cuota.neto == null) return '';
+  const pagado = pagadoCuota(docs);
+  const verbo = contrato.sentido === 'cobra' ? 'Cobrado' : 'Pagado';
+  return `<div style="margin-top:10px;font-size:13px">${verbo} <strong>${fmtPesos(pagado)}</strong> de ${fmtPesos(cuota.neto)} · Saldo <strong>${fmtPesos(saldoCuota(cuota.neto, pagado))}</strong></div>`;
 }
 
 // Devuelve la lista de ítems del checklist según contrato
@@ -2279,7 +2288,7 @@ async function alqGenerarLiquidacion(tipoLiq) {
     const parte = _alqPartes.find(p => p.id === contrato.parte_id);
     const datos = { tipoLiq, contrato, cuota: cuotaFinal, parte, indiceObj,
       docFactura, docRetencion, cuotasCampania, fechaHoy,
-      capturaDataUrl, capturaW, capturaH, capturaPdf };
+      capturaDataUrl, capturaW, capturaH, capturaPdf, ajustes: _alqFicha.ajustes };
 
     // Cargar jsPDF (siempre)
     await _alqCargarLib(_JSPDF_URL);
@@ -2289,7 +2298,8 @@ async function alqGenerarLiquidacion(tipoLiq) {
     // Generar PDF
     const { jsPDF } = window.jspdf;
     const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
-    _alqArmarCuerpo(doc, datos);
+    if (unidadesContrato(contrato).producto === 'soja') _alqArmarCuerpoSoja(doc, datos);
+    else _alqArmarCuerpo(doc, datos);
     const cuerpoAB = doc.output('arraybuffer');
 
     let blobFinal;
@@ -2495,6 +2505,85 @@ function _alqPdfFilasDetalle(contrato, cuota, tipoLiq, docFactura, docRetencion)
     }
   }
   return rows;
+}
+
+// ── PDF: cuerpo para contratos de soja (contenido en bloquesLiquidacionSoja) ──
+function _alqArmarCuerpoSoja(doc, datos) {
+  const { tipoLiq, contrato, cuota, indiceObj, fechaHoy, capturaDataUrl, capturaW, capturaH, capturaPdf } = datos;
+  const M = _PDF_M, CW = _PDF_CW;
+  let y = M;
+  const asegurar = alto => {
+    if (y + alto <= 297 - M - 8) return;
+    _alqPdfFoot(doc, tipoLiq, contrato);
+    doc.addPage();
+    y = M;
+  };
+  const fuente = (estilo, tam, color) => {
+    doc.setFont('Helvetica', estilo); doc.setFontSize(tam); doc.setTextColor(color);
+  };
+
+  const BH = 20;
+  doc.setFillColor(_PDF_BORDO); doc.rect(M, y, CW, BH, 'F');
+  fuente('bold', 14, _PDF_BLANCO); doc.text('GRUPO GIRAUDO', M + 5, y + 8);
+  fuente('normal', 8, _PDF_BLANCO); doc.text('Pozo del Molle, Córdoba', M + 5, y + 14);
+  fuente('bold', 11, _PDF_BLANCO); doc.text('LIQUIDACIÓN DE ALQUILER', M + CW - 5, y + 8, { align: 'right' });
+  fuente('normal', 8, _PDF_BLANCO);
+  doc.text(_alqPdfFmtFechaLarga(fechaHoy) + ' · ' + (tipoLiq === 'final' ? 'FINAL' : 'PREVIA'), M + CW - 5, y + 14, { align: 'right' });
+  y += BH + 6;
+
+  for (const bloque of bloquesLiquidacionSoja(datos)) {
+    asegurar(20);
+    fuente('bold', 10, _PDF_BORDO); doc.text(bloque.titulo, M, y); y += 2;
+    bloque.filas.forEach(([concepto, valor], i) => {
+      fuente('normal', 8, _PDF_TEXTO);
+      // Sin valor, el texto usa todo el ancho; con valor largo (partes), dos columnas parejas.
+      const largo = valor.length > 30;
+      const izq = doc.splitTextToSize(concepto, !valor ? CW - 6 : (largo ? 45 : CW * 0.66));
+      const der = valor ? doc.splitTextToSize(valor, largo ? CW - 54 : CW * 0.3) : [];
+      const alto = Math.max(izq.length, der.length) * 3.6 + 2;
+      asegurar(alto);
+      doc.setFillColor(i % 2 === 0 ? _PDF_GRIS : _PDF_BLANCO); doc.rect(M, y, CW, alto, 'F');
+      doc.text(izq, M + 3, y + 3.9);
+      if (der.length) doc.text(der, M + CW - 3, y + 3.9, { align: 'right' });
+      y += alto;
+    });
+    y += 6;
+  }
+
+  const esPaga = contrato.sentido !== 'cobra';
+  asegurar(22);
+  y -= 3;
+  doc.setFillColor(_PDF_BORDO); doc.rect(M, y, CW, 10, 'F');
+  fuente('bold', 11, _PDF_BLANCO);
+  doc.text('NETO A ' + (esPaga ? 'PAGAR' : 'COBRAR'), M + 5, y + 7);
+  doc.text(fmtPesos(cuota.neto), M + CW - 5, y + 7, { align: 'right' });
+  y += 14;
+  fuente('normal', 8, _PDF_SUAVE);
+  const letras = doc.splitTextToSize('Son pesos ' + importeEnLetras(cuota.neto || 0) + '.'
+    + (tipoLiq === 'final' && cuota.retencion ? ' Se adjunta el certificado de retención.' : ''), CW);
+  doc.text(letras, M, y); y += letras.length * 4 + 4;
+
+  // Captura de la cotización
+  let imgW = 0, imgH = 0;
+  if (capturaDataUrl && capturaW > 0 && capturaH > 0) {
+    const sc = Math.min(CW / capturaW, 45 / capturaH);
+    imgW = capturaW * sc; imgH = capturaH * sc;
+  }
+  asegurar(imgH ? imgH + 16 : 26);
+  fuente('bold', 10, _PDF_BORDO); doc.text('Respaldo de la cotización', M, y); y += 4;
+  if (imgH) {
+    try { doc.addImage(capturaDataUrl, M + (CW - imgW) / 2, y, imgW, imgH); }
+    catch (e) { fuente('normal', 8, 'red'); doc.text('No se pudo incrustar la imagen', M, y + 5); }
+    y += imgH + 4;
+  } else {
+    fuente('normal', 8, capturaPdf ? _PDF_SUAVE : 'red');
+    doc.text(capturaPdf ? 'Ver captura adjunta (página siguiente)' : 'Captura del índice no cargada', M, y + 3);
+    y += 8;
+    if (!capturaPdf) toast('Liquidación generada sin captura del índice');
+  }
+  if (indiceObj && indiceObj.fuente) { fuente('normal', 7, _PDF_SUAVE); doc.text('Fuente: ' + indiceObj.fuente, M, y + 2); }
+
+  _alqPdfFoot(doc, tipoLiq, contrato);
 }
 
 // ── PDF: cuerpo principal ──────────────────────────────────────────────────────

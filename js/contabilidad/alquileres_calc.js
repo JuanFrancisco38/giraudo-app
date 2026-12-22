@@ -25,7 +25,7 @@ function _parseMes(str) {
 function sumarMeses(mesStr, n) {
   const { año, mes } = _parseMes(mesStr);
   const total = mes - 1 + n;
-  const mesR = (total % 12) + 1;
+  const mesR = ((total % 12) + 12) % 12 + 1; // total puede ser negativo (enero − 1)
   const añoR = año + Math.floor(total / 12);
   return _mesStr(añoR, mesR);
 }
@@ -358,6 +358,96 @@ function armarBoletaDeAlquiler(contrato, cuota, parte, datosFactura, archivo_url
   }
 }
 
+// ── Pagos parciales ───────────────────────────────────────────────────────────
+function pagadoCuota(docs) {
+  return Math.round((docs || []).filter(d => d.tipo === 'comprobante')
+    .reduce((s, d) => s + (Number(d.monto) || 0), 0) * 100) / 100;
+}
+
+function saldoCuota(neto, pagado) {
+  const s = Math.round((neto - pagado) * 100) / 100;
+  return s <= ALQ_TOLERANCIA_PAGO ? 0 : s;
+}
+
+// ── Liquidación de soja: contenido ────────────────────────────────────────────
+// Devuelve los bloques del PDF en orden: [{ titulo, filas: [[concepto, valor]] }]. Sin DOM.
+function bloquesLiquidacionSoja({ tipoLiq, contrato, cuota, parte, indiceObj, ajustes, docFactura, docRetencion }) {
+  const num = n => (Number(n) || 0).toLocaleString('es-AR', { maximumFractionDigits: 4 });
+  const precio = n => (Number(n) || 0).toLocaleString('es-AR', { minimumFractionDigits: 2, maximumFractionDigits: 4 });
+  const fecha = f => f ? f.slice(8, 10) + '/' + f.slice(5, 7) + '/' + f.slice(0, 4) : '';
+  const mes = m => { const t = mesLargo(m); return t.charAt(0).toUpperCase() + t.slice(1); };
+  const cuitDe = e => e === 'Francisco J. Giraudo' ? CUIT_FJG : (e === 'Giraudo SH' ? CUIT_GIRAUDO_SH : null);
+  const persona = (nombre, cuit) => nombre + (cuit ? ' · CUIT ' + cuit : '');
+  const paga = contrato.sentido !== 'cobra';
+  const propia = persona(contrato.entidad, cuitDe(contrato.entidad));
+  const otra = persona(parte ? parte.nombre : '-', parte && parte.cuit);
+  const meses = contrato.meses_entre_cuotas || 1;
+  const bloques = [];
+
+  const partes = [['Quien paga', paga ? propia : otra], ['Quien cobra', paga ? otra : propia],
+    ['Contrato', contrato.nombre]];
+  if (contrato.campo || contrato.lotes)
+    partes.push(['Campo', (contrato.campo || '-') + (contrato.lotes ? ' · Lotes ' + contrato.lotes : '')]);
+  if (contrato.fecha_inicio || contrato.fecha_fin)
+    partes.push(['Vigencia', (fecha(contrato.fecha_inicio) || '-') + ' al ' + (fecha(contrato.fecha_fin) || '-')]);
+  partes.push(['Cuota', 'N° ' + cuota.numero + ' de ' + contrato.cantidad_cuotas]);
+  partes.push(['Período que cubre', meses > 1 ? mes(cuota.mes) + ' – ' + mes(sumarMeses(cuota.mes, meses - 1)) : mes(cuota.mes)]);
+  bloques.push({ titulo: 'Partes', filas: partes });
+
+  const ha = hectareasPagables(contrato);
+  if (Number(contrato.has_totales) > 0) {
+    const monte = Number(contrato.has_monte) || 0, canal = Number(contrato.has_canal_bajo) || 0;
+    const sup = [
+      ['Hectáreas totales del campo', num(contrato.has_totales) + ' ha'],
+      ['menos Monte', '– ' + num(monte) + ' ha'],
+      ['menos Canal / Bajo', '– ' + num(canal) + ' ha'],
+      ['Hectáreas efectivas', num(contrato.has_totales - monte - canal) + ' ha'],
+    ];
+    if (contrato.fraccion_den > 0)
+      sup.push(['Parte que le corresponde', contrato.fraccion_num + '/' + contrato.fraccion_den]);
+    sup.push(['Hectáreas a pagar', num(ha) + ' ha']);
+    bloques.push({ titulo: 'Superficie', filas: sup });
+  }
+
+  const anual = contrato.base === 'anual';
+  const alq = [['Alquiler acordado', num(contrato.kg_por_ha) + ' qq de soja por hectárea por ' + (anual ? 'año' : 'mes')]];
+  if (anual) {
+    alq.push(['Quintales anuales (' + num(ha) + ' ha × ' + num(contrato.kg_por_ha) + ' qq)', num(ha * contrato.kg_por_ha) + ' qq']);
+    alq.push(['Quintales de esta cuota (÷ ' + num(12 / meses) + ')', num(cuota.kg) + ' qq']);
+  } else {
+    alq.push(['Quintales de esta cuota (' + num(ha) + ' ha × ' + num(contrato.kg_por_ha) + ' qq' + (meses > 1 ? ' × ' + meses + ' meses' : '') + ')', num(cuota.kg) + ' qq']);
+  }
+  bloques.push({ titulo: 'Alquiler', filas: alq });
+
+  const semana = contrato.serie_indice === 'soja_semana';
+  const rango = indiceObj && indiceObj.periodo_desde
+    ? ' del ' + fecha(indiceObj.periodo_desde) + ' al ' + fecha(indiceObj.periodo_hasta)
+    : ' de ' + mesLargo(cuota.mes_indice);
+  // Manda el índice congelado en la cuota; el $/tn de la captura solo si coincide con él.
+  const porTn = indiceObj && indiceObj.valor_origen && precioQqDesdeTn(indiceObj.valor_origen) === Number(cuota.indice)
+    ? Number(indiceObj.valor_origen) : Math.round(cuota.indice * 1000) / 100;
+  bloques.push({ titulo: 'Cotización', filas: [
+    ['Soja – Rosario · Pizarra Granar · promedio de ' + (semana ? 'la semana hábil' : 'los días hábiles') + rango + (semana ? '' : ' (mes completo)'), ''],
+    ['Precio por tonelada', '$ ' + precio(porTn)],
+    ['Precio por quintal (÷ 10)', '$ ' + precio(cuota.indice)],
+  ] });
+
+  const liq = [['Total de la cuota (' + num(cuota.kg) + ' qq × $ ' + precio(cuota.indice) + ')', fmtPesos(cuota.total)]];
+  const conFecha = a => a.concepto + (a.fecha ? ' (' + fecha(a.fecha) + ')' : '');
+  (ajustes || []).filter(a => a.tipo !== 'ajuste_favor').forEach(a => liq.push(['Descuento: ' + conFecha(a), '– ' + fmtPesos(a.monto)]));
+  (ajustes || []).filter(a => a.tipo === 'ajuste_favor').forEach(a => liq.push(['Ajuste a favor: ' + conFecha(a), '+ ' + fmtPesos(a.monto)]));
+  if (tipoLiq === 'final' && docFactura) {
+    liq.push(['Factura' + (docFactura.numero ? ' ' + docFactura.numero : '') + (docFactura.fecha ? ' del ' + fecha(docFactura.fecha) : ''),
+      docFactura.monto != null ? fmtPesos(docFactura.monto) : '-']);
+  }
+  if (cuota.retencion) {
+    const cert = docRetencion && docRetencion.numero ? ' – Certificado ' + docRetencion.numero : '';
+    liq.push(['Retención Impuesto a las Ganancias' + cert, '– ' + fmtPesos(cuota.retencion)]);
+  }
+  bloques.push({ titulo: 'Liquidación', filas: liq });
+  return bloques;
+}
+
 // ── resumenCampania ────────────────────────────────────────────────────────────
 // Pure: contratos[], cuotas[], docs[] (todos), campStr '2026/27'
 // Devuelve { pagado, porPagar, porCobrar, retenciones, cuotasFaltantes[] }
@@ -379,7 +469,7 @@ function resumenCampania(contratos, cuotas, docs, campStr) {
       if (estado === 'Pagada') {
         pagado += cuota.neto ?? cuota.total ?? 0;
       } else if (cuota.total != null) {
-        porPagar += cuota.neto != null ? cuota.neto : cuota.total;
+        porPagar += saldoCuota(cuota.neto != null ? cuota.neto : cuota.total, pagadoCuota(docsCuota));
       }
       retenciones += cuota.retencion || 0;
     } else {
@@ -401,5 +491,5 @@ if (typeof module !== 'undefined') {
     generarCuotas, sumarMeses, fmtPesos, CUIT_GIRAUDO_SH, CUIT_FJG, estadoCuota, faltantes,
     importeEnLetras, ultimoDiaMes, mesLargo, armarBoletaDeAlquiler, resumenCampania,
     ALQ_TOLERANCIA_PAGO, unidadesContrato, indiceDe, precioQqDesdeTn, avisoRangoSoja,
-    hectareasPagables, sumaAjustes, fmtCantidad };
+    hectareasPagables, sumaAjustes, fmtCantidad, pagadoCuota, saldoCuota, bloquesLiquidacionSoja };
 }

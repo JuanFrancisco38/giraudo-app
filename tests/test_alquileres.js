@@ -307,5 +307,35 @@ console.log('\n── márgenes: la soja no contamina la estimación de novillo 
   assert('contrato soja toma soja', vm.runInContext('mgUltimoIndice', ctx)(idx, { serie_indice: 'soja_mes' }), 55178);
 }
 
+console.log('\n── soja: pagado/saldo y contenido de la liquidación ──');
+{
+  const A = require('../js/contabilidad/alquileres_calc.js');
+  const docs = [{ tipo: 'comprobante', monto: 1000 }, { tipo: 'factura', monto: 9 }, { tipo: 'comprobante', monto: 500 }];
+  assert('pagado = comprobantes', A.pagadoCuota(docs), 1500);
+  assert('saldo parcial', A.saldoCuota(2000, 1500), 500);
+  assert('saldo dentro de tolerancia = 0', A.saldoCuota(1505, 1500), 0);
+  const r = resumenCampania([{ id: 'c', sentido: 'paga' }],
+    [{ id: 'q', contrato_id: 'c', mes: '2026-12-01', total: 2000, neto: 2000 }],
+    docs.map(d => ({ ...d, cuota_id: 'q' })), '2026/27');
+  assert('resumen por pagar = saldo', r.porPagar, 500);
+
+  const contrato = { nombre: 'JIG 2', sentido: 'paga', entidad: 'Giraudo SH', serie_indice: 'soja_mes', campo: 'Doña Vica',
+    has_totales: 535, has_monte: 23.5, has_canal_bajo: 19, fraccion_num: 1, fraccion_den: 10, kg_por_ha: 10,
+    base: 'anual', meses_entre_cuotas: 3, cantidad_cuotas: 7, fecha_inicio: '2025-09-01', fecha_fin: '2028-08-30' };
+  const bl = A.bloquesLiquidacionSoja({ tipoLiq: 'previa', contrato,
+    cuota: { numero: 1, mes: '2026-12-01', mes_indice: '2026-11-01', kg: 123.125, indice: 55178.889, total: 6793900.71, neto: 6693900.71 },
+    parte: { nombre: 'José Ignacio Giraudo', cuit: '20-13489012-7' },
+    indiceObj: { periodo_desde: '2026-11-01', periodo_hasta: '2026-11-30', valor_origen: 551788.89 },
+    ajustes: [{ tipo: 'descuento', concepto: 'Impuesto inmobiliario rural', monto: 100000, fecha: '2026-12-10' }] });
+  assert('orden de bloques', bl.map(b => b.titulo), ['Partes', 'Superficie', 'Alquiler', 'Cotización', 'Liquidación']);
+  const t = JSON.stringify(bl);
+  for (const x of ['CUIT 30-71599118-3', 'CUIT 20-13489012-7', 'Diciembre 2026 – Febrero 2027', '49,25 ha', '1/10', '123,125 qq',
+    'del 01/11/2026 al 30/11/2026 (mes completo)', '$ 551.788,89', '$ 55.178,889', '6.793.900,71', 'Impuesto inmobiliario rural (10/12/2026)', '100.000,00'])
+    assert('contiene ' + x, t.includes(x), true);
+}
+
+console.log('\n── enero con índice del mes anterior ──');
+assert('ene 2027 (anterior) → dic 2026', mesIndice('2027-01-01', 'anterior'), '2026-12-01');
+
 console.log(`\n${passed} pasados · ${failed} fallidos`);
 if (failed) process.exit(1);

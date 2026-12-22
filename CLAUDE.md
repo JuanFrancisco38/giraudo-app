@@ -79,6 +79,9 @@ npm test             # corre test_margenes.js y test_alquileres.js
   actual ya lo hace con `add column if not exists`, así que sólo hace falta este archivo
   en instalaciones que corrieron la versión vieja.
 
+- `sql/29_alquileres_soja.sql` — series de índice (novillo/soja), desglose de hectáreas en
+  contratos y tabla `alquiler_ajustes`. Ya aplicada (las columnas responden en Supabase).
+
 ## Permisos de pantallas
 - Toda sección nueva se agrega a `SECCION_MODULO` en `js/auth.js`.
   Si no está en el mapa, queda visible solo para admin.
