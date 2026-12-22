@@ -27,5 +27,18 @@ caso('Cantidad con Exento', { campoEditado: 'cantidad', cantidad: '3', costo: '1
 caso('USD con dólar', { campoEditado: 'moneda', cantidad: '10', costo: '8.5', moneda: 'USD', tc: '1000' }, 85000, 17850, 102850, true);
 caso('USD sin dólar no toca nada', { campoEditado: 'moneda', cantidad: '10', costo: '8.5', moneda: 'USD', tc: '0', total: '7' }, '', '', '7', false);
 
+// Carga y después cambia el % IVA
+function cambiarPct(primero) {
+  const a = calcularItem({ ...base, ...primero });
+  return calcularItem({ ...base, ...primero, ...a, campoEditado: 'pct', pct: '10.5' });
+}
+let r = cambiarPct({ campoEditado: 'total', total: '1000' });
+ok('Total 1000 y luego 10,5%: el total queda fijo', r.total === '1000' && r.subtotal === 904.98 && r.iva === 95.02, r);
+r = cambiarPct({ campoEditado: 'subtotal', subtotal: '1000' });
+ok('subtotal 1000 y luego 10,5%: el subtotal queda fijo', r.subtotal === '1000' && r.iva === 105 && r.total === 1105, r);
+r = cambiarPct({ campoEditado: 'cantidad', cantidad: '10', costo: '100', ultimoMonto: 'total' });
+ok('cantidad × costo después del total: manda el subtotal', r.subtotal === 1000 && r.total === 1105, r);
+ok('cantidad sin costo no cambia el último monto', calcularItem({ ...base, campoEditado: 'cantidad', cantidad: '3', total: '1000', ultimoMonto: 'total' }).ultimoMonto === 'total');
+
 console.log(`\n${pass} pasados · ${fail} fallidos`);
 if (fail > 0) process.exit(1);
