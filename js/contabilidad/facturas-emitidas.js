@@ -30,34 +30,26 @@ function agregarItemFemit(d = {}) {
     <div class="form-grid">
       <div class="form-group"><label>Concepto</label><select class="fi-rubro">${conceptoOptionsFemit(d.concepto)}</select></div>
       <div class="form-group full"><label>Descripción A — Detalle del producto</label><input type="text" class="fi-desc" value="${(d.descripcion_a||'').replace(/"/g,'&quot;')}" placeholder="Ej: Soja zafra 24/25"></div>
-      <div class="form-group"><label>Descripción B — Cantidad</label><input type="number" step="any" class="fi-cant" value="${d.cantidad||''}" placeholder="Ej: 100000"></div>
+      <div class="form-group"><label>Descripción B — Cantidad</label><input type="number" step="any" class="fi-cant" oninput="calcIvaItemFe(this)" value="${d.cantidad||''}" placeholder="Ej: 100000"></div>
       <div class="form-group"><label>Unidad</label><select class="fi-unidad">${unidades.map(u => `<option value="${u}"${u===(d.unidad||'')?' selected':''}>${u||'—'}</option>`).join('')}</select></div>
-      <div class="form-group"><label>Descripción C — Precio unitario</label><input type="number" step="any" class="fi-costou" value="${d.costo_unitario||''}" placeholder="Ej: 350000"></div>
-      <div class="form-group"><label>Moneda precio unit.</label><select class="fi-mcu"><option value="ARS"${(d.moneda_costo||'ARS')==='ARS'?' selected':''}>Pesos ($)</option><option value="USD"${d.moneda_costo==='USD'?' selected':''}>Dólares (U$D)</option></select></div>
+      <div class="form-group"><label>Descripción C — Precio unitario (sin IVA)</label><input type="number" step="any" class="fi-costou" oninput="calcIvaItemFe(this)" value="${d.costo_unitario||''}" placeholder="Ej: 350000"></div>
+      <div class="form-group"><label>Moneda precio unit.</label><select class="fi-mcu" onchange="calcIvaItemFe(this)"><option value="ARS"${(d.moneda_costo||'ARS')==='ARS'?' selected':''}>Pesos ($)</option><option value="USD"${d.moneda_costo==='USD'?' selected':''}>Dólares (U$D)</option></select></div>
       <div class="form-group full"><label>Descripción D — Destino / detalle</label><input type="text" class="fi-destino" value="${(d.destino||'').replace(/"/g,'&quot;')}" placeholder="Lo completás vos"></div>
-      <div class="form-group"><label>Subtotal (en pesos)</label><input type="number" step="any" class="fi-sub" value="${d.subtotal||''}" oninput="calcIvaItemFe(this)"></div>
+      <div class="form-group"><label>Subtotal (en pesos)</label><input type="number" step="any" class="fi-sub" oninput="calcIvaItemFe(this)" value="${d.subtotal||''}"></div>
       <div class="form-group"><label>% IVA</label><select class="fi-pctiva" onchange="calcIvaItemFe(this)">
         <option value="21"${Number(d.pct_iva)===21||d.pct_iva==null?' selected':''}>21%</option>
         <option value="10.5"${Number(d.pct_iva)===10.5?' selected':''}>10,5%</option>
         <option value="0"${Number(d.pct_iva)===0?' selected':''}>Exento</option>
       </select></div>
-      <div class="form-group"><label>IVA</label><input type="number" step="any" class="fi-iva" value="${d.iva||''}"></div>
-      <div class="form-group"><label>Total</label><input type="number" step="any" class="fi-total" value="${d.total||''}" style="font-weight:600"></div>
+      <div class="form-group"><label>IVA</label><input type="number" step="any" class="fi-iva" oninput="calcIvaItemFe(this)" value="${d.iva||''}"></div>
+      <div class="form-group"><label>Total</label><input type="number" step="any" class="fi-total" oninput="calcIvaItemFe(this)" value="${d.total||''}" style="font-weight:600"></div>
+      ${NOTA_CALC_ITEM}
     </div>`;
   cont.appendChild(div);
   return div;
 }
 
-function calcIvaItemFe(el) {
-  const item = el.closest('.fe-item');
-  const sub = parseFloat(item.querySelector('.fi-sub').value) || 0;
-  const pct = parseFloat(item.querySelector('.fi-pctiva').value) || 0;
-  if (sub) {
-    const iva = Math.round(sub * pct / 100 * 100) / 100;
-    item.querySelector('.fi-iva').value = iva;
-    item.querySelector('.fi-total').value = Math.round((sub + iva) * 100) / 100;
-  }
-}
+function calcIvaItemFe(el) { aplicarCalculoItem(el, 'fi', 'fe-tc'); }
 
 function leerItemsFemit() {
   return [...document.querySelectorAll('#fe-items .fe-item')].map(item => ({

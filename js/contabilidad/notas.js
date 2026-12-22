@@ -33,29 +33,21 @@ function agregarItemNota(tipo, d = {}) {
     <div class="form-grid">
       <div class="form-group full"><label>Descripción / Motivo</label><input type="text" class="ni-desc" value="${(d.descripcion||'').replace(/"/g,'&quot;')}" placeholder="Ej: Descuento por flete no realizado"></div>
       <div class="form-group"><label>Moneda</label><select class="ni-moneda"><option value="ARS"${(d.moneda||'ARS')==='ARS'?' selected':''}>Pesos ($)</option><option value="USD"${d.moneda==='USD'?' selected':''}>Dólares (U$D)</option></select></div>
-      <div class="form-group"><label>Subtotal</label><input type="number" step="any" class="ni-sub" value="${d.subtotal||''}" oninput="calcIvaItemNota(this)"></div>
+      <div class="form-group"><label>Subtotal</label><input type="number" step="any" class="ni-sub" oninput="calcIvaItemNota(this)" value="${d.subtotal||''}"></div>
       <div class="form-group"><label>% IVA</label><select class="ni-pctiva" onchange="calcIvaItemNota(this)">
         <option value="21"${Number(d.pct_iva)===21||d.pct_iva==null?' selected':''}>21%</option>
         <option value="10.5"${Number(d.pct_iva)===10.5?' selected':''}>10,5%</option>
         <option value="0"${Number(d.pct_iva)===0?' selected':''}>Exento</option>
       </select></div>
-      <div class="form-group"><label>IVA</label><input type="number" step="any" class="ni-iva" value="${d.iva||''}"></div>
-      <div class="form-group"><label>Total</label><input type="number" step="any" class="ni-total" value="${d.total||''}" style="font-weight:600"></div>
+      <div class="form-group"><label>IVA</label><input type="number" step="any" class="ni-iva" oninput="calcIvaItemNota(this)" value="${d.iva||''}"></div>
+      <div class="form-group"><label>Total</label><input type="number" step="any" class="ni-total" oninput="calcIvaItemNota(this)" value="${d.total||''}" style="font-weight:600"></div>
+      ${NOTA_CALC_ITEM}
     </div>`;
   cont.appendChild(div);
   return div;
 }
 
-function calcIvaItemNota(el) {
-  const item = el.closest('.nota-item');
-  const sub = parseFloat(item.querySelector('.ni-sub').value) || 0;
-  const pct = parseFloat(item.querySelector('.ni-pctiva').value) || 0;
-  if (sub) {
-    const iva = Math.round(sub * pct / 100 * 100) / 100;
-    item.querySelector('.ni-iva').value = iva;
-    item.querySelector('.ni-total').value = Math.round((sub + iva) * 100) / 100;
-  }
-}
+function calcIvaItemNota(el) { aplicarCalculoItem(el, 'ni'); }
 
 function leerItemsNota(tipo) {
   const cfg = NOTA_CFG[tipo];

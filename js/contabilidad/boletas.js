@@ -39,12 +39,12 @@ function agregarItemBoleta(d = {}) {
     <div class="form-grid">
       <div class="form-group"><label>Rubro</label><select class="bi-rubro">${d.rubro === '' ? '<option value="" selected>— Elegir rubro —</option>' : ''}${rubroOptions(d.rubro)}</select></div>
       <div class="form-group full"><label>Descripción A — Concepto / producto (con concentración)</label><input type="text" class="bi-desc" value="${(d.descripcion_a||'').replace(/"/g,'&quot;')}" placeholder="Ej: Glifosato 75%"></div>
-      <div class="form-group"><label>Descripción B — Cantidad</label><input type="number" step="any" class="bi-cant" value="${d.cantidad||''}" placeholder="Ej: 200"></div>
+      <div class="form-group"><label>Descripción B — Cantidad</label><input type="number" step="any" class="bi-cant" oninput="calcIvaItem(this)" value="${d.cantidad||''}" placeholder="Ej: 200"></div>
       <div class="form-group"><label>Unidad</label><select class="bi-unidad">${unidades.map(u => `<option value="${u}"${u===(d.unidad||'')?' selected':''}>${u||'—'}</option>`).join('')}</select></div>
-      <div class="form-group"><label>Descripción C — Costo unitario</label><input type="number" step="any" class="bi-costou" value="${d.costo_unitario||''}" placeholder="Ej: 8.50"></div>
-      <div class="form-group"><label>Moneda costo unit.</label><select class="bi-mcu"><option value="ARS"${(d.moneda_costo||'ARS')==='ARS'?' selected':''}>Pesos ($)</option><option value="USD"${d.moneda_costo==='USD'?' selected':''}>Dólares (U$D)</option></select></div>
+      <div class="form-group"><label>Descripción C — Costo unitario (sin IVA)</label><input type="number" step="any" class="bi-costou" oninput="calcIvaItem(this)" value="${d.costo_unitario||''}" placeholder="Ej: 8.50"></div>
+      <div class="form-group"><label>Moneda costo unit.</label><select class="bi-mcu" onchange="calcIvaItem(this)"><option value="ARS"${(d.moneda_costo||'ARS')==='ARS'?' selected':''}>Pesos ($)</option><option value="USD"${d.moneda_costo==='USD'?' selected':''}>Dólares (U$D)</option></select></div>
       <div class="form-group full"><label>Descripción D — Destino (cultivo / lote / actividad)</label><input type="text" class="bi-destino" value="${(d.destino||'').replace(/"/g,'&quot;')}" placeholder="Lo completás vos"></div>
-      <div class="form-group"><label>Subtotal (en pesos)</label><input type="number" step="any" class="bi-sub" value="${d.subtotal||''}" oninput="calcIvaItem(this)"></div>
+      <div class="form-group"><label>Subtotal (en pesos)</label><input type="number" step="any" class="bi-sub" oninput="calcIvaItem(this)" value="${d.subtotal||''}"></div>
       <div class="form-group"><label>% IVA</label><select class="bi-pctiva" onchange="calcIvaItem(this)">
         <option value="27"${Number(d.pct_iva)===27?' selected':''}>27%</option>
         <option value="21"${Number(d.pct_iva)===21||d.pct_iva==null?' selected':''}>21%</option>
@@ -53,23 +53,15 @@ function agregarItemBoleta(d = {}) {
         <option value="2.5"${Number(d.pct_iva)===2.5?' selected':''}>2,5%</option>
         <option value="0"${d.pct_iva!=null&&Number(d.pct_iva)===0?' selected':''}>Exento</option>
       </select></div>
-      <div class="form-group"><label>IVA</label><input type="number" step="any" class="bi-iva" value="${d.iva||''}"></div>
-      <div class="form-group"><label>Total</label><input type="number" step="any" class="bi-total" value="${d.total||''}" style="font-weight:600"></div>
+      <div class="form-group"><label>IVA</label><input type="number" step="any" class="bi-iva" oninput="calcIvaItem(this)" value="${d.iva||''}"></div>
+      <div class="form-group"><label>Total</label><input type="number" step="any" class="bi-total" oninput="calcIvaItem(this)" value="${d.total||''}" style="font-weight:600"></div>
+      ${NOTA_CALC_ITEM}
     </div>`;
   cont.appendChild(div);
   return div;
 }
 
-function calcIvaItem(el) {
-  const item = el.closest('.bol-item');
-  const sub = parseFloat(item.querySelector('.bi-sub').value) || 0;
-  const pct = parseFloat(item.querySelector('.bi-pctiva').value) || 0;
-  if (sub) {
-    const iva = Math.round(sub * pct / 100 * 100) / 100;
-    item.querySelector('.bi-iva').value = iva;
-    item.querySelector('.bi-total').value = Math.round((sub + iva) * 100) / 100;
-  }
-}
+function calcIvaItem(el) { aplicarCalculoItem(el, 'bi', 'bol-tc'); }
 
 function leerItemsBoleta() {
   return [...document.querySelectorAll('#bol-items .bol-item')].map(item => ({
