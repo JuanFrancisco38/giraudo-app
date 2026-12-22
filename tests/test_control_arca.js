@@ -151,5 +151,39 @@ const vivo = A.arcaResumenControl(ctl('Giraudo SH', '2026-11-01', '2026-11-30'),
    { firma: 'Francisco J. Giraudo', cuit_emisor: '30999228565', tipo_cbte: '63', punto_venta: 3, numero: 79047 }]);
 ok('números en vivo, solo ignorados de la firma', vivo.cant_arca === 10 && vivo.cant_cargadas === 1 && vivo.cant_faltan === 8 && vivo.cant_ignoradas === 1, vivo);
 
-console.log(`\n${pass} pasados · ${fail} fallidos`);
-if (fail > 0) process.exit(1);
+console.log('\n── Sin documento');
+const D = require('../js/contabilidad/documento');
+const bol = (fecha, categoria, cuit_proveedor, proveedor, extra = {}) => ({ fecha, categoria, proveedor, observaciones: JSON.stringify({ cuit_proveedor, ...extra }) });
+const tique = { fecha: '2026-11-03', tipoCod: '81', tipoNombre: 'Tique Factura A', pv: 30, numero: 38454, cuit: '30533440300', denominacion: 'Cooperativa X', tipoCambio: 0,
+  alicuotas: [{ pct: 21, neto: 100, iva: 21 }, { pct: 10.5, neto: 200, iva: 21 }], noGravado: 0, otros: 0, total: 342 };
+const previas = [bol('2026-01-01', 'Repuestos', '30-53344030-0', 'Otro nombre'), bol('2026-05-01', 'Combustibles y Lubricantes', '30-53344030-0', 'Otro', { firma: 'Francisco J. Giraudo' }),
+  bol('2026-09-01', 'Fletes', '', 'COOPERATIVA X')];
+ok('rubro por CUIT: gana la más reciente', A.rubroSugerido(tique, previas) === 'Combustibles y Lubricantes');
+ok('sin CUIT: por proveedor normalizado', A.rubroSugerido({ ...tique, cuit: '20111111112' }, previas) === 'Fletes');
+ok('sin antecedente: vacío', A.rubroSugerido({ ...tique, cuit: '1', denominacion: 'Nadie' }, previas) === '');
+ok('pago: tique 81 Paga, factura A Impaga', A.pagoPorDefecto(tique) === 'Paga' && A.pagoPorDefecto({ tipoCod: '1' }) === 'Impaga');
+const { cab, items } = A.boletaSinDocumento(tique, { firma: 'Giraudo SH', rubro: 'Fletes', pago: 'Paga', campo: '' });
+const filas = D.filasBoleta(cab, items, null, { sin_documento: true, origen: 'arca' });
+const o = JSON.parse(filas[0].observaciones);
+ok('una fila por alícuota con neto, IVA y total', filas.length === 2 && filas[0].monto === 121 && filas[1].monto === 221 && o.subtotal === 100 && o.iva === 21 && o.pct_iva === 21);
+ok('datos de ARCA y marcas', filas[0].concepto === 'Tique Factura A · cargado desde ARCA' && filas[0].categoria === 'Fletes' && filas[0].archivo_url === null
+  && o.numero_comprobante === '0030-00038454' && o.cuit_proveedor === '30-53344030-0' && o.sin_documento === true && o.origen === 'arca' && o.pago === 'Paga' && o.vencimiento === '');
+ok('tipo C: un solo ítem por el total', A.boletaSinDocumento({ ...tique, tipoCod: '11' }, {}).items.length === 1);
+ok('ítems que no suman el total: rechazado', A.itemsSumanTotal(tique) && !A.itemsSumanTotal({ ...tique, total: 342.06 }));
+const nuevas = JSON.parse(D.obsConDocumento(filas[0].observaciones, '2026-12-22'));
+ok('al adjuntar preserva el resto', JSON.stringify(nuevas) === JSON.stringify({ ...o, sin_documento: false, documento_agregado_el: '2026-12-22' }));
+ok('agruparCargadas marca la que no tiene documento', A.agruparCargadas(filas.map((f, k) => ({ id: 'f' + k, ...f })), 'Giraudo SH')[0].sinDocId === 'f1');
+
+(async () => {
+  const db = filas.map((f, k) => ({ id: 'f' + k, ...f }));
+  db.push({ ...db[0], id: 'otroProv', proveedor: 'Otro' });
+  db.push({ ...db[0], id: 'otraFirma', observaciones: JSON.stringify({ ...o, firma: 'Francisco J. Giraudo' }) });
+  const patches = [];
+  global.sbTodo = async () => db;
+  global.sb = async (m, t, data, q) => { patches.push([q, data.archivo_url]); return [data]; };
+  const bien = await D.guardarDocumento('f0', 'http://x/a.png', '2026-12-22');
+  ok('actualiza todas las filas de la misma factura y solo esas', bien && JSON.stringify(patches) === JSON.stringify([['?id=eq.f0', 'http://x/a.png'], ['?id=eq.f1', 'http://x/a.png']]), patches);
+  
+  console.log(`\n${pass} pasados · ${fail} fallidos`);
+  if (fail > 0) process.exit(1);
+})();

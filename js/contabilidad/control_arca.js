@@ -31,6 +31,7 @@ function _arcaCaja(html, ancha) {
 
 function cerrarControlArca() {
   arcaVista++;
+  document.getElementById('arca-sindoc')?.remove();
   const ov = document.getElementById('arca-overlay');
   if (ov) ov.style.display = 'none';
 }
@@ -192,7 +193,7 @@ async function arcaLeerArchivo(file) {
 
 // null = falló la consulta (no es lo mismo que "no hay nada cargado")
 async function _arcaLeerCargado() {
-  const boletas = await sbTodo('boletas', '?select=id,fecha,proveedor,monto,observaciones');
+  const boletas = await sbTodo('boletas', '?select=id,fecha,proveedor,monto,categoria,archivo_url,observaciones');
   if (!boletas) return null;
   const ignorados = await sb('GET', 'arca_ignorados', '', '?order=created_at');
   if (!ignorados) return null;
@@ -202,7 +203,7 @@ async function _arcaLeerCargado() {
 async function _arcaConsultar() {
   const datos = await _arcaLeerCargado();
   if (!datos) return null;
-  return { cargadas: agruparCargadas(datos.boletas, arcaCtl.firma), ignorados: datos.ignorados.filter(i => i.firma === arcaCtl.firma) };
+  return { boletas: datos.boletas, cargadas: agruparCargadas(datos.boletas, arcaCtl.firma), ignorados: datos.ignorados.filter(i => i.firma === arcaCtl.firma) };
 }
 
 async function arcaComparar() {
@@ -274,8 +275,10 @@ function _arcaAcciones(c, i) {
   }
   if (tab === 'faltan') {
     return `<button class="arca-btn principal" onclick="arcaCargar(${i})">Cargar</button>
+      <button class="arca-btn" onclick="arcaSinDocumento([${i}])">Sin documento</button>
       <button class="arca-btn" onclick="arcaCtl.ignorando=${i}; arcaMostrarResultado()">No corresponde</button>`;
   }
+  if (tab === 'coinciden' && c.cargada.sinDocId) return htmlSinDocumento(c.cargada.sinDocId);
   if (tab === 'ignoradas') return `<button class="arca-btn" onclick="arcaIncluir(${i})">Volver a incluir</button>`;
   return '';
 }
@@ -291,9 +294,14 @@ function _arcaFila(x, i) {
     const m = arcaCtl.ignorados.find(g => `${g.cuit_emisor}|${g.tipo_cbte}|${g.punto_venta}|${g.numero}` === claveArca(x))?.motivo;
     nota = m ? 'Motivo: ' + _arcaTxt(m) : '';
   }
+  let tilde = '';
+  if (arcaCtl.tab === 'faltan') {
+    if (arcaCtl.revisar?.has(claveArca(x))) nota = 'Usá Cargar para revisarlo';
+    tilde = `<label class="arca-tilde"><input type="checkbox" data-i="${i}" aria-label="Seleccionar"${arcaCtl.tildados?.has(claveArca(x)) ? ' checked' : ''} onchange="arcaTildar(${i}, this.checked)"></label>`;
+  }
   return `<div class="arca-fila">
     <span class="f">${fmtFecha(x.fecha)}</span>
-    <span class="p">${_arcaTxt(proveedor)}${nota ? `<small>${nota}</small>` : ''}</span>
+    <span class="p">${tilde}${_arcaTxt(proveedor)}${nota ? `<small>${nota}</small>` : ''}</span>
     <span class="t">${cargadaSola ? 'Cargada en la app' : _arcaTxt(x.tipoNombre)}</span>
     <span class="n">${_arcaTxt(numero)}</span>
     <span class="m">${_arcaPesos(x.total)}</span>
@@ -321,7 +329,102 @@ function arcaMostrarResultado() {
       ${tarjeta('rojo', 'Faltan cargar', res.faltan.length)}${tarjeta('ambar', 'No están en ARCA', res.noEnArca.length)}
     </div>
     <div class="arca-tabs">${ARCA_TABS.map(([k, t]) => `<button data-tab="${k}" class="${k === tab ? 'activa' : ''}" onclick="arcaTab('${k}')">${t} (${res[k].length})</button>`).join('')}</div>
+    ${tab === 'faltan' && filas.length ? _arcaBarraSeleccion() : ''}
     <div class="arca-lista">${filas.length ? filas.map(_arcaFila).join('') : '<p class="arca-vacio">No hay comprobantes en esta lista.</p>'}</div>`, true);
+}
+
+// ── Sin documento ───────────────────────────────────────────────────────────
+
+const _arcaTildadas = () => arcaCtl.res.faltan.map((c, i) => (arcaCtl.tildados?.has(claveArca(c)) ? i : -1)).filter(i => i >= 0);
+
+function _arcaBarraSeleccion() {
+  const n = _arcaTildadas().length;
+  return `<div class="arca-barra-sel">
+    <label><input type="checkbox" id="arca-todas"${n === arcaCtl.res.faltan.length ? ' checked' : ''} onchange="arcaTildarTodas(this.checked)">Tildar todas</label>
+    <button class="arca-btn principal" id="arca-cargar-sel"${n ? '' : ' hidden'} onclick="arcaSinDocumento(_arcaTildadas())">Cargar ${n} sin documento</button></div>`;
+}
+
+// Se actualiza en el lugar para no perder el desplazamiento de la lista
+function _arcaPintarSeleccion() {
+  const n = _arcaTildadas().length;
+  const btn = document.getElementById('arca-cargar-sel');
+  if (btn) { btn.hidden = !n; btn.textContent = `Cargar ${n} sin documento`; }
+  const todas = document.getElementById('arca-todas');
+  if (todas) todas.checked = n === arcaCtl.res.faltan.length;
+}
+
+function arcaTildar(i, si) {
+  const clave = claveArca(arcaCtl.res.faltan[i]);
+  (arcaCtl.tildados ||= new Set())[si ? 'add' : 'delete'](clave);
+  _arcaPintarSeleccion();
+}
+
+function arcaTildarTodas(si) {
+  arcaCtl.tildados = new Set(si ? arcaCtl.res.faltan.map(claveArca) : []);
+  document.querySelectorAll('.arca-tilde input').forEach(x => { x.checked = si; });
+  _arcaPintarSeleccion();
+}
+
+let arcaPorCargar = []; // comprobantes del cuadro "Sin documento" abierto
+
+function arcaSinDocumento(indices) {
+  const elegidos = indices.map(i => arcaCtl.res.faltan[i]).filter(Boolean);
+  arcaPorCargar = elegidos.filter(itemsSumanTotal);
+  const malos = elegidos.filter(c => !itemsSumanTotal(c));
+  if (malos.length) {
+    arcaCtl.revisar = new Set([...(arcaCtl.revisar || []), ...malos.map(claveArca)]);
+    arcaMostrarResultado();
+    toast(`${malos.length === 1 ? '1 comprobante no suma' : malos.length + ' comprobantes no suman'} el total de ARCA. Usá Cargar para revisarlo`, 'var(--tierra)');
+  }
+  if (!arcaPorCargar.length) return;
+  const campos = document.getElementById('bol-campo').innerHTML;
+  const lineas = arcaPorCargar.map((c, i) => {
+    const rubro = rubroSugerido(c, arcaCtl.boletas);
+    const pago = pagoPorDefecto(c);
+    return `<div class="arca-sd">
+      <span class="quien"><strong>${_arcaTxt(c.denominacion)}</strong><br>${fmtFecha(c.fecha)} · ${numeroCbteArca(c)} · <strong>${_arcaPesos(c.total)}</strong></span>
+      <select class="sd-rubro" aria-label="Rubro" onchange="arcaSdRevisar()"><option value="">— Elegir rubro —</option>${rubroOptions(rubro)}</select>
+      <select class="sd-pago" aria-label="Pago"><option${pago === 'Paga' ? ' selected' : ''}>Paga</option><option${pago === 'Impaga' ? ' selected' : ''}>Impaga</option></select>
+      <select class="sd-campo" aria-label="Campo">${campos}</select></div>`;
+  }).join('');
+  document.getElementById('arca-sindoc')?.remove();
+  document.body.insertAdjacentHTML('beforeend', `<div id="arca-sindoc"><div class="arca-caja" role="dialog" aria-label="Cargar sin documento" style="width:720px">
+    <div class="arca-cab"><div><h3>Cargar sin documento</h3><p>Se cargan con los datos de ARCA y quedan marcadas "Sin documento".</p></div></div>
+    ${lineas}
+    <div class="arca-acciones" style="justify-content:flex-end">
+      <button class="arca-btn" onclick="arcaSdCerrar()">Cancelar</button>
+      <button class="arca-btn principal" id="sd-guardar" onclick="arcaSdGuardar()">Guardar</button></div></div></div>`);
+  // General (todos) si existe: el gasto de un tique no suele ser de un campo
+  document.querySelectorAll('.sd-campo').forEach(s => { const g = [...s.options].find(o => o.text.startsWith('General')); if (g) s.value = g.value; });
+  arcaSdRevisar();
+}
+
+function arcaSdRevisar() {
+  document.getElementById('sd-guardar').disabled = [...document.querySelectorAll('.sd-rubro')].some(s => !s.value);
+}
+
+function arcaSdCerrar() { document.getElementById('arca-sindoc')?.remove(); }
+
+async function arcaSdGuardar() {
+  const btn = document.getElementById('sd-guardar');
+  btn.disabled = true;
+  btn.textContent = 'Guardando…';
+  const lineas = [...document.querySelectorAll('#arca-sindoc .arca-sd')];
+  const firma = arcaCtl.firma;
+  let ok = 0;
+  for (const [i, c] of arcaPorCargar.entries()) {
+    const v = cls => lineas[i].querySelector(cls).value;
+    const { cab, items } = boletaSinDocumento(c, { firma, rubro: v('.sd-rubro'), pago: v('.sd-pago'), campo: v('.sd-campo') });
+    // Todos los ítems en un solo pedido: el comprobante entra entero o no entra
+    if (await sb('POST', 'boletas', filasBoleta(cab, items, null, { sin_documento: true, origen: 'arca' }))) ok++;
+  }
+  arcaSdCerrar();
+  const errores = arcaPorCargar.length - ok;
+  if (errores) toast(`❌ ${ok} cargados sin documento, ${errores} no se pudieron guardar`, 'var(--rojo)');
+  else toast(`${ok} ${ok === 1 ? 'comprobante cargado' : 'comprobantes cargados'} sin documento`);
+  arcaCtl.tildados = new Set();
+  cargarBoletas();
+  await arcaRefrescar();
 }
 
 // ── No corresponde ──────────────────────────────────────────────────────────
@@ -412,8 +515,12 @@ function arcaVolver() {
 async function arcaDespuesDeGuardar() {
   if (!arcaPendiente) return;
   arcaQuitarBarra();
+  await arcaRefrescar();
+}
+
+async function arcaRefrescar() {
   const datos = await _arcaConsultar();
-  if (!datos) { toast('Factura guardada, pero no se pudo actualizar el control', 'var(--tierra)'); return; }
+  if (!datos) { toast('Guardado, pero no se pudo actualizar el control', 'var(--tierra)'); return; }
   Object.assign(arcaCtl, datos);
   arcaReclasificar();
 }

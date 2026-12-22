@@ -15,6 +15,7 @@ const CAMPOS_REP_BOLETAS = [
   { id: 'pct_iva',    label: '% IVA',          def: false },
   { id: 'iva',        label: 'IVA $',          def: false },
   { id: 'total',      label: 'Total $',        def: true  },
+  { id: 'documento',  label: 'Documento',      def: true  },
 ];
 
 // Delega a la función canónica definida en boletas.js
@@ -47,6 +48,7 @@ function _boletasFiltroDesc() {
   if (fProv)    p.push('Proveedor: ' + fProv);
   if (fDestino) p.push('Destino: '   + fDestino);
   if (fPago)    p.push('Pago: '      + fPago);
+  if (document.getElementById('bol-filtro-doc')?.value) p.push('Documento: Sin documento');
   if (fFecha)   p.push('Fecha: "'    + fFecha + '"');
   if (fNum)     p.push('N°: "'       + fNum + '"');
   if (bolRubroFiltro) p.push('Rubro (pin): ' + bolRubroFiltro);
@@ -119,6 +121,7 @@ function _ejecutarReporteBoletas() {
       pct_iva:     pctIva,
       iva:         e.iva_monto != null ? fmtMonto(e.iva_monto, 'ARS') : '—',
       total:       r.monto != null ? fmtMonto(r.monto, 'ARS') : '—',
+      documento:   esSinDocumento(r) ? 'Sin documento (ARCA)' : 'Con documento',
     };
     return cols.map(c => map[c.id] ?? '—');
   });

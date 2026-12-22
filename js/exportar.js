@@ -79,7 +79,7 @@ function exportarBoletas() {
   const rows = _boletasFiltradas();
   if (!rows.length) { toast('No hay facturas con los filtros actuales', 'var(--tierra)'); return; }
 
-  const cabecera = ['Fecha','N° Comprobante','Firma','Proveedor','Rubro','Descripción','Cant.','Unidad','C. Unit.','Moneda C.U.','Destino','Vto.','T.C.','Subtotal','%IVA','IVA $','Total $','Campaña','Estado pago'];
+  const cabecera = ['Fecha','N° Comprobante','Firma','Proveedor','Rubro','Descripción','Cant.','Unidad','C. Unit.','Moneda C.U.','Destino','Vto.','T.C.','Subtotal','%IVA','IVA $','Total $','Campaña','Estado pago','Documento'];
   const filas = rows.map(r => {
     let e = {}; try { e = JSON.parse(r.observaciones || '{}'); } catch(_) {}
     const pctIva = (e.pct_iva === 0 || e.pct_iva === '0') ? 'Exento' : (e.pct_iva ? e.pct_iva + '%' : '');
@@ -102,7 +102,8 @@ function exportarBoletas() {
       e.iva || '',
       r.monto || '',
       e.campania || '',
-      e.pago || ''
+      e.pago || '',
+      esSinDocumento(r) ? 'Sin documento (ARCA)' : 'Con documento'
     ];
   });
 
@@ -110,7 +111,7 @@ function exportarBoletas() {
   const totalMonto  = rows.reduce((s, r) => s + (r.monto || 0), 0);
   let pagadas = 0, impagas = 0;
   rows.forEach(r => { let e = {}; try { e = JSON.parse(r.observaciones || '{}'); } catch(_) {} (e.pago === 'Paga' ? pagadas++ : impagas++); });
-  const filaTot = ['TOTAL', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', totalMonto, '', `${pagadas} pagas · ${impagas} impagas`];
+  const filaTot = ['TOTAL', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', totalMonto, '', `${pagadas} pagas · ${impagas} impagas`, ''];
 
   // Nombre de archivo con rango si existe
   const fDesde = document.getElementById('bol-filtro-desde')?.value || '';

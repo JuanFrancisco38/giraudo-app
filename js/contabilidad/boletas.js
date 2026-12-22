@@ -188,34 +188,7 @@ async function guardarBoleta() {
   }
 
   let ok = 0;
-  for (const it of items) {
-    const data = {
-      fecha: cab.fecha,
-      proveedor: cab.proveedor,
-      concepto: it.descripcion_a,
-      campo: cab.campo,
-      monto: it.total,
-      categoria: it.rubro,
-      archivo_url: archivoUrl,
-      observaciones: JSON.stringify({
-        tipo_factura: 'recibida',
-        firma: cab.firma,
-        vencimiento: cab.vencimiento,
-        cuit_proveedor: cab.cuit_proveedor,
-        numero_comprobante: cab.numero_comprobante,
-        tipo_cambio: cab.tipo_cambio,
-        campania: cab.campania,
-        pago: cab.pago,
-        cantidad: it.cantidad,
-        unidad: it.unidad,
-        costo_unitario: it.costo_unitario,
-        moneda_costo: it.moneda_costo,
-        destino: it.destino,
-        subtotal: it.subtotal,
-        pct_iva: it.pct_iva,
-        iva: it.iva
-      })
-    };
+  for (const data of filasBoleta(cab, items, archivoUrl)) {
     const r = await sb('POST', 'boletas', data);
     if (r) ok++;
   }
@@ -318,6 +291,7 @@ function _boletasFiltradas({ sinAnio = false, sinFechas = false } = {}) {
   const fBusca  = (document.getElementById('bol-filtro-busca')?.value  || '').trim().toLowerCase();
   const fFecha  = (document.getElementById('bol-filtro-fecha')?.value  || '').trim().toLowerCase();
   const fNum    = (document.getElementById('bol-filtro-num')?.value    || '').trim().toLowerCase();
+  const fDoc    = document.getElementById('bol-filtro-doc')?.value     || '';
   const fDesde  = sinFechas ? '' : document.getElementById('bol-filtro-desde')?.value || '';
   const fHasta  = sinFechas ? '' : document.getElementById('bol-filtro-hasta')?.value || '';
 
@@ -336,6 +310,7 @@ function _boletasFiltradas({ sinAnio = false, sinFechas = false } = {}) {
     if (fPago    && (e.pago || 'Impaga')  !== fPago)    return false;
     if (fFecha   && !fmtFecha(r.fecha).toLowerCase().includes(fFecha)) return false;
     if (fNum     && !(e.numero_comprobante || '').toLowerCase().includes(fNum)) return false;
+    if (fDoc     && !esSinDocumento(r)) return false;
     if (fDesde   && (r.fecha || '') < fDesde) return false;
     if (fHasta   && (r.fecha || '') > fHasta) return false;
     if (fBusca) {
@@ -393,8 +368,19 @@ function renderBoletasAnios() {
   nota.textContent = otras ? `Incluye ${fmt(otras.total)} de ${otras.cuales}` : '';
 }
 
+function renderBoletasSinDocumento() {
+  const n = new Set(filtrarPorAnio(boletasTodas, bolAnio).filter(esSinDocumento).map(r => {
+    const e = obsBoleta(r);
+    return e.numero_comprobante ? `${e.firma}|${e.numero_comprobante}|${r.proveedor}` : r.id;
+  })).size;
+  const el = document.getElementById('bol-sin-doc');
+  el.textContent = n ? `${n} sin documento` : '';
+  el.hidden = !n;
+}
+
 function renderBoletas() {
   renderBoletasAnios();
+  renderBoletasSinDocumento();
   const fFirma = document.getElementById('bol-filtro-firma')?.value || '';
   const fCamp  = document.getElementById('bol-filtro-campania')?.value || '';
   const fBusca = (document.getElementById('bol-filtro-busca')?.value || '').trim().toLowerCase();
@@ -402,7 +388,7 @@ function renderBoletas() {
   const rowsTabla = rows;
   const tbody = document.getElementById('tabla-boletas');
   if (!rows || !rows.length) {
-    const hayFiltro = fFirma || fCamp || fBusca;
+    const hayFiltro = fFirma || fCamp || fBusca || document.getElementById('bol-filtro-doc')?.value;
     const otroAnio = bolAnio && boletasTodas.length;
     const titulo = hayFiltro ? 'Sin resultados para el filtro' : otroAnio ? `Sin boletas en ${bolAnio}` : 'Sin boletas cargadas';
     const ayuda = hayFiltro ? 'Probá con otra búsqueda, firma o campaña' : otroAnio ? 'Las de otros años están en las tarjetas de arriba' : 'Subí una foto o PDF de la boleta';
@@ -502,7 +488,7 @@ function renderBoletas() {
       <td><strong>${fmtMonto(r.monto, 'ARS')}</strong></td>
       <td><input type="text" value="${(e.campania||'').replace(/"/g,'&quot;')}" placeholder="—" list="campanias-list" onchange="editarCampaniaBoleta('${r.id}', this.value)" style="width:80px;font-size:12px;padding:3px 5px;border:1px solid var(--gris-borde);border-radius:4px"></td>
       <td>${pagoBadge}</td>
-      <td style="white-space:nowrap">${r.archivo_url ? `<a class="btn btn-secondary" style="padding:4px 8px;font-size:12px;text-decoration:none" href="${r.archivo_url}" target="_blank" rel="noopener" title="Ver documento">👁️</a> ` : ''}<button class="btn btn-secondary" style="padding:4px 8px;font-size:12px" onclick="borrarBoleta('${r.id}')">🗑️</button></td>
+      <td style="white-space:nowrap">${r.archivo_url ? `<a class="btn btn-secondary" style="padding:4px 8px;font-size:12px;text-decoration:none" href="${r.archivo_url}" target="_blank" rel="noopener" title="Ver documento">👁️</a> ` : ''}${esSinDocumento(r) ? htmlSinDocumento(r.id) + ' ' : ''}<button class="btn btn-secondary" style="padding:4px 8px;font-size:12px" onclick="borrarBoleta('${r.id}')">🗑️</button></td>
     </tr>`;
   }).join('');
 

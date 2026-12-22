@@ -136,6 +136,7 @@ function agruparCargadas(filas, firma) {
     const g = grupos.get(clave) || { numeroTxt: numero, ...normalizarNumeroCbte(numero), proveedor, cuit: '', fecha: r.fecha || '', total: 0 };
     if (!g.cuit && arcaDigitos(o.cuit_proveedor).length === 11) g.cuit = arcaDigitos(o.cuit_proveedor);
     g.total = _arcaRedondo(g.total + (Number(r.monto) || 0));
+    if (o.sin_documento === true && !r.archivo_url) g.sinDocId = r.id;
     grupos.set(clave, g);
   }
   return [...grupos.values()];
@@ -223,6 +224,36 @@ function itemsDesdeArca(c) {
   return items.length ? items : [item('', c.total, 0, 0)];
 }
 
+// Rubro de la última boleta del mismo CUIT o, si no hay, del mismo proveedor (cualquier firma)
+function rubroSugerido(c, boletas) {
+  const nombre = s => _arcaPlano(s).replace(/[^a-z0-9]/g, '');
+  const previas = (boletas || []).map(r => {
+    let o = {};
+    try { o = JSON.parse(r.observaciones || '{}') || {}; } catch (e) { /* sin datos */ }
+    return { r, o };
+  }).filter(({ r, o }) => r.categoria && (!o.tipo_factura || o.tipo_factura === 'recibida'))
+    .sort((a, b) => String(b.r.fecha || '').localeCompare(String(a.r.fecha || '')));
+  const hallada = previas.find(({ o }) => c.cuit && arcaDigitos(o.cuit_proveedor) === c.cuit)
+    || previas.find(({ r }) => nombre(c.denominacion) && nombre(r.proveedor) === nombre(c.denominacion));
+  return hallada?.r.categoria || '';
+}
+
+// Los tiques se pagan en el momento
+const ARCA_CODIGOS_TIQUE = new Set([81, 82, 83, 111, 112, 113, 114]);
+const pagoPorDefecto = c => (ARCA_CODIGOS_TIQUE.has(Number(c.tipoCod)) ? 'Paga' : 'Impaga');
+
+const itemsSumanTotal = c => Math.abs(itemsDesdeArca(c).reduce((a, it) => a + it.total, 0) - c.total) <= 0.05;
+
+// Cabecera e ítems de una factura cargada sin documento, con el formato del formulario
+function boletaSinDocumento(c, { firma, rubro, pago, campo }) {
+  return {
+    cab: { fecha: c.fecha, firma, proveedor: c.denominacion, cuit_proveedor: cuitConGuiones(c.cuit), numero_comprobante: numeroCbteArca(c),
+      vencimiento: '', tipo_cambio: c.tipoCambio || 0, campania: '', pago, campo },
+    items: itemsDesdeArca(c).map(it => ({ ...it, rubro, descripcion_a: it.descripcion_a || `${c.tipoNombre} · cargado desde ARCA`,
+      cantidad: 0, unidad: '', costo_unitario: 0, moneda_costo: 'ARS', destino: '' })),
+  };
+}
+
 function numeroCbteArca(c) {
   return `${String(c.pv).padStart(c.pv > 9999 ? 5 : 4, '0')}-${String(c.numero).padStart(8, '0')}`;
 }
@@ -234,5 +265,6 @@ function cuitConGuiones(d) {
 if (typeof module !== 'undefined') {
   module.exports = { arcaNumero, arcaFecha, parsearArca, firmaDeArca, periodoArca, normalizarNumeroCbte,
     agruparCargadas, arcaNombreParecido, claveArca, clasificarArca, itemsDesdeArca, numeroCbteArca, cuitConGuiones,
-    arcaClavePeriodo, arcaMeses, arcaGrilla, arcaResumenControl, arcaCantidades };
+    arcaClavePeriodo, arcaMeses, arcaGrilla, arcaResumenControl, arcaCantidades,
+    rubroSugerido, pagoPorDefecto, itemsSumanTotal, boletaSinDocumento };
 }
