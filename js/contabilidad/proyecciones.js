@@ -145,7 +145,8 @@ function _htmlDetalleProy(fila, columna) {
     alq_pagar:   [alquiler, 'cuota', 'cuotas'],
     alq_cobrar:  [alquiler, 'cuota', 'cuotas'],
   }[fila.id];
-  const items = [...celda.items].sort((a, b) => (a.fecha || '').localeCompare(b.fecha || ''));
+  if (columna === PROY_VENCIDO) columnas.splice(1, 0, ['Antigüedad', i => i.antiguedad, 'proy-antig']);
+  const items = itemsDeDetalle(fila, columna, new Date());
   return `<div class="proy-detalle">
     <div style="font-size:12px;font-weight:700;color:${color};margin-bottom:8px">${fila.titulo} · ${_proyNombreCol(columna)} — ${items.length} ${items.length !== 1 ? varios : uno}</div>
     <div style="overflow-x:auto"><table class="tabla-datos" style="width:100%;font-size:12px">

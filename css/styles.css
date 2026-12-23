@@ -119,6 +119,11 @@ tr:hover td{background:var(--gris)}
   .sidebar.open{transform:translateX(0)}
   .main{margin-left:0}
   .menu-toggle{display:flex}
+  /* Un título de una sola palabra larga no se parte: se achican los márgenes, la fecha y, si hace falta, el selector */
+  .main .topbar{padding:12px 16px;gap:8px}
+  .main .topbar-right{min-width:0;gap:8px}
+  .main .campo-selector{min-width:0;padding:6px}
+  #fecha-top{flex-shrink:9}
   .form-grid{grid-template-columns:1fr}
   .form-grid.cols-3{grid-template-columns:1fr}
   .stats-row{grid-template-columns:repeat(2,1fr)}
@@ -257,6 +262,7 @@ button.ext-celda:hover,button.ext-celda:focus-visible{outline:2px solid var(--bo
 .proy-planilla tbody tr td.estimado,.proy-est{font-style:italic;color:var(--texto-suave)}
 .proy-detalle{margin-top:12px;padding:12px;border:1px solid var(--gris-borde);border-radius:10px}
 .proy-detalle .num{text-align:right;font-weight:600;white-space:nowrap}
+.proy-detalle .proy-antig{white-space:nowrap}
 .proy-graficos{margin-top:16px}
 .proy-graficos summary{padding:10px 0;font-size:13px;font-weight:600;color:var(--bordo);cursor:pointer}
 .proy-card{margin-bottom:16px;padding:16px;border:1px solid var(--gris-borde);border-radius:12px}

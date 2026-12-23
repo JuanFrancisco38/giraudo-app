@@ -73,6 +73,24 @@ function saldoCuotaProyectado({ contrato, cuota, documentos, ajustes, indices })
   return { monto: neto == null ? null : saldoCuota(Number(neto), pagadoCuota(documentos)), estimado };
 }
 
+// 'hace 23 días' · 'hace 3 meses' · 'hace 14 meses' · 'hace 2 años' (desde los 24 meses), en meses cumplidos
+function antiguedad(fecha, hoy) {
+  const [a, m, d] = fecha.slice(0, 10).split('-').map(Number);
+  const cumplido = hoy.getDate() >= Math.min(d, new Date(hoy.getFullYear(), hoy.getMonth() + 1, 0).getDate());
+  const meses = (hoy.getFullYear() - a) * 12 + hoy.getMonth() + 1 - m - (cumplido ? 0 : 1);
+  const hace = (n, uno, varios) => `hace ${n} ${n === 1 ? uno : varios}`;
+  if (meses >= 24) return hace(Math.floor(meses / 12), 'año', 'años');
+  if (meses >= 1) return hace(meses, 'mes', 'meses');
+  return hace(Math.round((Date.UTC(hoy.getFullYear(), hoy.getMonth(), hoy.getDate()) - Date.UTC(a, m - 1, d)) / 864e5), 'día', 'días');
+}
+
+// Ítems de una celda para mostrar, de la fecha más vieja a la más nueva. En Vencido llevan su antigüedad.
+function itemsDeDetalle(fila, columna, hoy) {
+  return [...fila.celdas[columna].items]
+    .sort((a, b) => (a.fecha || '').localeCompare(b.fecha || ''))
+    .map(i => columna === PROY_VENCIDO ? { ...i, antiguedad: antiguedad(i.fecha, hoy) } : i);
+}
+
 function armarPlanilla({ hoy, boletas = [], cheques = [], costosFijos = [], creditos = [], contratos = [],
   cuotas = [], documentos = [], ajustes = [], indices = [] }) {
   const meses = mesesProyeccion(hoy);
@@ -142,18 +160,22 @@ function armarPlanilla({ hoy, boletas = [], cheques = [], costosFijos = [], cred
 
   // ── Alquileres ──
   const contratoDe = new Map(contratos.filter(c => c.activo).map(c => [c.id, c]));
-  let sinIndice = 0;
+  const sinIndice = new Map(); // contrato → cuántas cuotas
   cuotas.forEach(cuota => {
     const contrato = contratoDe.get(cuota.contrato_id);
     const columna = columnaDe(cuota.mes);
     if (!contrato || !columna || cuota.fecha_pago) return;
     const deCuota = filas => filas.filter(x => x.cuota_id === cuota.id);
     const { monto, estimado } = saldoCuotaProyectado({ contrato, cuota, documentos: deCuota(documentos), ajustes: deCuota(ajustes), indices });
-    if (monto == null) { sinIndice++; return; }
+    if (monto == null) { sinIndice.set(contrato, (sinIndice.get(contrato) || 0) + 1); return; }
     sumar(contrato.sentido === 'cobra' ? alqCobrar : alqPagar, columna, { fecha: ultimoDiaMes(cuota.mes), contrato, kg: cuota.kg, monto, estimado });
   });
-  if (sinIndice) avisos.push(sinIndice === 1 ? '1 cuota sin ningún índice cargado no está sumada'
-    : `${sinIndice} cuotas sin ningún índice cargado no están sumadas`);
+  if (sinIndice.size) {
+    const n = [...sinIndice.values()].reduce((s, x) => s + x, 0);
+    // Espacios duros: al partirse el renglón, "1 (4)" no queda separado de "José Ignacio"
+    const cuales = [...sinIndice].map(([c, cant]) => `${c.nombre} (${cant})`.replace(/ (?=\S+ \(\d+\)$)| (?=\(\d+\)$)/g, '\u00a0')).sort((a, b) => a.localeCompare(b, 'es')).join(', ');
+    avisos.push((n === 1 ? '1 cuota sin ningún índice cargado no está sumada' : `${n} cuotas sin ningún índice cargado no están sumadas`) + ': ' + cuales);
+  }
 
   // ── Totales ──
   const egresos = [facturas, chEmitidos, fijos, creds, alqPagar];
@@ -176,5 +198,5 @@ function armarPlanilla({ hoy, boletas = [], cheques = [], costosFijos = [], cred
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { RUBROS_FIJOS, PROY_VENCIDO, mesesProyeccion, cuotasDeCredito, ultimoIndiceDe, saldoCuotaProyectado, armarPlanilla };
+  module.exports = { RUBROS_FIJOS, PROY_VENCIDO, mesesProyeccion, cuotasDeCredito, ultimoIndiceDe, saldoCuotaProyectado, antiguedad, itemsDeDetalle, armarPlanilla };
 }

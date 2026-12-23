@@ -1,7 +1,7 @@
 // Planilla de proyecciones: egresos, ingresos y saldo
 // Ejecutar: node tests/test_proyecciones.js
 'use strict';
-const { armarPlanilla } = require('../js/contabilidad/proyecciones_calc.js');
+const { armarPlanilla, antiguedad, itemsDeDetalle } = require('../js/contabilidad/proyecciones_calc.js');
 
 let passed = 0, failed = 0;
 function assert(label, got, expected) {
@@ -43,6 +43,13 @@ assert('noviembre cae en vencido', [ven.columnas.length, ven.columnas[0], total(
 assert('recurrentes: 12 meses iguales y nada en vencido', ven.columnas.map(c => total(ven, 'fijos', c)), [0, ...Array(12).fill(10)]);
 assert('vencido el 1/12 es de diciembre', plan({ boletas: [boleta(1, 'Fletes', { vencimiento: '2026-12-01' })] }).columnas[0], '2026-12');
 
+const viejas = ['2026-09-20', '2024-12-23', '2026-11-30', '2025-10-05', '2023-02-01', '2026-11-22'];
+const pv = plan({ boletas: [...viejas, '2027-01-20', '2027-01-05'].map(v => boleta(1, 'Fletes', { vencimiento: v })) });
+assert('detalle de vencido: de la más vieja a la más nueva, con antigüedad', itemsDeDetalle(fila(pv, 'facturas'), 'vencido', HOY).map(i => [i.fecha, i.antiguedad]), [
+  ['2023-02-01', 'hace 3 años'], ['2024-12-23', 'hace 2 años'], ['2025-10-05', 'hace 14 meses'], ['2026-09-20', 'hace 3 meses'], ['2026-11-22', 'hace 1 mes'], ['2026-11-30', 'hace 23 días']]);
+assert('otros meses: mismo orden de siempre, sin antigüedad', itemsDeDetalle(fila(pv, 'facturas'), '2027-01', HOY).map(i => [i.fecha, i.antiguedad]), [['2027-01-05', undefined], ['2027-01-20', undefined]]);
+assert('límites de la antigüedad', [antiguedad('2024-12-24', HOY), antiguedad('2026-01-31', new Date(2026, 1, 28)), antiguedad('2026-11-30', new Date(2026, 11, 1))], ['hace 23 meses', 'hace 1 mes', 'hace 1 día']);
+
 console.log('\n── cheques ──');
 const ch = (tipo, estado, monto) => ({ tipo, estado, monto, fecha_cobro: '2027-03-05', contraparte: 'X' });
 const pch = plan({ cheques: [ch('emitido', 'cartera', 11), ch('recibido', 'cartera', 22), ch('emitido', 'efectivizado', 100), ch('recibido', 'endosado', 100), ch('recibido', 'rechazado', 100)] });
@@ -67,7 +74,13 @@ assert('con el índice de su mes no es estimada', fila(real, 'alq_pagar').celdas
 const est = alq([q('a', 'ji2', '2027-03-01', '2027-02-01', 100)], { ajustes: [{ cuota_id: 'a', tipo: 'descuento', monto: 1000 }, { cuota_id: 'a', tipo: 'ajuste_favor', monto: 100 }, { cuota_id: 'z', tipo: 'descuento', monto: 5 }] });
 assert('sin índice: último de su serie, con ajustes', [total(est, 'alq_pagar', '2027-03'), fila(est, 'alq_pagar').celdas['2027-03'].estimado], [5516988.9, true]);
 const sin = alq([q('m', 'mau', '2026-12-01', '2026-12-01', 496), q('m2', 'mau', '2027-01-01', '2027-01-01', 496), q('m3', 'mau', '2029-01-01', '2029-01-01', 496)]);
-assert('serie sin índices: 0 y aviso (solo las de la ventana)', [conImporte(sin), sin.avisos], [{}, ['2 cuotas sin ningún índice cargado no están sumadas']]);
+assert('serie sin índices: 0 y aviso (solo las de la ventana)', [conImporte(sin), sin.avisos], [{}, ['2 cuotas sin ningún índice cargado no están sumadas: Pastaje\u00a0Mauricio\u00a0(2)']]);
+const variasSin = plan({ contratos: [...contratos, { id: 'az', nombre: 'Campo Azcona', sentido: 'paga', activo: true }], cuotas: [
+  q('1', 'ji2', '2026-12-01', '2026-11-01', 1), q('2', 'az', '2026-12-01', '2026-11-01', 1), q('3', 'ji2', '2027-03-01', '2027-02-01', 1),
+  q('4', 'mg2', '2026-10-01', '2026-09-01', 1), q('5', 'off', '2026-12-01', '2026-11-01', 1), q('6', 'az', '2026-12-01', '2026-11-01', 1, { fecha_pago: '2026-12-02' })] });
+assert('el aviso agrupa por contrato (sin inactivos ni pagadas)', variasSin.avisos,
+  ['4 cuotas sin ningún índice cargado no están sumadas: Campo\u00a0Azcona\u00a0(1), José Ignacio\u00a02\u00a0(2), María Gabriela\u00a02\u00a0(1)']);
+assert('una sola: en singular', alq([q('m', 'mau', '2026-12-01', '2026-12-01', 1)]).avisos, ['1 cuota sin ningún índice cargado no está sumada: Pastaje\u00a0Mauricio\u00a0(1)']);
 assert('Mauricio es ingreso', conImporte(alq([q('m', 'mau', '2026-12-01', '2026-12-01', 10, { indice: 5, total: 50, neto: 50 })])), { alq_cobrar: 50 });
 assert('con fecha_pago o contrato inactivo: nada', conImporte(alq([
   q('a', 'ji2', '2026-12-01', '2026-11-01', 100, { neto: 500, indice: 5, fecha_pago: '2026-12-10' }), q('o', 'off', '2026-12-01', '2026-11-01', 100)])), {});

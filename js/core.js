@@ -181,7 +181,7 @@ function showSection(id, el) {
     alquileres:'Alquileres',
     boletas:'Facturas recibidas', facturas_emitidas:'Facturas emitidas',
     notas_credito:'Notas de crédito', notas_debito:'Notas de débito', movimientos:'Movimientos',
-    retenciones:'Retenciones', balance:'Balance mensual', cheques:'Cheques', extractos:'Extractos bancarios', sueldos:'Sueldos',
+    retenciones:'Retenciones', balance:'Balance mensual', cheques:'Cheques', extractos:'Extractos bancarios', proyecciones:'Proyecciones', sueldos:'Sueldos',
     lluvias:'Lluvias',
     tareas:'Tareas',
   };
