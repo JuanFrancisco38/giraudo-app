@@ -181,7 +181,7 @@ function showSection(id, el) {
     alquileres:'Alquileres',
     boletas:'Facturas recibidas', facturas_emitidas:'Facturas emitidas',
     notas_credito:'Notas de crédito', notas_debito:'Notas de débito', movimientos:'Movimientos',
-    retenciones:'Retenciones', balance:'Balance mensual', cheques:'Cheques', sueldos:'Sueldos',
+    retenciones:'Retenciones', balance:'Balance mensual', cheques:'Cheques', extractos:'Extractos bancarios', sueldos:'Sueldos',
     lluvias:'Lluvias',
     tareas:'Tareas',
   };
@@ -207,6 +207,7 @@ function showSection(id, el) {
   if (id === 'mantenimiento') cargarMantenimiento();
   if (id === 'liq_hacienda') { liqhacAlEntrar(); cargarLiqHacienda(); }
   if (id === 'cheques') cargarTodosCheques();
+  if (id === 'extractos') cargarExtractos();
   if (id === 'retenciones') alqRenderRetPracticadas();
   if (id === 'dashboard') cargarDashboard();
   if (id === 'lluvias') cargarLluvias();

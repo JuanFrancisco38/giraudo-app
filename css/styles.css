@@ -184,3 +184,41 @@ tr:hover td{background:var(--gris)}
 .alq-cal-item.pagada,.alq-cal-leyenda .pagada{--cal-color:var(--verde)}
 .alq-cal-item.cobro,.alq-cal-leyenda .cobro{--cal-color:#7cbf5e}
 .alq-cal-item.pendiente{--cal-color:var(--texto-suave)}
+
+/* ── Extractos bancarios ────────────────────────────────────────────────────── */
+.ext-botones{display:flex;gap:8px;flex-wrap:wrap}
+.ext-suave{color:var(--texto-suave);font-size:11px}
+.ext-faltantes{margin:0 16px 14px;background:var(--amarillo-claro);border-left:3px solid var(--amarillo);border-radius:8px;font-size:13px}
+.ext-faltantes summary{padding:12px 14px;cursor:pointer;font-weight:600}
+.ext-faltantes button{display:block;width:100%;min-height:36px;padding:8px 14px;font:inherit;text-align:left;color:var(--texto);background:none;border:0;border-top:1px solid var(--gris-borde);cursor:pointer}
+.ext-faltantes button:hover{background:var(--bordo-claro);color:var(--bordo)}
+.ext-scroll{overflow-x:auto;padding:0 16px 16px}
+@media (max-width:1099px){.ext-grilla{min-width:960px}}
+.ext-fila{display:grid;grid-template-columns:150px repeat(12,minmax(0,1fr));gap:0 3px;padding:4px 0;border-bottom:1px solid var(--gris-borde)}
+.ext-cuenta{grid-column:1;grid-row:1;display:flex;flex-direction:column;justify-content:center;gap:1px;padding:4px 6px 4px 0;font-size:12px;overflow-wrap:anywhere;position:sticky;left:0;z-index:1;background:var(--blanco)}
+.ext-encabezado{font-size:12px;font-weight:700}
+.ext-mes{display:flex;flex-direction:column;align-items:center;gap:3px;text-transform:capitalize}
+.ext-zip{min-height:24px;padding:2px 8px;font:inherit;font-size:11px;color:var(--bordo);background:var(--blanco);border:1px solid var(--bordo);border-radius:5px;cursor:pointer}
+.ext-zip:hover{background:var(--bordo);color:var(--blanco)}
+.ext-celda{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;min-width:0;min-height:62px;padding:4px 2px;font:inherit;font-size:11px;color:var(--texto-suave);background:var(--gris);border:1px solid var(--gris-borde);border-radius:6px}
+.ext-celda.viene{padding-left:13px;border-left-style:dashed;border-top-left-radius:0;border-bottom-left-radius:0}
+.ext-celda.continua{padding-right:13px;border-right-style:dashed;border-top-right-radius:0;border-bottom-right-radius:0}
+.ext-celda.cargado{color:var(--verde);background:var(--verde-claro);border-color:var(--verde)}
+.ext-celda.falta{color:var(--texto);font-weight:600;background:var(--amarillo-claro);border-color:var(--amarillo)}
+.ext-celda.futuro{opacity:.55}
+button.ext-celda{cursor:pointer}
+button.ext-celda:hover,button.ext-celda:focus-visible{outline:2px solid var(--bordo);color:var(--bordo)}
+.ext-nombre{max-width:100%;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.ext-acciones{display:flex;flex-wrap:wrap;justify-content:center;gap:2px}
+.ext-acciones button{min-width:26px;height:24px;font-size:12px;line-height:1;color:var(--verde);background:var(--blanco);border:1px solid var(--gris-borde);border-radius:4px;cursor:pointer}
+.ext-acciones button:hover{border-color:var(--bordo);background:var(--bordo-claro)}
+.ext-flecha{position:absolute;top:50%;transform:translateY(-50%);font-size:11px}
+.ext-flecha.antes{left:1px}
+.ext-flecha.sigue{right:1px}
+.ext-modal{max-height:calc(100vh - 32px);overflow-y:auto}
+.ext-modal-cuerpo{display:flex;flex-direction:column;gap:12px;padding:16px}
+.ext-modal-cuerpo input,.ext-modal-cuerpo select,.ext-modal-cuerpo textarea{width:100%;min-width:0;font-family:inherit}
+.ext-item{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:8px;padding-top:10px;border-top:1px solid var(--gris-borde);font-size:13px}
+.ext-item.inactiva strong{color:var(--texto-suave)}
+.ext-item-botones,.ext-pie{display:flex;gap:6px}
+.ext-pie{justify-content:flex-end}

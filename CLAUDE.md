@@ -86,6 +86,10 @@ npm test             # corre test_margenes.js y test_alquileres.js
 - El calendario de vencimientos (pestaña Contratos) calcula en `js/contabilidad/alquileres_calendario.js`
   (puro, sin DOM); el dibujo está en `_alqRenderCalendario` de `alquileres.js`. No guarda nada.
 
+## Extractos bancarios
+- Solo se guarda y descarga el documento de cada cuenta y período, sin leerlo. Períodos en `js/contabilidad/extractos_calc.js` (puro);
+  pantalla en `extractos.js`. Tablas en `sql/30_extractos_bancarios.sql` (solo admin; Juan lo corre en Supabase).
+
 ## Permisos de pantallas
 - Toda sección nueva se agrega a `SECCION_MODULO` en `js/auth.js`.
   Si no está en el mapa, queda visible solo para admin.
