@@ -1,0 +1,72 @@
+// Stock valorizado (granos y animales)
+// Ejecutar: node tests/test_stock.js
+'use strict';
+const fs = require('fs'), path = require('path');
+const S = require('../js/contabilidad/stock_calc.js');
+
+let passed = 0, failed = 0;
+function assert(label, got, expected) {
+  if (JSON.stringify(got) === JSON.stringify(expected)) { console.log(`  ✅ ${label}`); passed++; }
+  else { console.log(`  ❌ ${label} — esperado ${JSON.stringify(expected)}, obtenido ${JSON.stringify(got)}`); failed++; }
+}
+const HOY = new Date(2026, 11, 23, 22, 30);
+const pr = (producto, precio, fecha = '2026-12-15', unidad = '$/tn', extra = {}) => ({ producto, precio, fecha, unidad, ...extra });
+
+console.log('\n── precios ──');
+const precios = [pr('Maiz', 180000, '2026-11-01'), pr('Maíz', 200000, '2026-12-10', '$/tn', { created_at: '2026-12-10T10:00' }),
+  pr('MAÍZ ', 210000, '2026-12-10', '$/tn', { created_at: '2026-12-10T15:00' }), pr('Soja', 1, '2026-12-20')];
+assert('la más reciente; a igual fecha, la última cargada; sin importar acentos', [S.ultimoPrecio(precios, 'Maíz').precio, S.ultimoPrecio(precios, 'maiz').precio], [210000, 210000]);
+assert('sin filas: null', [S.ultimoPrecio(precios, 'Trigo'), S.ultimoPrecio([], 'Soja'), S.ultimoPrecio(null, 'Soja')], [null, null, null]);
+assert('60 días no, 61 sí', [S.precioDesactualizado('2026-10-24', HOY), S.precioDesactualizado('2026-10-23', HOY)], [false, true]);
+
+console.log('\n── campañas ──');
+assert('dic 2026', S.campaniasVigentes(HOY), ['25/26', '26/27']);
+assert('mar 2027 y 30/6/2027, igual', [S.campaniasVigentes(new Date(2027, 2, 1)), S.campaniasVigentes(new Date(2027, 5, 30))], [['25/26', '26/27'], ['25/26', '26/27']]);
+assert('1/7/2027 cambia', S.campaniasVigentes(new Date(2027, 6, 1)), ['26/27', '27/28']);
+
+console.log('\n── stock de granos ──');
+const dep = (grano, kg_neto, campania = '25/26') => ({ grano, kg_neto, campania });
+const liq = (grano, kg, observacion, campania = '25/26') => ({ grano, kg, observacion, campania });
+const stock = S.stockPorGrano({ campanias: ['25/26', '26/27'],
+  certificaciones: [dep('Soja', 100000), dep('Soja', '50000', '2026/27'), dep('Soja', 999, '24/25'), dep('Maíz', 1000), dep('Trigo', 10)],
+  liquidaciones: [liq('soja ', 30000, 'Venta'), liq('Soja', 20000, 'Canje'), liq('Soja', 5000, 'Ajuste calidad'), liq('Soja', 777, 'Venta', '24/25'), liq('Maiz', 4000, 'Venta')] });
+assert('depósitos − ventas − canje, sin ajuste ni otras campañas', stock.find(g => g.grano === 'Soja'), { grano: 'Soja', depositado: 150000, vendido: 50000, kg: 100000 });
+assert('ventas mayores que depósitos: negativo', stock.find(g => g.grano === 'Maíz').kg, -3000);
+
+console.log('\n── valor de granos ──');
+const g = S.valorizarGranos({ stock, precios: [pr('Soja', 300000), pr('Maíz', 200000, '2026-01-01')], hoy: HOY });
+const gr = n => g.filas.find(f => f.grano === n);
+assert('100.000 kg × $ 300.000/tn', gr('Soja').valor, 30000000);
+assert('sin precio: null', [gr('Trigo').valor, gr('Trigo').precio], [null, null]);
+assert('negativo no suma y avisa', [gr('Maíz').valor, g.total, g.avisos], [null, 30000000, ['Stock negativo: revisar certificaciones y liquidaciones']]);
+assert('marca el precio viejo', [gr('Soja').desactualizado, gr('Maíz').desactualizado], [false, true]);
+
+console.log('\n── animales ──');
+const an = (id, categoria, extra = {}) => ({ id, categoria, activo: true, rodeo_id: 'r1', ...extra });
+const kg = (unidad, ...p) => p.map(([n, v]) => pr(n, v, '2026-12-15', unidad));
+const val = (animales, extra = {}) => S.valorizarAnimales({ animales, rodeos: [{ id: 'r1', activo: true }, { id: 'r2', activo: false }], pesadas: [], precios: kg('$/kg', ['Novillo', 2500], ['Vaca preñada', 2000]), hoy: HOY, ...extra });
+const novillos = Array.from({ length: 10 }, (_, i) => an('n' + i, 'Novillo'));
+const pesada = (animal_id, peso_kg, fecha = '2026-12-01', extra = {}) => ({ animal_id, peso_kg, fecha, ...extra });
+const diez = val(novillos, { pesadas: novillos.map(n => pesada(n.id, 400)) });
+assert('10 novillos de 400 kg a $ 2.500', [diez.filas[0].valor, diez.total], [10000000, 10000000]);
+const ocho = val(novillos, { pesadas: novillos.slice(2).map(n => pesada(n.id, 400)) }).filas[0];
+assert('2 sin peso: valoriza 8 de 10', [ocho.cabezas, ocho.conPeso, ocho.kgPromedio, ocho.valor], [10, 8, 400, 8000000]);
+const vaca = val([an('v', 'Vaca', { peso_inicial: 450 })]);
+assert('Vaca: cabezas y valor null', [vaca.filas[0].cabezas, vaca.filas[0].valor, vaca.total], [1, null, 0]);
+assert('ningún animal con peso: null, no 0', val([an('n', 'Novillo')]).filas[0].valor, null);
+assert('última pesada > peso_inicial; a igual fecha, la última cargada', [...S.pesosActuales([an('a', '', { peso_inicial: 100 }), an('b', '', { peso_inicial: 90 }), an('c', '')], [
+  pesada('a', 300, '2026-11-01', { created_at: '1' }), pesada('a', 310, '2026-11-01', { created_at: '2' }), pesada('a', 200, '2026-05-01')]).values()], [310, 90, null]);
+assert('dados de baja y rodeos inactivos no cuentan; sin rodeo sí', val([an('1', 'Novillo'), an('2', 'Novillo', { activo: false }), an('3', 'Novillo', { rodeo_id: 'r2' }), an('4', 'Novillo', { rodeo_id: null })]).cabezas, 2);
+assert('plurales y mayúsculas van a la misma categoría', val([an('1', 'Vacas Preñadas'), an('2', 'Vaca Preñada'), an('3', 'Vacas')]).filas.map(f => [f.categoria, f.cabezas]), [['Vaca Preñada', 2], ['Vaca', 1]]);
+assert('mapa de categorías', ['Ternero', 'Ternera', 'Novillo', 'Vaquillona', 'Vaca Preñada', 'Vaca', 'Toro', 'Torito', 'Novillito', 'Otro'].map(S.categoriaAProducto),
+  ['Ternero invernada', 'Ternera invernada', 'Novillo', 'Vaquillona invernada', 'Vaca preñada', null, null, null, null, null]);
+const cab = val([an('1', 'Vaca Preñada', { peso_inicial: 400 })], { precios: kg('$/cab', ['Vaca preñada', 1500000]) }).filas[0];
+assert('un precio en $/cab no se multiplica por kilos', [cab.valor, cab.motivo], [null, 'El precio cargado está en $/cab, no en $/kg']);
+assert('la hotelería no entra: Proyecciones no la carga', /['"]hoteleria['"]/.test(fs.readFileSync(path.join(__dirname, '../js/contabilidad/proyecciones.js'), 'utf8')), false);
+assert('ni cambia nada si se la pasan', val(novillos, { hoteleria: [an('h', 'Novillo', { cantidad: 50 })] }).cabezas, 10);
+
+console.log('\n── total ──');
+assert('granos + animales', S.totalStock(g, diez), 40000000);
+
+console.log(`\n${passed} OK, ${failed} fallidos`);
+process.exit(failed ? 1 : 0);

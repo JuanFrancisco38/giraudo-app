@@ -44,6 +44,7 @@ async function cargarProyecciones() {
   }
   _proyPlanilla = armarPlanilla({ hoy: new Date(), ...Object.fromEntries(CARGAS.map((c, i) => [c[0], datos[i]])) });
   _proyRender(cont);
+  _cargarStock(); // aparte: es informativo, la planilla no lo espera ni depende de él
 }
 
 const _proySuma = valores => valores.reduce((s, v) => s + v, 0);
@@ -70,6 +71,7 @@ function _proyRender(cont) {
     ${p.avisos.map(a => `<div class="alert alert-warning">⚠️ ${_proyEsc(a)}</div>`).join('')}
     ${_htmlPlanilla(p)}
     <div id="proy-detalle"></div>
+    <div id="proy-stock" class="proy-stock"></div>
     <details class="proy-graficos"><summary>Ver gráficos</summary>${graficos.map(_htmlGrafico).join('')}</details>`;
 }
 
@@ -154,6 +156,58 @@ function _htmlDetalleProy(fila, columna) {
       <tbody>${items.map(i => `<tr>${columnas.map(([, valor, c]) => `<td class="${c || ''}">${valor(i)}</td>`).join('')}</tr>`).join('')}</tbody>
       <tfoot><tr><td colspan="${columnas.length - 1}" class="num">Total</td><td class="num" style="color:${color}">${fmtMonto(celda.total, 'ARS')}</td></tr></tfoot>
     </table></div></div>`;
+}
+
+// ── Stock valorizado (informativo) ───────────────────────────
+
+async function _cargarStock() {
+  const cont = document.getElementById('proy-stock');
+  const titulo = '<h4>Stock valorizado <span>(informativo, no entra en el saldo)</span></h4>';
+  cont.innerHTML = titulo + '<p class="proy-nota">Cargando...</p>';
+  const CARGAS = [
+    ['certificaciones de granos', 'certificaciones', '?tipo=eq.deposito'],
+    ['liquidaciones de granos',   'liquidaciones_granos'],
+    ['precios',                   'precios'],
+    ['animales',                  'animales_rodeo', '?activo=eq.true'],
+    ['rodeos',                    'rodeos'],
+    ['pesadas',                   'pesadas_animal'],
+  ];
+  const datos = await Promise.all(CARGAS.map(([, tabla, query]) => sbTodo(tabla, query)));
+  const fallaron = CARGAS.filter((_, i) => !datos[i]).map(c => c[0]);
+  if (fallaron.length) {
+    cont.innerHTML = `${titulo}<div class="alert proy-error">No se pudo cargar: ${fallaron.join(', ')}</div>`;
+    return;
+  }
+  const [certs, liquidaciones, precios, animales, rodeos, pesadas] = datos;
+  const hoy = new Date();
+  const campanias = campaniasVigentes(hoy);
+  const granos = valorizarGranos({ stock: stockPorGrano({ certificaciones: certs.map(parseCert), liquidaciones, campanias }), precios, hoy });
+  const hacienda = valorizarAnimales({ animales, rodeos, pesadas, precios, hoy });
+
+  const precio = f => f.precio == null ? `<span class="proy-suave" title="${_proyEsc(f.motivo)}">—</span>`
+    : `${fmtMonto(f.precio, 'ARS')}<small class="${f.desactualizado ? 'proy-viejo" title="Precio desactualizado' : ''}">precio del ${fmtFecha(f.fecha)}</small>`;
+  const valor = (f, sinValor) => f.valor != null ? Math.round(f.valor).toLocaleString('es-AR')
+    : f.precio == null ? `<span class="proy-suave" title="${_proyEsc(f.motivo)}">sin precio</span>` : `<span class="proy-suave">${sinValor}</span>`;
+  const tabla = (encabezados, filas, vacio, nombreTotal, total) => `<div class="proy-stock-tabla"><table>
+    <thead><tr>${encabezados.map(e => `<th>${e}</th>`).join('')}</tr></thead>
+    <tbody>${filas.join('') || `<tr><td colspan="${encabezados.length}" class="proy-suave">${vacio}</td></tr>`}</tbody>
+    <tfoot><tr><td colspan="${encabezados.length - 1}">${nombreTotal}</td><td>${Math.round(total).toLocaleString('es-AR')}</td></tr></tfoot></table></div>`;
+
+  cont.innerHTML = `${titulo}
+    ${granos.avisos.map(a => `<div class="alert alert-warning">⚠️ ${a}</div>`).join('')}
+    <div class="proy-stock-tablas">
+      ${tabla(['Grano', 'Kg en stock', 'Precio $/tn', 'Valor $'], granos.filas.map(f => `<tr><td>${_proyEsc(f.grano)}</td>
+        <td class="${f.kg < 0 ? 'proy-neg' : ''}">${Math.round(f.kg).toLocaleString('es-AR')}</td><td>${precio(f)}</td><td>${valor(f, 'no suma')}</td></tr>`),
+        `Sin movimientos en ${campanias.join(' y ')}`, 'Total granos', granos.total)}
+      ${tabla(['Categoría', 'Cabezas', 'Kg/cab.', 'Precio $/kg', 'Valor $'], hacienda.filas.map(f => {
+        const title = `${f.conPeso} de ${f.cabezas} con peso${f.conPeso < f.cabezas ? '. Los que no tienen peso no se valorizan' : ''}`;
+        return `<tr><td>${_proyEsc(f.categoria)}</td><td>${f.cabezas}</td>
+          <td title="${title}">${f.kgPromedio == null ? '—' : Math.round(f.kgPromedio)}${f.conPeso < f.cabezas ? `<small>${f.conPeso} de ${f.cabezas} con peso</small>` : ''}</td>
+          <td>${precio(f)}</td><td title="${title}">${valor(f, 'sin peso')}</td></tr>`;
+      }), 'Sin animales activos', 'Total animales', hacienda.total)}
+    </div>
+    <div class="proy-stock-total">Stock valorizado total: $ ${Math.round(totalStock(granos, hacienda)).toLocaleString('es-AR')}</div>
+    <p class="proy-nota">Valores a precios de referencia de Precios relativos. No incluye la hotelería (animales de terceros). Granos de las campañas ${campanias.join(' y ')}.</p>`;
 }
 
 // ── Gráficos ─────────────────────────────────────────────────

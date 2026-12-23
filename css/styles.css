@@ -267,3 +267,22 @@ button.ext-celda:hover,button.ext-celda:focus-visible{outline:2px solid var(--bo
 .proy-graficos summary{padding:10px 0;font-size:13px;font-weight:600;color:var(--bordo);cursor:pointer}
 .proy-card{margin-bottom:16px;padding:16px;border:1px solid var(--gris-borde);border-radius:12px}
 @media (max-width:768px){.proy-planilla tr th:first-child{white-space:normal;width:112px;min-width:112px;line-height:1.25}}
+.proy-stock{margin-top:18px;padding:14px;border:1px solid var(--gris-borde);border-radius:10px}
+.proy-stock h4{margin-bottom:10px;font-size:14px}
+.proy-stock h4 span{font-size:12px;font-weight:400;color:var(--texto-suave)}
+.proy-stock-tablas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:14px;align-items:start}
+.proy-stock-tabla{min-width:0;overflow-x:auto}
+.proy-stock table{font-size:12px;font-variant-numeric:tabular-nums}
+.proy-stock th,.proy-stock td{padding:7px 6px;text-align:right;letter-spacing:0;text-transform:none}
+.proy-stock th:first-child,.proy-stock td:first-child{text-align:left}
+.proy-stock td small{display:block;font-size:11px;color:var(--texto-suave)}
+.proy-stock td small.proy-viejo{color:#8a6500;font-weight:600}
+.proy-stock tfoot td{font-weight:700;border-top:2px solid var(--gris-borde)}
+.proy-suave{color:var(--texto-suave)}
+.proy-stock-total{margin-top:12px;font-size:16px;font-weight:700}
+.proy-nota{margin-top:4px;font-size:11px;color:var(--texto-suave)}
+@media (max-width:768px){
+  .proy-stock{padding:10px 8px}
+  .proy-stock table{font-size:11px}
+  .proy-stock th,.proy-stock td{padding:7px 3px}
+}
