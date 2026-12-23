@@ -71,6 +71,25 @@ assert('en las demás, un precio en $/cab no se multiplica por kilos', [cab.valo
 assert('la hotelería no entra: Proyecciones no la carga', /['"]hoteleria['"]/.test(fs.readFileSync(path.join(__dirname, '../js/contabilidad/proyecciones.js'), 'utf8')), false);
 assert('ni cambia nada si se la pasan', val(novillos, { hoteleria: [an('h', 'Novillo', { cantidad: 50 })] }).cabezas, 10);
 
+console.log('\n── vacas preñadas según sus servicios ──');
+const ctx = require('vm').createContext({ console });
+require('vm').runInContext('let animalesRodeo = [{}], serviciosAnimal = [{}], criasInactivas = [{}], campanias = [];'
+  + fs.readFileSync(path.join(__dirname, '../js/ganaderia/ciclos.js'), 'utf8')
+  + ';globalThis.idsPrenadas = idsPrenadas; globalThis.globales = () => [animalesRodeo.length, serviciosAnimal.length, criasInactivas.length];', ctx);
+const vc = (id, x = {}) => an(id, 'Vaca', { sexo: 'Hembra', caravana_interna: id, ...x });
+const sv = (animal_id, fecha, resultado, x = {}) => ({ id: animal_id + fecha, animal_id, fecha, metodo: 'IA', resultado, ...x });
+const vacas = ['prenada', 'pario', 'parioSinCargar', 'vacia', 'reservida', 'sinServicio', 'aborto'].map(i => vc(i));
+const cria = an('cria', 'Ternero', { activo: false, madre_id: 'parioSinCargar', fecha_nacimiento: '2026-08-10' });
+const servicios = [sv('prenada', '2025-11-01', 'Vacía'), sv('prenada', '2026-10-01', 'Preñada'), sv('pario', '2025-11-01', 'Preñada', { fecha_parto: '2026-08-10' }),
+  sv('parioSinCargar', '2025-11-01', 'Preñada'), sv('vacia', '2026-10-01', 'Vacía'), sv('aborto', '2026-06-01', 'Abortó'),
+  sv('reservida', '2025-11-01', 'Preñada', { fecha_parto: '2026-08-10' }), sv('reservida', '2026-11-20', 'Pendiente')];
+const prenadas = ctx.idsPrenadas([...vacas, cria], servicios);
+assert('solo la que sigue preñada (no las paridas, aunque el servicio diga Preñada)', [...prenadas], ['prenada']);
+assert('devuelve los datos de Ganadería como estaban', ctx.globales(), [1, 1, 1]);
+const mezcla = val([...vacas, an('p', 'Vaca Preñada')], { prenadas, precios: kg('$/cab', ['Vaca preñada', 1500000]) });
+assert('pasa a la fila Vaca Preñada y no se cuenta dos veces', [mezcla.filas.map(f => [f.categoria, f.cabezas]), mezcla.cabezas, mezcla.total], [[['Vaca Preñada', 2], ['Vaca', 6]], 8, 3000000]);
+assert('solo cambia a las "Vaca"', val([an('q', 'Vaquillona')], { prenadas: new Set(['q']) }).filas[0].categoria, 'Vaquillona');
+
 console.log('\n── total ──');
 assert('granos + animales', S.totalStock(g, diez), 40000000);
 

@@ -380,6 +380,23 @@ function estadoReprodAnimal(animalId) {
   return estadoReproductivo(animalId).etiqueta;
 }
 
+// Ids de los animales preñados hoy, para pantallas que no pasan por Ganadería (stock de Proyecciones).
+// Presta los datos a los globales de este módulo solo mientras calcula: es sincrónico y los devuelve al salir.
+function idsPrenadas(animales, servicios) {
+  const previos = [animalesRodeo, serviciosAnimal, criasInactivas];
+  animalesRodeo = animales.filter(a => a.activo !== false);
+  serviciosAnimal = servicios;
+  criasInactivas = animales.filter(a => a.activo === false);
+  _rebuildMadreIdx();
+  try {
+    const conServicio = new Set(servicios.map(s => s.animal_id));
+    return new Set(animalesRodeo.filter(a => conServicio.has(a.id) && estadoReprodAnimal(a.id) === 'Preñada').map(a => a.id));
+  } finally {
+    [animalesRodeo, serviciosAnimal, criasInactivas] = previos;
+    _rebuildMadreIdx();
+  }
+}
+
 // ── Regla de vida reproductiva ────────────────────────────────────────────────
 // Una hembra tiene vida reproductiva desde Vaquillona.
 // Si por error de categoría ya tiene servicios, también cuenta (no esconder datos).

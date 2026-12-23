@@ -107,13 +107,15 @@ function pesosActuales(animales, pesadas) {
   return new Map(animales.map(a => [a.id, Number(ultima.get(a.id)?.peso_kg || a.peso_inicial) || null]));
 }
 
-function valorizarAnimales({ animales, rodeos, pesadas, precios, hoy }) {
+// prenadas: Set de ids con preñez vigente (idsPrenadas() de ciclos.js). Una "Vaca" que está ahí cuenta como "Vaca Preñada".
+function valorizarAnimales({ animales, rodeos, pesadas, prenadas, precios, hoy }) {
   const vigentes = animalesVigentes(animales, rodeos);
   const pesos = pesosActuales(vigentes, pesadas);
   const orden = Object.keys(STOCK_CATEGORIA_PRECIO);
   const porCat = new Map();
   vigentes.forEach(a => {
-    const nombre = orden.find(c => _stockClave(c) === _stockClave(a.categoria)) || String(a.categoria || '').trim() || 'Sin categoría';
+    let nombre = orden.find(c => _stockClave(c) === _stockClave(a.categoria)) || String(a.categoria || '').trim() || 'Sin categoría';
+    if (nombre === 'Vaca' && prenadas?.has(a.id)) nombre = 'Vaca Preñada';
     if (!porCat.has(nombre)) porCat.set(nombre, []);
     porCat.get(nombre).push(pesos.get(a.id));
   });

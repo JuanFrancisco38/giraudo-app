@@ -168,9 +168,10 @@ async function _cargarStock() {
     ['certificaciones de granos', 'certificaciones', '?tipo=eq.deposito'],
     ['liquidaciones de granos',   'liquidaciones_granos'],
     ['precios',                   'precios'],
-    ['animales',                  'animales_rodeo', '?activo=eq.true'],
+    ['animales',                  'animales_rodeo'], // también las bajas: una cría vendida o muerta prueba que la madre ya parió
     ['rodeos',                    'rodeos'],
     ['pesadas',                   'pesadas_animal'],
+    ['servicios',                 'servicios_animal'],
   ];
   const datos = await Promise.all(CARGAS.map(([, tabla, query]) => sbTodo(tabla, query)));
   const fallaron = CARGAS.filter((_, i) => !datos[i]).map(c => c[0]);
@@ -178,11 +179,11 @@ async function _cargarStock() {
     cont.innerHTML = `${titulo}<div class="alert proy-error">No se pudo cargar: ${fallaron.join(', ')}</div>`;
     return;
   }
-  const [certs, liquidaciones, precios, animales, rodeos, pesadas] = datos;
+  const [certs, liquidaciones, precios, animales, rodeos, pesadas, servicios] = datos;
   const hoy = new Date();
   const campanias = campaniasVigentes(hoy);
   const granos = valorizarGranos({ stock: stockPorGrano({ certificaciones: certs.map(parseCert), liquidaciones, campanias }), precios, hoy });
-  const hacienda = valorizarAnimales({ animales, rodeos, pesadas, precios, hoy });
+  const hacienda = valorizarAnimales({ animales, rodeos, pesadas, prenadas: idsPrenadas(animales, servicios), precios, hoy });
 
   const precio = f => f.precio == null ? `<span class="proy-suave" title="${_proyEsc(f.motivo)}">—</span>`
     : `${fmtMonto(f.precio, 'ARS')}${f.porCabeza ? '<small>por cabeza</small>' : ''}<small class="${f.desactualizado ? 'proy-viejo" title="Precio desactualizado' : ''}">precio del ${fmtFecha(f.fecha)}</small>`;
@@ -207,7 +208,7 @@ async function _cargarStock() {
       }), 'Sin animales activos', 'Total animales', hacienda.total)}
     </div>
     <div class="proy-stock-total">Stock valorizado total: $ ${Math.round(totalStock(granos, hacienda)).toLocaleString('es-AR')}</div>
-    <p class="proy-nota">Valores a precios de referencia de Precios relativos. No incluye la hotelería (animales de terceros). Granos de las campañas ${campanias.join(' y ')}.</p>`;
+    <p class="proy-nota">Valores a precios de referencia de Precios relativos. No incluye la hotelería (animales de terceros). Vaca Preñada incluye las "Vaca" con preñez vigente en Ganadería. Granos de las campañas ${campanias.join(' y ')}.</p>`;
 }
 
 // ── Gráficos ─────────────────────────────────────────────────
