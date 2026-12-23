@@ -172,6 +172,7 @@ async function _cargarStock() {
     ['rodeos',                    'rodeos'],
     ['pesadas',                   'pesadas_animal'],
     ['servicios',                 'servicios_animal'],
+    ['RENSPA',                    'renspas'],
   ];
   const datos = await Promise.all(CARGAS.map(([, tabla, query]) => sbTodo(tabla, query)));
   const fallaron = CARGAS.filter((_, i) => !datos[i]).map(c => c[0]);
@@ -179,11 +180,12 @@ async function _cargarStock() {
     cont.innerHTML = `${titulo}<div class="alert proy-error">No se pudo cargar: ${fallaron.join(', ')}</div>`;
     return;
   }
-  const [certs, liquidaciones, precios, animales, rodeos, pesadas, servicios] = datos;
+  const [certs, liquidaciones, precios, animales, rodeos, pesadas, servicios, renspas] = datos;
   const hoy = new Date();
   const campanias = campaniasVigentes(hoy);
   const granos = valorizarGranos({ stock: stockPorGrano({ certificaciones: certs.map(parseCert), liquidaciones, campanias }), precios, hoy });
-  const hacienda = valorizarAnimales({ animales, rodeos, pesadas, prenadas: idsPrenadas(animales, servicios), precios, hoy });
+  const { propios, excluidos } = separarTerceros(animales, rodeos, renspas);
+  const hacienda = valorizarAnimales({ animales: propios, rodeos, pesadas, prenadas: idsPrenadas(propios, servicios), precios, hoy });
 
   const precio = f => f.precio == null ? `<span class="proy-suave" title="${_proyEsc(f.motivo)}">—</span>`
     : `${fmtMonto(f.precio, 'ARS')}${f.porCabeza ? '<small>por cabeza</small>' : ''}<small class="${f.desactualizado ? 'proy-viejo" title="Precio desactualizado' : ''}">precio del ${fmtFecha(f.fecha)}</small>`;
@@ -200,15 +202,16 @@ async function _cargarStock() {
       ${tabla(['Grano', 'Kg en stock', 'Precio $/tn', 'Valor $'], granos.filas.map(f => `<tr><td>${_proyEsc(f.grano)}</td>
         <td class="${f.kg < 0 ? 'proy-neg' : ''}">${Math.round(f.kg).toLocaleString('es-AR')}</td><td>${precio(f)}</td><td>${valor(f, 'no suma')}</td></tr>`),
         `Sin movimientos en ${campanias.join(' y ')}`, 'Total granos', granos.total)}
-      ${tabla(['Categoría', 'Cabezas', 'Kg/cab.', 'Precio $/kg', 'Valor $'], hacienda.filas.map(f => {
+      <div>${tabla(['Categoría', 'Cabezas', 'Kg/cab.', 'Precio $/kg', 'Valor $'], hacienda.filas.map(f => {
         const title = `${f.conPeso} de ${f.cabezas} con peso${f.porCabeza ? '. Se valoriza por cabeza' : f.conPeso < f.cabezas ? '. Los que no tienen peso no se valorizan' : ''}`;
         return `<tr><td>${_proyEsc(f.categoria)}</td><td>${f.cabezas}</td>
           <td title="${title}">${f.kgPromedio == null ? '—' : Math.round(f.kgPromedio)}${f.conPeso < f.cabezas ? `<small>${f.conPeso} de ${f.cabezas} con peso</small>` : ''}</td>
           <td>${precio(f)}</td><td title="${title}">${valor(f, 'sin peso')}</td></tr>`;
       }), 'Sin animales activos', 'Total animales', hacienda.total)}
+        ${excluidos.length ? `<p class="proy-excluidos">${_proyEsc(avisoTerceros(excluidos))}</p>` : ''}</div>
     </div>
     <div class="proy-stock-total">Stock valorizado total: $ ${Math.round(totalStock(granos, hacienda)).toLocaleString('es-AR')}</div>
-    <p class="proy-nota">Valores a precios de referencia de Precios relativos. No incluye la hotelería (animales de terceros). Vaca Preñada incluye las "Vaca" con preñez vigente en Ganadería. Granos de las campañas ${campanias.join(' y ')}.</p>`;
+    <p class="proy-nota">Valores a precios de referencia de Precios relativos. No incluye la hotelería ni los animales con RENSPA de terceros. Vaca Preñada incluye las "Vaca" con preñez vigente en Ganadería. Granos de las campañas ${campanias.join(' y ')}.</p>`;
 }
 
 // ── Gráficos ─────────────────────────────────────────────────

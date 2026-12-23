@@ -271,7 +271,9 @@ button.ext-celda:hover,button.ext-celda:focus-visible{outline:2px solid var(--bo
 .proy-stock h4{margin-bottom:10px;font-size:14px}
 .proy-stock h4 span{font-size:12px;font-weight:400;color:var(--texto-suave)}
 .proy-stock-tablas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:14px;align-items:start}
-.proy-stock-tabla{min-width:0;overflow-x:auto}
+.proy-stock-tablas>div{min-width:0}
+.proy-stock-tabla{overflow-x:auto}
+.proy-excluidos{margin-top:8px;font-size:12px}
 .proy-stock table{font-size:12px;font-variant-numeric:tabular-nums}
 .proy-stock th,.proy-stock td{padding:7px 6px;text-align:right;letter-spacing:0;text-transform:none}
 .proy-stock th:first-child,.proy-stock td:first-child{text-align:left}

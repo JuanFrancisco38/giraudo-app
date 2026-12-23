@@ -75,6 +75,10 @@ function _stockPrecio(precios, producto, unidades, hoy) {
 
 const _stockTotal = filas => _stockR2(filas.reduce((s, f) => s + (f.valor || 0), 0));
 
+// Nombre de la categoría como está en el mapa ("Vacas" → "Vaca"); si no está, como viene
+const _stockCategoria = a => Object.keys(STOCK_CATEGORIA_PRECIO).find(c => _stockClave(c) === _stockClave(a.categoria))
+  || String(a.categoria || '').trim() || 'Sin categoría';
+
 function valorizarGranos({ stock, precios, hoy }) {
   const filas = stock.map(g => {
     const p = _stockPrecio(precios, g.grano, ['$/tn'], hoy);
@@ -97,6 +101,33 @@ function animalesVigentes(animales, rodeos) {
   return animales.filter(a => a.activo !== false && !inactivos.has(a.rodeo_id));
 }
 
+// Dueño según el RENSPA, como subRenspa() de Ganadería. Es nuestro lo que no tiene RENSPA o tiene uno a nombre de Giraudo.
+// propios: lo nuestro, con las bajas. excluidos: lo ajeno que sigue en el campo, [{ propietario, categorias: [{ categoria, cabezas }] }]
+function separarTerceros(animales, rodeos, renspas) {
+  const duenos = new Map(renspas.map(r => [r.id, String(r.propietario || '').trim()]));
+  const dueno = a => a.renspa_id ? duenos.get(a.renspa_id) || 'Otro' : 'Propio';
+  const esNuestro = a => !a.renspa_id || _stockClave(dueno(a)).includes('giraudo');
+  const orden = Object.keys(STOCK_CATEGORIA_PRECIO);
+  const pos = c => orden.includes(c) ? orden.indexOf(c) : orden.length;
+  const porDueno = new Map();
+  animalesVigentes(animales, rodeos).filter(a => !esNuestro(a)).forEach(a => {
+    if (!porDueno.has(dueno(a))) porDueno.set(dueno(a), new Map());
+    const cats = porDueno.get(dueno(a)), cat = _stockCategoria(a);
+    cats.set(cat, (cats.get(cat) || 0) + 1);
+  });
+  return { propios: animales.filter(esNuestro),
+    excluidos: [...porDueno].sort(([a], [b]) => a.localeCompare(b, 'es')).map(([propietario, cats]) => ({ propietario,
+      categorias: [...cats].sort(([a], [b]) => pos(a) - pos(b)).map(([categoria, cabezas]) => ({ categoria, cabezas })) })) };
+}
+
+// "Excluidos por ser de terceros: Soria (28 vacas, 1 ternero)". '' si no hay
+function avisoTerceros(excluidos) {
+  if (!excluidos.length) return '';
+  const nombre = (c, n) => c === 'Sin categoría' || n === 1 ? c.toLowerCase() : c.toLowerCase().split(' ').map(p => p.replace(/s?$/, 's')).join(' ');
+  return 'Excluidos por ser de terceros: ' + excluidos.map(e =>
+    `${e.propietario} (${e.categorias.map(c => `${c.cabezas} ${nombre(c.categoria, c.cabezas)}`).join(', ')})`).join('; ');
+}
+
 // Último peso de cada animal: la pesada más reciente; si no tiene, peso_inicial; si tampoco, null
 function pesosActuales(animales, pesadas) {
   const ultima = new Map();
@@ -114,7 +145,7 @@ function valorizarAnimales({ animales, rodeos, pesadas, prenadas, precios, hoy }
   const orden = Object.keys(STOCK_CATEGORIA_PRECIO);
   const porCat = new Map();
   vigentes.forEach(a => {
-    let nombre = orden.find(c => _stockClave(c) === _stockClave(a.categoria)) || String(a.categoria || '').trim() || 'Sin categoría';
+    let nombre = _stockCategoria(a);
     if (nombre === 'Vaca' && prenadas?.has(a.id)) nombre = 'Vaca Preñada';
     if (!porCat.has(nombre)) porCat.set(nombre, []);
     porCat.get(nombre).push(pesos.get(a.id));
@@ -137,5 +168,5 @@ const totalStock = (granos, animales) => _stockR2(granos.total + animales.total)
 
 if (typeof module !== 'undefined') {
   module.exports = { STOCK_CATEGORIA_PRECIO, campaniasVigentes, stockPorGrano, ultimoPrecio, precioDesactualizado, valorizarGranos,
-    categoriaAProducto, animalesVigentes, pesosActuales, valorizarAnimales, totalStock };
+    categoriaAProducto, animalesVigentes, separarTerceros, avisoTerceros, pesosActuales, valorizarAnimales, totalStock };
 }

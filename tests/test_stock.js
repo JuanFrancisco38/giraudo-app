@@ -99,6 +99,21 @@ const mezcla = val([...vacas, an('p', 'Vaca Preñada')], { prenadas, precios: kg
 assert('pasa a la fila Vaca Preñada y no se cuenta dos veces', [mezcla.filas.map(f => [f.categoria, f.cabezas]), mezcla.cabezas, mezcla.total], [[['Vaca Preñada', 2], ['Vaca', 6]], 8, 3000000]);
 assert('solo cambia a las "Vaca"', val([an('q', 'Vaquillona')], { prenadas: new Set(['q']) }).filas[0].categoria, 'Vaquillona');
 
+console.log('\n── animales de terceros (RENSPA) ──');
+const renspas = [{ id: 'g', propietario: 'GIRAUDO SH' }, { id: 's', propietario: 'Soria Raimondetto Francisco' }, { id: 'p', propietario: 'Pérez' }];
+const campo = [an('propia', 'Vaca'), an('nuestra', 'Vaca', { renspa_id: 'g' }), an('s1', 'Vaca', { renspa_id: 's' }), an('s2', 'Vacas', { renspa_id: 's' }),
+  an('s3', 'Ternero', { renspa_id: 's' }), an('baja', 'Vaca', { renspa_id: 's', activo: false }), an('otroRodeo', 'Vaca', { renspa_id: 's', rodeo_id: 'r2' }),
+  an('p1', 'Vaca Preñada', { renspa_id: 'p' }), an('p2', 'Vaca Preñada', { renspa_id: 'p' }), an('huerfana', 'Toro', { renspa_id: 'borrado' })];
+const sep = S.separarTerceros(campo, [{ id: 'r2', activo: false }], renspas);
+assert('nuestro: sin RENSPA o con RENSPA Giraudo', sep.propios.map(a => a.id), ['propia', 'nuestra']);
+assert('aviso por propietario y categoría, solo lo que sigue en el campo', S.avisoTerceros(sep.excluidos),
+  'Excluidos por ser de terceros: Otro (1 toro); Pérez (2 vacas preñadas); Soria Raimondetto Francisco (1 ternero, 2 vacas)');
+assert('sin terceros: sin aviso', S.avisoTerceros(S.separarTerceros(campo.slice(0, 2), [], renspas).excluidos), '');
+const srvTerceros = ['nuestra', 's1'].map(i => sv(i, '2026-10-01', 'Preñada'));
+const hembras = sep.propios.map(a => ({ ...a, sexo: 'Hembra' }));
+assert('las preñadas de terceros tampoco cuentan', [...ctx.idsPrenadas(hembras, srvTerceros)], ['nuestra']);
+assert('el cuadro valoriza solo lo nuestro', val(sep.propios, { prenadas: new Set(['nuestra']), precios: kg('$/cab', ['Vaca preñada', 1500000], ['Vaca descarte', 900000]) }).total, 2400000);
+
 console.log('\n── total ──');
 assert('granos + animales', S.totalStock(g, diez), 40000000);
 

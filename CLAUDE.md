@@ -94,7 +94,7 @@ npm test             # corre test_margenes.js y test_alquileres.js
 - La planilla se calcula en `js/contabilidad/proyecciones_calc.js` (puro). Cada importe se cuenta una sola vez: los alquileres
   salen de sus cuotas, nunca de la boleta (`alquiler_cuota_id`), y los `RUBROS_FIJOS` van solo en "Costos fijos".
 - El cuadro "Stock valorizado" es informativo (no entra en el saldo) y se calcula en `js/contabilidad/stock_calc.js` (puro). El plantel
-  vigente es `animales_rodeo` con `activo = true` (la tabla `animales` es la vieja) y los precios salen de `precios`.
+  vigente es `animales_rodeo` con `activo = true` (la tabla `animales` es la vieja), sin los que tienen RENSPA de un propietario que no sea Giraudo, y los precios salen de `precios`.
 
 ## Permisos de pantallas
 - Toda sección nueva se agrega a `SECCION_MODULO` en `js/auth.js`.
