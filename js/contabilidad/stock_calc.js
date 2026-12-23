@@ -9,13 +9,13 @@ const STOCK_CATEGORIA_PRECIO = {
   'Novillo':      'Novillo',
   'Vaquillona':   'Vaquillona invernada',
   'Vaca Preñada': 'Vaca preñada',
-  'Vaca':         null,
-  'Novillito':    null,
+  'Vaca':         'Vaca descarte',
+  'Novillito':    'Novillo',
   'Torito':       null,
-  'Toro':         null,
+  'Toro':         'Toro',
 };
-// Se venden por cabeza: si su precio más reciente está en $/cab, valen cabezas × precio, tengan peso o no
-const STOCK_POR_CABEZA = ['Vaca Preñada'];
+// Se pueden vender por cabeza: si su precio más reciente está en $/cab, valen cabezas × precio, tengan peso o no
+const STOCK_POR_CABEZA = ['Vaca Preñada', 'Vaca', 'Toro'];
 const STOCK_DIAS_PRECIO_VIEJO = 60;
 
 // Para comparar nombres: sin acentos, mayúsculas ni plurales ("Vacas Preñadas" = "Vaca preñada")

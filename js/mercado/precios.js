@@ -2,7 +2,7 @@ let preciosActuales = {};
 
 const productosCat = {
   granos: ['Soja','Maíz','Trigo','Girasol'],
-  hacienda: ['Ternero invernada','Ternera invernada','Novillo','Vaca preñada','Vaquillona invernada'],
+  hacienda: ['Ternero invernada','Ternera invernada','Novillo','Vaca preñada','Vaquillona invernada','Vaca descarte','Toro'],
   insumos: ['Gasoil','Glifosato 48%','Semilla soja RR','Semilla maíz','Urea','Ivomec Gold']
 };
 

@@ -52,20 +52,29 @@ assert('10 novillos de 400 kg a $ 2.500', [diez.filas[0].valor, diez.total], [10
 const ocho = val(novillos, { pesadas: novillos.slice(2).map(n => pesada(n.id, 400)) }).filas[0];
 assert('2 sin peso: valoriza 8 de 10', [ocho.cabezas, ocho.conPeso, ocho.kgPromedio, ocho.valor], [10, 8, 400, 8000000]);
 const vaca = val([an('v', 'Vaca', { peso_inicial: 450 })]);
-assert('Vaca: cabezas y valor null', [vaca.filas[0].cabezas, vaca.filas[0].valor, vaca.total], [1, null, 0]);
+assert('Vaca sin precio de descarte cargado: cabezas y valor null', [vaca.filas[0].cabezas, vaca.filas[0].valor, vaca.total], [1, null, 0]);
 assert('ningún animal con peso: null, no 0', val([an('n', 'Novillo')]).filas[0].valor, null);
 assert('última pesada > peso_inicial; a igual fecha, la última cargada', [...S.pesosActuales([an('a', '', { peso_inicial: 100 }), an('b', '', { peso_inicial: 90 }), an('c', '')], [
   pesada('a', 300, '2026-11-01', { created_at: '1' }), pesada('a', 310, '2026-11-01', { created_at: '2' }), pesada('a', 200, '2026-05-01')]).values()], [310, 90, null]);
 assert('dados de baja y rodeos inactivos no cuentan; sin rodeo sí', val([an('1', 'Novillo'), an('2', 'Novillo', { activo: false }), an('3', 'Novillo', { rodeo_id: 'r2' }), an('4', 'Novillo', { rodeo_id: null })]).cabezas, 2);
 assert('plurales y mayúsculas van a la misma categoría', val([an('1', 'Vacas Preñadas'), an('2', 'Vaca Preñada'), an('3', 'Vacas')]).filas.map(f => [f.categoria, f.cabezas]), [['Vaca Preñada', 2], ['Vaca', 1]]);
 assert('mapa de categorías', ['Ternero', 'Ternera', 'Novillo', 'Vaquillona', 'Vaca Preñada', 'Vaca', 'Toro', 'Torito', 'Novillito', 'Otro'].map(S.categoriaAProducto),
-  ['Ternero invernada', 'Ternera invernada', 'Novillo', 'Vaquillona invernada', 'Vaca preñada', null, null, null, null, null]);
+  ['Ternero invernada', 'Ternera invernada', 'Novillo', 'Vaquillona invernada', 'Vaca preñada', 'Vaca descarte', 'Toro', null, 'Novillo', null]);
 const pren = [an('1', 'Vaca Preñada', { peso_inicial: 400 }), an('2', 'Vaca Preñada')];
 const enCab = val(pren, { precios: kg('$/cab', ['Vaca preñada', 1500000]) });
 assert('vaca preñada en $/cab: cabezas × precio, tengan peso o no', [enCab.filas[0].valor, enCab.filas[0].porCabeza, enCab.total], [3000000, true, 3000000]);
 assert('"$/cabeza" es lo mismo', val(pren, { precios: kg('$/Cabeza', ['Vaca preñada', 1500000]) }).total, 3000000);
 assert('vaca preñada en $/kg: por kilo', [val(pren).filas[0].valor, val(pren).filas[0].porCabeza], [800000, false]);
 assert('con las dos unidades manda el precio más reciente', val(pren, { precios: [pr('Vaca preñada', 2000, '2026-12-01', '$/kg'), pr('Vaca preñada', 1500000, '2026-12-10', '$/cab')] }).total, 3000000);
+const vt = [an('1', 'Vaca', { peso_inicial: 450 }), an('2', 'Vaca'), an('3', 'Toro', { peso_inicial: 800 }), an('4', 'Toro'), an('5', 'Torito', { peso_inicial: 500 })];
+const filasDe = precios => val(vt, { precios }).filas.map(f => [f.categoria, f.valor, f.porCabeza]);
+assert('Vaca y Toro en $/kg: por kilo, solo los que tienen peso; Torito sin precio', filasDe(kg('$/kg', ['Vaca descarte', 2000], ['Toro', 1500])), [['Vaca', 900000, false], ['Torito', null, false], ['Toro', 1200000, false]]);
+assert('Vaca y Toro en $/cab: por cabeza', filasDe(kg('$/cab', ['Vaca descarte', 900000], ['Toro', 2000000])), [['Vaca', 1800000, true], ['Torito', null, false], ['Toro', 4000000, true]]);
+assert('la Vaca no toma el precio de la preñada', filasDe(kg('$/cab', ['Vaca preñada', 1500000]))[0], ['Vaca', null, false]);
+const nov = val([an('1', 'Novillito', { peso_inicial: 300 }), an('2', 'Novillo', { peso_inicial: 400 })]);
+assert('Novillito: precio del Novillo, en su propia fila', nov.filas.map(f => [f.categoria, f.valor]), [['Novillo', 1000000], ['Novillito', 750000]]);
+const productos = fs.readFileSync(path.join(__dirname, '../js/mercado/precios.js'), 'utf8').match(/hacienda: \[(.*?)\]/)[1];
+assert('todos los productos del mapa se pueden cargar en Precios relativos', Object.values(S.STOCK_CATEGORIA_PRECIO).filter(p => p && !productos.includes(`'${p}'`)), []);
 const cab = val([an('1', 'Novillo', { peso_inicial: 400 })], { precios: kg('$/cab', ['Novillo', 1500000]) }).filas[0];
 assert('en las demás, un precio en $/cab no se multiplica por kilos', [cab.valor, cab.motivo], [null, 'El precio cargado está en $/cab, no en $/kg']);
 assert('la hotelería no entra: Proyecciones no la carga', /['"]hoteleria['"]/.test(fs.readFileSync(path.join(__dirname, '../js/contabilidad/proyecciones.js'), 'utf8')), false);
