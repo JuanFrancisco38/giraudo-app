@@ -185,7 +185,7 @@ async function _cargarStock() {
   const hacienda = valorizarAnimales({ animales, rodeos, pesadas, precios, hoy });
 
   const precio = f => f.precio == null ? `<span class="proy-suave" title="${_proyEsc(f.motivo)}">—</span>`
-    : `${fmtMonto(f.precio, 'ARS')}<small class="${f.desactualizado ? 'proy-viejo" title="Precio desactualizado' : ''}">precio del ${fmtFecha(f.fecha)}</small>`;
+    : `${fmtMonto(f.precio, 'ARS')}${f.porCabeza ? '<small>por cabeza</small>' : ''}<small class="${f.desactualizado ? 'proy-viejo" title="Precio desactualizado' : ''}">precio del ${fmtFecha(f.fecha)}</small>`;
   const valor = (f, sinValor) => f.valor != null ? Math.round(f.valor).toLocaleString('es-AR')
     : f.precio == null ? `<span class="proy-suave" title="${_proyEsc(f.motivo)}">sin precio</span>` : `<span class="proy-suave">${sinValor}</span>`;
   const tabla = (encabezados, filas, vacio, nombreTotal, total) => `<div class="proy-stock-tabla"><table>
@@ -200,7 +200,7 @@ async function _cargarStock() {
         <td class="${f.kg < 0 ? 'proy-neg' : ''}">${Math.round(f.kg).toLocaleString('es-AR')}</td><td>${precio(f)}</td><td>${valor(f, 'no suma')}</td></tr>`),
         `Sin movimientos en ${campanias.join(' y ')}`, 'Total granos', granos.total)}
       ${tabla(['Categoría', 'Cabezas', 'Kg/cab.', 'Precio $/kg', 'Valor $'], hacienda.filas.map(f => {
-        const title = `${f.conPeso} de ${f.cabezas} con peso${f.conPeso < f.cabezas ? '. Los que no tienen peso no se valorizan' : ''}`;
+        const title = `${f.conPeso} de ${f.cabezas} con peso${f.porCabeza ? '. Se valoriza por cabeza' : f.conPeso < f.cabezas ? '. Los que no tienen peso no se valorizan' : ''}`;
         return `<tr><td>${_proyEsc(f.categoria)}</td><td>${f.cabezas}</td>
           <td title="${title}">${f.kgPromedio == null ? '—' : Math.round(f.kgPromedio)}${f.conPeso < f.cabezas ? `<small>${f.conPeso} de ${f.cabezas} con peso</small>` : ''}</td>
           <td>${precio(f)}</td><td title="${title}">${valor(f, 'sin peso')}</td></tr>`;

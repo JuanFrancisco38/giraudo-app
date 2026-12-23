@@ -60,8 +60,14 @@ assert('dados de baja y rodeos inactivos no cuentan; sin rodeo sí', val([an('1'
 assert('plurales y mayúsculas van a la misma categoría', val([an('1', 'Vacas Preñadas'), an('2', 'Vaca Preñada'), an('3', 'Vacas')]).filas.map(f => [f.categoria, f.cabezas]), [['Vaca Preñada', 2], ['Vaca', 1]]);
 assert('mapa de categorías', ['Ternero', 'Ternera', 'Novillo', 'Vaquillona', 'Vaca Preñada', 'Vaca', 'Toro', 'Torito', 'Novillito', 'Otro'].map(S.categoriaAProducto),
   ['Ternero invernada', 'Ternera invernada', 'Novillo', 'Vaquillona invernada', 'Vaca preñada', null, null, null, null, null]);
-const cab = val([an('1', 'Vaca Preñada', { peso_inicial: 400 })], { precios: kg('$/cab', ['Vaca preñada', 1500000]) }).filas[0];
-assert('un precio en $/cab no se multiplica por kilos', [cab.valor, cab.motivo], [null, 'El precio cargado está en $/cab, no en $/kg']);
+const pren = [an('1', 'Vaca Preñada', { peso_inicial: 400 }), an('2', 'Vaca Preñada')];
+const enCab = val(pren, { precios: kg('$/cab', ['Vaca preñada', 1500000]) });
+assert('vaca preñada en $/cab: cabezas × precio, tengan peso o no', [enCab.filas[0].valor, enCab.filas[0].porCabeza, enCab.total], [3000000, true, 3000000]);
+assert('"$/cabeza" es lo mismo', val(pren, { precios: kg('$/Cabeza', ['Vaca preñada', 1500000]) }).total, 3000000);
+assert('vaca preñada en $/kg: por kilo', [val(pren).filas[0].valor, val(pren).filas[0].porCabeza], [800000, false]);
+assert('con las dos unidades manda el precio más reciente', val(pren, { precios: [pr('Vaca preñada', 2000, '2026-12-01', '$/kg'), pr('Vaca preñada', 1500000, '2026-12-10', '$/cab')] }).total, 3000000);
+const cab = val([an('1', 'Novillo', { peso_inicial: 400 })], { precios: kg('$/cab', ['Novillo', 1500000]) }).filas[0];
+assert('en las demás, un precio en $/cab no se multiplica por kilos', [cab.valor, cab.motivo], [null, 'El precio cargado está en $/cab, no en $/kg']);
 assert('la hotelería no entra: Proyecciones no la carga', /['"]hoteleria['"]/.test(fs.readFileSync(path.join(__dirname, '../js/contabilidad/proyecciones.js'), 'utf8')), false);
 assert('ni cambia nada si se la pasan', val(novillos, { hoteleria: [an('h', 'Novillo', { cantidad: 50 })] }).cabezas, 10);
 

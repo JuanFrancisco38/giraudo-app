@@ -14,12 +14,14 @@ const STOCK_CATEGORIA_PRECIO = {
   'Torito':       null,
   'Toro':         null,
 };
+// Se venden por cabeza: si su precio más reciente está en $/cab, valen cabezas × precio, tengan peso o no
+const STOCK_POR_CABEZA = ['Vaca Preñada'];
 const STOCK_DIAS_PRECIO_VIEJO = 60;
 
 // Para comparar nombres: sin acentos, mayúsculas ni plurales ("Vacas Preñadas" = "Vaca preñada")
 const _stockClave = s => String(s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
   .trim().split(/\s+/).map(p => p.replace(/s$/, '')).join(' ');
-const _stockUnidad = u => String(u || '').toLowerCase().replace(/\s/g, '');
+const _stockUnidad = u => String(u || '').toLowerCase().replace(/\s/g, '').replace(/^\$\/cabezas?$/, '$/cab');
 const _stockR2 = n => Math.round(n * 100) / 100;
 
 // '2025/26', '25/26' y '2025/2026' → '25/26'
@@ -49,11 +51,11 @@ function stockPorGrano({ certificaciones, liquidaciones, campanias }) {
 }
 
 // La fila más reciente de `precios` para el producto (a igual fecha, la cargada última). null si no hay.
-// Con `unidad`, solo las de esa unidad: un precio en $/cab no se puede multiplicar por kilos.
-function ultimoPrecio(precios, producto, unidad) {
+// Con `unidades`, solo las de esas unidades: un precio en $/cab no se puede multiplicar por kilos.
+function ultimoPrecio(precios, producto, unidades) {
   const clave = _stockClave(producto);
   return (precios || []).filter(p => _stockClave(p.producto) === clave && Number(p.precio) > 0
-      && (!unidad || _stockUnidad(p.unidad) === _stockUnidad(unidad)))
+      && (!unidades || unidades.includes(_stockUnidad(p.unidad))))
     .reduce((ult, p) => !ult || p.fecha > ult.fecha
       || (p.fecha === ult.fecha && (p.created_at || '') > (ult.created_at || '')) ? p : ult, null);
 }
@@ -63,19 +65,19 @@ function precioDesactualizado(fecha, hoy) {
   return (Date.UTC(hoy.getFullYear(), hoy.getMonth(), hoy.getDate()) - Date.UTC(a, m - 1, d)) / 864e5 > STOCK_DIAS_PRECIO_VIEJO;
 }
 
-// { precio, fecha, desactualizado } o { precio: null, motivo }
-function _stockPrecio(precios, producto, unidad, hoy) {
-  const p = producto && ultimoPrecio(precios, producto, unidad);
-  if (p) return { precio: Number(p.precio), fecha: p.fecha, desactualizado: precioDesactualizado(p.fecha, hoy) };
+// { precio, unidad, fecha, desactualizado } o { precio: null, motivo }
+function _stockPrecio(precios, producto, unidades, hoy) {
+  const p = producto && ultimoPrecio(precios, producto, unidades);
+  if (p) return { precio: Number(p.precio), unidad: _stockUnidad(p.unidad), fecha: p.fecha, desactualizado: precioDesactualizado(p.fecha, hoy) };
   const otra = producto && ultimoPrecio(precios, producto);
-  return { precio: null, motivo: otra ? `El precio cargado está en ${otra.unidad || 'otra unidad'}, no en ${unidad}` : 'Sin precio de referencia' };
+  return { precio: null, motivo: otra ? `El precio cargado está en ${otra.unidad || 'otra unidad'}, no en ${unidades.join(' ni ')}` : 'Sin precio de referencia' };
 }
 
 const _stockTotal = filas => _stockR2(filas.reduce((s, f) => s + (f.valor || 0), 0));
 
 function valorizarGranos({ stock, precios, hoy }) {
   const filas = stock.map(g => {
-    const p = _stockPrecio(precios, g.grano, '$/tn', hoy);
+    const p = _stockPrecio(precios, g.grano, ['$/tn'], hoy);
     return { ...g, ...p, valor: p.precio == null || g.kg < 0 ? null : _stockR2(g.kg / 1000 * p.precio) };
   });
   return { filas, total: _stockTotal(filas),
@@ -119,10 +121,12 @@ function valorizarAnimales({ animales, rodeos, pesadas, precios, hoy }) {
   const filas = [...porCat].sort(([a], [b]) => pos(a) - pos(b) || a.localeCompare(b, 'es')).map(([categoria, lista]) => {
     const conPeso = lista.filter(Boolean);
     const kg = conPeso.reduce((s, x) => s + x, 0);
-    const p = _stockPrecio(precios, categoriaAProducto(categoria), '$/kg', hoy);
+    const p = _stockPrecio(precios, categoriaAProducto(categoria), STOCK_POR_CABEZA.includes(categoria) ? ['$/kg', '$/cab'] : ['$/kg'], hoy);
+    const porCabeza = p.unidad === '$/cab';
     return { categoria, cabezas: lista.length, conPeso: conPeso.length,
-      kgPromedio: conPeso.length ? kg / conPeso.length : null, ...p,
-      valor: p.precio == null || !conPeso.length ? null : _stockR2(kg * p.precio) }; // = con peso × promedio × precio
+      kgPromedio: conPeso.length ? kg / conPeso.length : null, ...p, porCabeza,
+      valor: p.precio == null || (!porCabeza && !conPeso.length) ? null
+        : _stockR2((porCabeza ? lista.length : kg) * p.precio) }; // kg = con peso × promedio
   });
   return { filas, cabezas: vigentes.length, total: _stockTotal(filas) };
 }
