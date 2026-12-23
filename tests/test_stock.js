@@ -114,6 +114,16 @@ const hembras = sep.propios.map(a => ({ ...a, sexo: 'Hembra' }));
 assert('las preñadas de terceros tampoco cuentan', [...ctx.idsPrenadas(hembras, srvTerceros)], ['nuestra']);
 assert('el cuadro valoriza solo lo nuestro', val(sep.propios, { prenadas: new Set(['nuestra']), precios: kg('$/cab', ['Vaca preñada', 1500000], ['Vaca descarte', 900000]) }).total, 2400000);
 
+console.log('\n── peso de referencia ──');
+const conRefs = (animales, pesosRef, extra) => { const f = val(animales, { pesosRef, ...extra }).filas[0]; return [f.kgPromedio, f.conRef, f.valor]; };
+const nv = (...pesos) => pesos.map((p, i) => an('n' + i, 'Novillo', { peso_inicial: p }));
+assert('con y sin peso: reales + sin peso × referencia', conRefs(nv(400, 440, null, null), { Novillo: 380 }), [400, 2, 4000000]);
+assert('solo sin peso: todo a referencia', conRefs(nv(null, null), { Novillo: 380 }), [380, 2, 1900000]);
+assert('categoría sin referencia: como antes', [conRefs(nv(400, null), { Vaca: 450 }), conRefs(nv(null), {}), conRefs(nv(null))], [[400, 0, 1000000], [null, 0, null], [null, 0, null]]);
+assert('todos con peso: la referencia no cambia nada', conRefs(nv(400, 420), { Novillo: 100 }), [410, 0, 2050000]);
+assert('por cabeza: no usa la referencia', conRefs([an('1', 'Toro'), an('2', 'Toro', { peso_inicial: 800 })], { Toro: 700 }, { precios: kg('$/cab', ['Toro', 2000000]) }), [800, 0, 4000000]);
+assert('referencia inválida: como si no hubiera; el nombre no distingue mayúsculas', [S.pesoReferencia({ Novillo: 0 }, 'Novillo'), S.pesoReferencia({ 'vaca preñada': '430' }, 'Vaca Preñada')], [null, 430]);
+
 console.log('\n── total ──');
 assert('granos + animales', S.totalStock(g, diez), 40000000);
 

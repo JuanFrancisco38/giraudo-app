@@ -99,12 +99,12 @@ async function sb(method, table, data=null, query='') {
 }
 
 // Lee la tabla entera de a 1000 (Supabase corta ahí sin avisar). null si falla alguna página.
-// El orden termina en id para que no se repitan ni se salteen filas entre páginas.
-async function sbTodo(table, query = '') {
+// El orden termina en id (o en la clave de la tabla, si no tiene id) para que no se repitan ni se salteen filas entre páginas.
+async function sbTodo(table, query = '', clave = 'id') {
   const partes = query.replace(/^\?/, '').split('&').filter(Boolean);
   const i = partes.findIndex(p => p.startsWith('order='));
   const orden = i < 0 ? [] : partes.splice(i, 1)[0].slice(6).split(',');
-  if (!orden.some(c => c.split('.')[0] === 'id')) orden.push('id');
+  if (!orden.some(c => c.split('.')[0] === clave)) orden.push(clave);
   partes.push('order=' + orden.join(','), 'limit=1000');
   const filas = [];
   for (let desde = 0; ; desde += 1000) {

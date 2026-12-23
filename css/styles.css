@@ -273,6 +273,9 @@ button.ext-celda:hover,button.ext-celda:focus-visible{outline:2px solid var(--bo
 .proy-stock-tablas{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,400px),1fr));gap:14px;align-items:start}
 .proy-stock-tablas>div{min-width:0}
 .proy-stock-tabla{overflow-x:auto}
+.proy-ref{display:block;margin-top:3px;font-size:11px;color:var(--texto-suave);white-space:nowrap}
+.proy-ref input{width:46px;padding:3px 4px;border:1px solid var(--gris-borde);border-radius:5px;font:inherit;color:var(--texto);text-align:right;appearance:textfield;-moz-appearance:textfield}
+.proy-ref input::-webkit-inner-spin-button{display:none}
 .proy-excluidos{margin-top:8px;font-size:12px}
 .proy-stock table{font-size:12px;font-variant-numeric:tabular-nums}
 .proy-stock th,.proy-stock td{padding:7px 6px;text-align:right;letter-spacing:0;text-transform:none}
@@ -287,4 +290,5 @@ button.ext-celda:hover,button.ext-celda:focus-visible{outline:2px solid var(--bo
   .proy-stock{padding:10px 8px}
   .proy-stock table{font-size:11px}
   .proy-stock th,.proy-stock td{padding:7px 3px}
+  .proy-ref{white-space:normal}
 }

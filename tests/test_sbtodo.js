@@ -34,6 +34,8 @@ function armar(n, fallaEn) {
   ok('sin query ordena por id', t.pedidos[0] === '?order=id&limit=1000&offset=0', t.pedidos[0]);
   t = armar(10); await t.sbTodo('trabajos', '?select=id,x(*)&order=fecha.desc,id.desc&tipo=neq.a');
   ok('respeta select, filtros y un orden que ya tiene id', t.pedidos[0] === '?select=id,x(*)&tipo=neq.a&order=fecha.desc,id.desc&limit=1000&offset=0', t.pedidos[0]);
+  t = armar(10); await t.sbTodo('stock_pesos_referencia', '', 'categoria');
+  ok('tabla sin id: ordena por su clave', t.pedidos[0] === '?order=categoria&limit=1000&offset=0', t.pedidos[0]);
   t = armar(2000);
   ok('múltiplo exacto de 1000', (await t.sbTodo('boletas')).length === 2000 && t.pedidos.length === 3);
   ok('si falla una página devuelve null', (await armar(2500, 2).sbTodo('boletas')) === null);

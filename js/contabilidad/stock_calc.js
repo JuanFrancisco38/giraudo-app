@@ -139,7 +139,14 @@ function pesosActuales(animales, pesadas) {
 }
 
 // prenadas: Set de ids con preñez vigente (idsPrenadas() de ciclos.js). Una "Vaca" que está ahí cuenta como "Vaca Preñada".
-function valorizarAnimales({ animales, rodeos, pesadas, prenadas, precios, hoy }) {
+// Kg de referencia de la categoría, o null si no hay uno válido
+function pesoReferencia(pesosRef, categoria) {
+  const cat = Object.keys(pesosRef || {}).find(c => _stockClave(c) === _stockClave(categoria));
+  return cat && Number(pesosRef[cat]) > 0 ? Number(pesosRef[cat]) : null;
+}
+
+// pesosRef: { categoria: kg }. Es el peso de los animales que no tienen ninguno propio.
+function valorizarAnimales({ animales, rodeos, pesadas, prenadas, pesosRef, precios, hoy }) {
   const vigentes = animalesVigentes(animales, rodeos);
   const pesos = pesosActuales(vigentes, pesadas);
   const orden = Object.keys(STOCK_CATEGORIA_PRECIO);
@@ -153,13 +160,16 @@ function valorizarAnimales({ animales, rodeos, pesadas, prenadas, precios, hoy }
   const pos = c => orden.includes(c) ? orden.indexOf(c) : orden.length;
   const filas = [...porCat].sort(([a], [b]) => pos(a) - pos(b) || a.localeCompare(b, 'es')).map(([categoria, lista]) => {
     const conPeso = lista.filter(Boolean);
-    const kg = conPeso.reduce((s, x) => s + x, 0);
     const p = _stockPrecio(precios, categoriaAProducto(categoria), STOCK_POR_CABEZA.includes(categoria) ? ['$/kg', '$/cab'] : ['$/kg'], hoy);
     const porCabeza = p.unidad === '$/cab';
-    return { categoria, cabezas: lista.length, conPeso: conPeso.length,
-      kgPromedio: conPeso.length ? kg / conPeso.length : null, ...p, porCabeza,
-      valor: p.precio == null || (!porCabeza && !conPeso.length) ? null
-        : _stockR2((porCabeza ? lista.length : kg) * p.precio) }; // kg = con peso × promedio
+    const kgRef = pesoReferencia(pesosRef, categoria);
+    const conRef = kgRef && !porCabeza ? lista.length - conPeso.length : 0;
+    const pesados = conPeso.length + conRef; // sin referencia, los que no tienen peso quedan afuera
+    const kg = conPeso.reduce((s, x) => s + x, 0) + conRef * (kgRef || 0);
+    return { categoria, cabezas: lista.length, conPeso: conPeso.length, conRef, kgRef,
+      kgPromedio: pesados ? kg / pesados : null, ...p, porCabeza,
+      valor: p.precio == null || (!porCabeza && !pesados) ? null
+        : _stockR2((porCabeza ? lista.length : kg) * p.precio) };
   });
   return { filas, cabezas: vigentes.length, total: _stockTotal(filas) };
 }
@@ -168,5 +178,5 @@ const totalStock = (granos, animales) => _stockR2(granos.total + animales.total)
 
 if (typeof module !== 'undefined') {
   module.exports = { STOCK_CATEGORIA_PRECIO, campaniasVigentes, stockPorGrano, ultimoPrecio, precioDesactualizado, valorizarGranos,
-    categoriaAProducto, animalesVigentes, separarTerceros, avisoTerceros, pesosActuales, valorizarAnimales, totalStock };
+    categoriaAProducto, animalesVigentes, separarTerceros, avisoTerceros, pesosActuales, pesoReferencia, valorizarAnimales, totalStock };
 }

@@ -160,10 +160,13 @@ function _htmlDetalleProy(fila, columna) {
 
 // ── Stock valorizado (informativo) ───────────────────────────
 
+let _stockDatos = null;     // lo último que se cargó, para repintar sin volver a pedirlo
+let _stockPintando = false; // al repintar, el navegador dispara blur en el campo que se va
+const STOCK_TITULO = '<h4>Stock valorizado <span>(informativo, no entra en el saldo)</span></h4>';
+
 async function _cargarStock() {
   const cont = document.getElementById('proy-stock');
-  const titulo = '<h4>Stock valorizado <span>(informativo, no entra en el saldo)</span></h4>';
-  cont.innerHTML = titulo + '<p class="proy-nota">Cargando...</p>';
+  cont.innerHTML = STOCK_TITULO + '<p class="proy-nota">Cargando...</p>';
   const CARGAS = [
     ['certificaciones de granos', 'certificaciones', '?tipo=eq.deposito'],
     ['liquidaciones de granos',   'liquidaciones_granos'],
@@ -173,19 +176,26 @@ async function _cargarStock() {
     ['pesadas',                   'pesadas_animal'],
     ['servicios',                 'servicios_animal'],
     ['RENSPA',                    'renspas'],
+    ['pesos de referencia',       'stock_pesos_referencia', '', 'categoria'],
   ];
-  const datos = await Promise.all(CARGAS.map(([, tabla, query]) => sbTodo(tabla, query)));
+  const datos = await Promise.all(CARGAS.map(([, tabla, query, clave]) => sbTodo(tabla, query, clave)));
   const fallaron = CARGAS.filter((_, i) => !datos[i]).map(c => c[0]);
   if (fallaron.length) {
-    cont.innerHTML = `${titulo}<div class="alert proy-error">No se pudo cargar: ${fallaron.join(', ')}</div>`;
+    cont.innerHTML = `${STOCK_TITULO}<div class="alert proy-error">No se pudo cargar: ${fallaron.join(', ')}</div>`;
     return;
   }
-  const [certs, liquidaciones, precios, animales, rodeos, pesadas, servicios, renspas] = datos;
+  _stockDatos = datos;
+  _pintarStock(cont);
+}
+
+function _pintarStock(cont) {
+  const [certs, liquidaciones, precios, animales, rodeos, pesadas, servicios, renspas, pesosReferencia] = _stockDatos;
   const hoy = new Date();
   const campanias = campaniasVigentes(hoy);
   const granos = valorizarGranos({ stock: stockPorGrano({ certificaciones: certs.map(parseCert), liquidaciones, campanias }), precios, hoy });
   const { propios, excluidos } = separarTerceros(animales, rodeos, renspas);
-  const hacienda = valorizarAnimales({ animales: propios, rodeos, pesadas, prenadas: idsPrenadas(propios, servicios), precios, hoy });
+  const hacienda = valorizarAnimales({ animales: propios, rodeos, pesadas, prenadas: idsPrenadas(propios, servicios),
+    pesosRef: Object.fromEntries(pesosReferencia.map(r => [r.categoria, r.kg_cabeza])), precios, hoy });
 
   const precio = f => f.precio == null ? `<span class="proy-suave" title="${_proyEsc(f.motivo)}">—</span>`
     : `${fmtMonto(f.precio, 'ARS')}${f.porCabeza ? '<small>por cabeza</small>' : ''}<small class="${f.desactualizado ? 'proy-viejo" title="Precio desactualizado' : ''}">precio del ${fmtFecha(f.fecha)}</small>`;
@@ -196,22 +206,58 @@ async function _cargarStock() {
     <tbody>${filas.join('') || `<tr><td colspan="${encabezados.length}" class="proy-suave">${vacio}</td></tr>`}</tbody>
     <tfoot><tr><td colspan="${encabezados.length - 1}">${nombreTotal}</td><td>${Math.round(total).toLocaleString('es-AR')}</td></tr></tfoot></table></div>`;
 
-  cont.innerHTML = `${titulo}
+  const campoRef = f => f.porCabeza ? '' : esAdmin()
+    ? `<label class="proy-ref">ref. <input type="number" min="1" step="any" inputmode="decimal" value="${f.kgRef ?? ''}" data-categoria="${_proyEsc(f.categoria)}"
+        aria-label="Kg de referencia de ${_proyEsc(f.categoria)}" onblur="guardarPesoReferencia(this)" onkeydown="if(event.key==='Enter')this.blur()"></label>`
+    : f.kgRef ? `<small>ref. ${f.kgRef.toLocaleString('es-AR')}</small>` : '';
+
+  // Si ya están escribiendo en otra categoría, no perder lo que van tipeando
+  const activo = cont.contains(document.activeElement) && document.activeElement.dataset.categoria ? document.activeElement : null;
+  _stockPintando = true;
+  cont.innerHTML = `${STOCK_TITULO}
     ${granos.avisos.map(a => `<div class="alert alert-warning">⚠️ ${a}</div>`).join('')}
     <div class="proy-stock-tablas">
       ${tabla(['Grano', 'Kg en stock', 'Precio $/tn', 'Valor $'], granos.filas.map(f => `<tr><td>${_proyEsc(f.grano)}</td>
         <td class="${f.kg < 0 ? 'proy-neg' : ''}">${Math.round(f.kg).toLocaleString('es-AR')}</td><td>${precio(f)}</td><td>${valor(f, 'no suma')}</td></tr>`),
         `Sin movimientos en ${campanias.join(' y ')}`, 'Total granos', granos.total)}
       <div>${tabla(['Categoría', 'Cabezas', 'Kg/cab.', 'Precio $/kg', 'Valor $'], hacienda.filas.map(f => {
-        const title = `${f.conPeso} de ${f.cabezas} con peso${f.porCabeza ? '. Se valoriza por cabeza' : f.conPeso < f.cabezas ? '. Los que no tienen peso no se valorizan' : ''}`;
+        const title = `${f.conPeso} de ${f.cabezas} con peso${f.porCabeza ? '. Se valoriza por cabeza' : f.conRef ? `. A los otros ${f.conRef} se les toma el de referencia` : f.conPeso < f.cabezas ? '. Los que no tienen peso no se valorizan' : ''}`;
         return `<tr><td>${_proyEsc(f.categoria)}</td><td>${f.cabezas}</td>
-          <td title="${title}">${f.kgPromedio == null ? '—' : Math.round(f.kgPromedio)}${f.conPeso < f.cabezas ? `<small>${f.conPeso} de ${f.cabezas} con peso</small>` : ''}</td>
+          <td title="${title}">${f.kgPromedio == null ? '—' : Math.round(f.kgPromedio)}${f.conRef ? `<small>${f.conRef} con ref.</small>`
+            : f.conPeso < f.cabezas ? `<small>${f.conPeso} de ${f.cabezas} con peso</small>` : ''}${campoRef(f)}</td>
           <td>${precio(f)}</td><td title="${title}">${valor(f, 'sin peso')}</td></tr>`;
       }), 'Sin animales activos', 'Total animales', hacienda.total)}
         ${excluidos.length ? `<p class="proy-excluidos">${_proyEsc(avisoTerceros(excluidos))}</p>` : ''}</div>
     </div>
     <div class="proy-stock-total">Stock valorizado total: $ ${Math.round(totalStock(granos, hacienda)).toLocaleString('es-AR')}</div>
     <p class="proy-nota">Valores a precios de referencia de Precios relativos. No incluye la hotelería ni los animales con RENSPA de terceros. Vaca Preñada incluye las "Vaca" con preñez vigente en Ganadería. Granos de las campañas ${campanias.join(' y ')}.</p>`;
+  _stockPintando = false;
+  const nuevo = activo && [...cont.querySelectorAll('.proy-ref input')].find(i => i.dataset.categoria === activo.dataset.categoria);
+  if (nuevo) { nuevo.value = activo.value; nuevo.focus(); }
+}
+
+async function guardarPesoReferencia(input) {
+  if (_stockPintando || input.disabled) return;
+  const { categoria } = input.dataset, filas = _stockDatos[_stockDatos.length - 1];
+  const fila = filas.find(r => pesoReferencia({ [r.categoria]: 1 }, categoria));
+  const anterior = Number(fila?.kg_cabeza) || '', kg = parseFloat(input.value);
+  if (!(kg > 0)) { input.value = anterior; return; }
+  if (kg === anterior) return;
+
+  input.disabled = true; // que no se mande dos veces
+  const data = { kg_cabeza: kg, actualizado_por: USUARIO?.usuario || null, updated_at: new Date().toISOString() };
+  const r = fila ? await sb('PATCH', 'stock_pesos_referencia', data, `?categoria=eq.${encodeURIComponent(fila.categoria)}`)
+    : await sb('POST', 'stock_pesos_referencia', { categoria, ...data });
+  input.disabled = false;
+  if (!r?.length) { // null: falló. []: no cambió ninguna fila (sin permiso)
+    input.value = anterior;
+    toast(`❌ No se pudo guardar el peso de referencia de ${categoria}`, 'var(--rojo)');
+    return;
+  }
+  if (fila) fila.kg_cabeza = kg; else filas.push({ categoria, kg_cabeza: kg });
+  toast('✅ Peso de referencia guardado');
+  const cont = document.getElementById('proy-stock');
+  if (cont?.contains(input)) _pintarStock(cont);
 }
 
 // ── Gráficos ─────────────────────────────────────────────────
