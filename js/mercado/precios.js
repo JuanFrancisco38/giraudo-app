@@ -77,13 +77,26 @@ async function guardarPrecioManual() {
   const fecha = document.getElementById('pm-fecha').value;
   if (!precio) { toast('Ingresá el precio', 'var(--tierra)'); return; }
 
-  await sb('POST', 'precios', { fecha, producto, precio, unidad, fuente });
-  preciosActuales[producto] = precio;
-  actualizarTarjeta(producto, precio, unidad, fecha);
-  calcularRelaciones();
-  await cargarHistorialPrecios();
+  const guardado = await sb('POST', 'precios', { fecha, producto, precio, unidad, fuente });
+  if (!guardado) { toast('❌ No se pudo guardar el precio. Revisá la conexión y probá de nuevo', 'var(--rojo)'); return; }
+  // Se relee en vez de usar lo cargado: si la fecha es vieja, la tarjeta sigue con el precio más reciente
+  await Promise.all([cargarUltimosPrecios(), cargarHistorialPrecios()]);
   toggleForm('form-precio-manual');
   toast('✅ Precio guardado');
+}
+
+// Tarjetas y relaciones con el último precio guardado de cada producto
+async function cargarUltimosPrecios() {
+  const precios = await sbTodo('precios');
+  if (!precios) { toast('❌ No se pudieron cargar los últimos precios', 'var(--rojo)'); return; }
+  document.querySelectorAll('.precio-card').forEach(card => {
+    const producto = card.dataset.producto;
+    const p = ultimoPrecio(precios, producto); // stock_calc.js: el mismo criterio que el stock valorizado
+    if (!p) return;
+    preciosActuales[producto] = Number(p.precio);
+    actualizarTarjeta(producto, p.precio, p.unidad, p.fecha);
+  });
+  calcularRelaciones();
 }
 
 function actualizarTarjeta(producto, precio, unidad, fecha) {
@@ -100,7 +113,7 @@ function calcularRelaciones() {
   const p = preciosActuales;
   const set = (id, val) => {
     const el = document.getElementById(id);
-    if (el && val && isFinite(val)) el.textContent = val;
+    if (el && isFinite(parseFloat(val))) el.textContent = val; // val trae la unidad: "5.0 kg soja/kg"
   };
   if (p['Soja'] && p['Gasoil']) set('rel-soja-gasoil', (p['Soja'] / p['Gasoil']).toFixed(0) + ' lt/tn');
   if (p['Ternero invernada'] && p['Maíz']) set('rel-ternero-maiz', (p['Ternero invernada'] / (p['Maíz']/1000)).toFixed(1) + ' kg maíz/kg');

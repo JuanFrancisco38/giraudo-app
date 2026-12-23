@@ -189,7 +189,7 @@ function showSection(id, el) {
   if (id === 'sueldos') sueldosInit();
   if (id === 'alquileres') cargarAlquileres();
   if (id === 'boletas') { bolAlEntrar(); cargarBoletas(); }
-  if (id === 'precios') cargarHistorialPrecios();
+  if (id === 'precios') { cargarUltimosPrecios(); cargarHistorialPrecios(); }
   if (id === 'trabajos_agri') { cargarTrabajos(); cargarTarifas(); }
   if (id === 'proyecciones') cargarProyecciones();
   if (id === 'creditos') cargarCreditos();
