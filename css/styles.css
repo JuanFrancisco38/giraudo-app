@@ -222,3 +222,42 @@ button.ext-celda:hover,button.ext-celda:focus-visible{outline:2px solid var(--bo
 .ext-item.inactiva strong{color:var(--texto-suave)}
 .ext-item-botones,.ext-pie{display:flex;gap:6px}
 .ext-pie{justify-content:flex-end}
+
+/* ── Proyecciones ───────────────────────────────────────────────────────────── */
+.proy-error{background:var(--rojo-claro);border-left:3px solid var(--rojo);color:var(--rojo)}
+.proy-resumen{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:10px;margin-bottom:14px}
+.proy-cifra{padding:12px 16px;border:1px solid var(--gris-borde);border-radius:10px}
+.proy-cifra span{display:block;font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.05em;color:var(--texto-suave)}
+.proy-cifra strong{display:block;font-size:20px;overflow-wrap:anywhere}
+.proy-cifra small{font-size:11px;color:var(--texto-suave)}
+.proy-neg{color:var(--rojo)!important}
+.proy-pos{color:var(--verde)!important}
+.proy-scroll{overflow:auto;max-height:80vh;border:1px solid var(--gris-borde);border-radius:10px}
+.proy-planilla{min-width:1360px;border-collapse:separate;border-spacing:0;font-size:12px;font-variant-numeric:tabular-nums}
+.proy-planilla.con-vencido{min-width:1480px}
+/* Los tintes son translúcidos y van sobre un fondo opaco: la primera columna tapa lo que pasa por debajo */
+.proy-planilla tr th,.proy-planilla tbody tr td{--mes:transparent;padding:0 8px;height:34px;text-align:right;white-space:nowrap;font-size:12px;letter-spacing:0;text-transform:none;color:var(--texto);border-bottom:1px solid var(--gris-borde);background:linear-gradient(var(--mes),var(--mes)),linear-gradient(var(--tinte,transparent),var(--tinte,transparent)),var(--blanco)}
+.proy-planilla tbody tr td.actual{--mes:rgba(0,0,0,.05)}
+.proy-planilla tr th:first-child{position:sticky;left:0;z-index:1;text-align:left;font-weight:500;border-right:1px solid var(--gris-borde)}
+.proy-planilla thead tr th{position:sticky;top:0;z-index:2;font-weight:700;background:var(--gris)}
+.proy-planilla thead tr th:first-child{z-index:3;font-weight:700}
+.proy-planilla thead tr th.actual{background:var(--bordo);color:var(--blanco)}
+.proy-planilla thead small{display:block;font-size:11px;font-weight:400;color:var(--texto-suave)}
+.proy-planilla .proy-egresos{--tinte:rgba(190,60,50,.09)}
+.proy-planilla .proy-ingresos{--tinte:rgba(50,140,70,.10)}
+.proy-planilla .proy-egresos.proy-titulo{--tinte:rgba(190,60,50,.22)}
+.proy-planilla .proy-ingresos.proy-titulo{--tinte:rgba(50,140,70,.24)}
+.proy-planilla tbody tr.proy-titulo th,.proy-planilla tbody tr.proy-titulo td{height:28px}
+.proy-planilla tbody tr.proy-titulo th{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase}
+.proy-planilla tbody tr.proy-totales th,.proy-planilla tbody tr.proy-totales td{font-weight:700;border-top:2px solid var(--texto-suave)}
+.proy-planilla tbody tr.proy-saldo th,.proy-planilla tbody tr.proy-saldo td,.proy-planilla tbody tr td.proy-total{font-weight:700}
+.proy-planilla td button{width:calc(100% + 16px);height:34px;margin:0 -8px;padding:0 8px;font:inherit;text-align:right;color:inherit;background:none;border:0;cursor:pointer}
+.proy-planilla td button:hover{text-decoration:underline;color:var(--bordo)}
+.proy-planilla td button:focus-visible,.proy-planilla td button.activa{outline:2px solid var(--bordo);outline-offset:-2px;border-radius:4px}
+.proy-planilla tbody tr td.estimado,.proy-est{font-style:italic;color:var(--texto-suave)}
+.proy-detalle{margin-top:12px;padding:12px;border:1px solid var(--gris-borde);border-radius:10px}
+.proy-detalle .num{text-align:right;font-weight:600;white-space:nowrap}
+.proy-graficos{margin-top:16px}
+.proy-graficos summary{padding:10px 0;font-size:13px;font-weight:600;color:var(--bordo);cursor:pointer}
+.proy-card{margin-bottom:16px;padding:16px;border:1px solid var(--gris-borde);border-radius:12px}
+@media (max-width:768px){.proy-planilla tr th:first-child{white-space:normal;width:112px;min-width:112px;line-height:1.25}}

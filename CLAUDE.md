@@ -90,6 +90,10 @@ npm test             # corre test_margenes.js y test_alquileres.js
 - Solo se guarda y descarga el documento de cada cuenta y período, sin leerlo. Períodos en `js/contabilidad/extractos_calc.js` (puro);
   pantalla en `extractos.js`. Tablas en `sql/30_extractos_bancarios.sql` (solo admin; Juan lo corre en Supabase).
 
+## Proyecciones
+- La planilla se calcula en `js/contabilidad/proyecciones_calc.js` (puro). Cada importe se cuenta una sola vez: los alquileres
+  salen de sus cuotas, nunca de la boleta (`alquiler_cuota_id`), y los `RUBROS_FIJOS` van solo en "Costos fijos".
+
 ## Permisos de pantallas
 - Toda sección nueva se agrega a `SECCION_MODULO` en `js/auth.js`.
   Si no está en el mapa, queda visible solo para admin.
