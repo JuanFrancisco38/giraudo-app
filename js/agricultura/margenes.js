@@ -2003,9 +2003,9 @@ function _mgRenderMargenContenido(mc, ciclo, lote, estado, kgCosecha, sinPrecioE
     const usdVal = arsVal != null ? arsVal / tc : null;
     const val = arsVal != null ? mFmtDual(arsVal, usdVal, true) : '<span style="color:var(--texto-suave)">—</span>';
     const pctHtml = pctVal != null ? `<div style="font-size:10px;margin-top:2px">${fmtPct(pctVal)}</div>` : '';
-    return `<div class="card" style="padding:10px 12px;text-align:center">
+    return `<div class="card mg-monto" style="padding:10px 12px;text-align:center">
       <div style="font-size:11px;color:var(--texto-suave);margin-bottom:3px">${label}</div>
-      <div style="font-size:15px;font-weight:700;${colorStyle||''}">${val}</div>
+      <div class="mg-monto-val" style="font-size:15px;font-weight:700;${colorStyle||''}">${val}</div>
       ${pctHtml}
     </div>`;
   }

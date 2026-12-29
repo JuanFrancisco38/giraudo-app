@@ -292,3 +292,10 @@ button.ext-celda:hover,button.ext-celda:focus-visible{outline:2px solid var(--bo
   .proy-stock th,.proy-stock td{padding:7px 3px}
   .proy-ref{white-space:normal}
 }
+
+/* ── Márgenes: en el celular el importe va en una línea y el US$ debajo ── */
+@media (max-width:600px){
+  .card.mg-monto{padding:10px 2px !important;min-width:0}
+  .mg-monto-val{font-size:12px !important;letter-spacing:-.3px;white-space:nowrap}
+  .mg-monto-val > span{display:block;margin-left:0 !important}
+}
