@@ -48,13 +48,13 @@ function sinDuplicados(pendientes, existentes) {
   return { nuevos, repetidos };
 }
 
-// "También usar como" solo cuando una única fila coincide: ni Holando ni categorías con varios rangos de peso.
+// "También usar como" solo cuando una única fila coincide: ni precios a gancho (los principales son en vivo), ni Holando ni categorías con varios rangos de peso.
 function _precioSugerirPrincipal(filas) {
   const actuales = filas.filter(o => o.periodo !== 'anterior');
   return filas.map(({ principal, ...f }) => {
     const unica = f.periodo !== 'anterior' && principal && actuales.filter(o => o.principal === principal).length === 1
       && actuales.filter(o => _precioCategoria(o.nombre) === _precioCategoria(f.nombre)).length === 1
-      && !/holando/.test(_precioClave(f.nombre + ' ' + f.texto + ' ' + f.detalle));
+      && !/holando|gancho/.test(_precioClave(f.nombre + ' ' + f.texto + ' ' + f.detalle));
     return { ...f, tambien: unica ? principal : '' };
   });
 }

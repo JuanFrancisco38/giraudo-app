@@ -76,5 +76,11 @@ const d = sinDuplicados([reg('Invernada · Toro', '2026-12-24', '2100'), reg('In
 assert('duplicado exacto salteado', [d.nuevos.length, d.repetidos.length], [3, 2]);
 assert('otra fecha u otro precio sí entra', d.nuevos.map(r => [r.fecha, Number(r.precio)]), [['2026-12-17', 2100], ['2026-12-24', 2200], ['2026-12-24', 900]]);
 
+const faena = armar(['vivo', 'gancho'].map(t => fila({ nombre: `Cañuelas · Novillo MEJ (${t})` }))).filas;
+assert('vivo y gancho quedan en el nombre', faena.map(f => f.nombre), ['Cañuelas · Novillo MEJ (vivo)', 'Cañuelas · Novillo MEJ (gancho)']);
+assert('con las dos no pre-completa', faena.map(f => f.tambien), ['', '']);
+assert('gancho solo: nunca como principal', armar([fila({ nombre: 'Cañuelas · Novillo (gancho)' })]).filas[0].tambien, '');
+assert('vivo solo: pre-completa', armar([fila({ nombre: 'Cañuelas · Novillo (vivo)' })]).filas[0].tambien, 'Novillo');
+
 console.log(`\n${passed} OK, ${failed} fallidos`);
 process.exit(failed ? 1 : 0);

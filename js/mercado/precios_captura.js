@@ -13,6 +13,7 @@ Reglas:
 - "periodo": si la captura trae columnas como "semana actual" y "semana anterior", devolvé una fila por cada precio, con "periodo" "actual" o "anterior" y el MISMO "nombre" en las dos. Si trae un solo precio por categoría, null.
 - "fuente": el sitio o mercado según el logo, el título o la URL visibles (ej. "De Campo a Campo - Invernada"). Nunca el período: un texto como "Última semana 21/12 - 28/12" va en "detalle". Si no se ve ninguna fuente, dejala vacía.
 - "nombre": estable y distinto en cada fila, con el formato "<grupo> · <categoría y rango>", ej. "Invernada · Ternero 160-180 kg", "Invernada · Novillito +300 kg", "Invernada · Ternero Holando", "Cañuelas · Novillo". El grupo es el nombre corto de la sección o mercado y va siempre. Diferenciá machos, hembras y vientres; si el sexo no sale del rango, ponelo ("Ternero macho", "Ternera"). El nombre nunca lleva la semana ni el período.
+- Faena (ej. Cañuelas): si la imagen dice que el precio es por kilo vivo o a gancho (kilo de res), terminá el nombre con "(vivo)" o "(gancho)", ej. "Cañuelas · Novillo MEJ (vivo)". Si no lo dice, no lo pongas ni lo deduzcas del precio. Igual con la clase o calidad (MEJ, regular, etc.): va en el nombre solo cuando la página la muestra.
 - Si hay mínimo, máximo y promedio, "precio" es el promedio y los otros van en "detalle". Precios en pesos (si la imagen muestra pesos y dólares, usá pesos). "precio" es un número sin separador de miles.
 - "producto" es null cuando no estés seguro. Si no ves precios, "filas" es [].`;
 
