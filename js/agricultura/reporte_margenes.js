@@ -25,7 +25,7 @@ function mgReporteCiclo(formato) {
   const ocupRpt = ciclo.plurianual ? (mgOcupacionEnCampania(ocup, campRptN) || ocup) : ocup;
 
   const incompleto = (_mgMargenLineas||[]).some(l => !l.excluida && l.monto_ars == null && !l._aviso_implicito);
-  const _valsEstado = { incompleto, nIngresosEst: _mgSinPrecioActual ? 1 : 0, origen: _mgMargenData?.estado === 'cerrado' ? 'guardado' : 'calculado' };
+  const _valsEstado = { incompleto, nIngresosEst: _mgSinPrecioActual || (_mgMargenLineas||[]).some(l => !l.excluida && l.precio_mercado) ? 1 : 0, origen: _mgMargenData?.estado === 'cerrado' ? 'guardado' : 'calculado' };
   const estado  = mgEstadoMargenCiclo(_valsEstado, ciclo);
 
   // Subtítulo de campaña para plurianual: "Campaña 27/28 (2 de 4)"
@@ -50,6 +50,7 @@ function mgReporteCiclo(formato) {
     estado,
     kgCosecha:  _mgKgCosechaActual || 0,
     precios:    _mgPreciosCache,
+    preciosMercado: _mgMargenData?.estado === 'cerrado' ? [] : _mgMercadoCache,
     subtituloCampania,
   });
 

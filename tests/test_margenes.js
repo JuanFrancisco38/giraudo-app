@@ -3110,5 +3110,48 @@ console.log('\n── mgIndiferencia ──');
   assert('el reporte trae los mismos valores', [rpt.indiferencia.rinde, rpt.indiferencia.costo], ['1.994 kg/ha', '$ 230,7 /kg']);
 }
 
+// ── Precio de mercado cuando no hay estimado ─────────────────────────────────
+console.log('\n── Precio de mercado sugerido ──');
+{
+  const M = require('../js/agricultura/margenes_calc.js');
+  const ciclo = { cultivo: 'Maíz', campania: '26/27', hectareas: 100, fecha_fin: '2027-04-01' };
+  const trabajos = [{ id: 't', tipo_labor: 'cosecha', rendimiento: 1000, trabajo_insumos: [], trabajo_maquinaria: [], trabajo_contratista: [] }];
+  const est = [{ producto: 'maiz', campania: '26/27', tipo: 'estimado', precio: 200000, unidad: 'ars_tn' }];
+  const mer = [
+    { producto: 'MAIZ', fecha: '2026-10-01', precio: 100000, unidad: '$/tn' },
+    { producto: 'maiz', fecha: '2026-12-05', precio: 150000, unidad: '$/tn' },
+  ];
+  const calc = (precios, preciosMercado) => {
+    const r = M.mgCalcularLineasCiclo(ciclo, trabajos, [], precios, [], { preciosMercado });
+    const l = r.lineas.find(x => x.id_ref === 'granos_sin_vender');
+    return { r, l };
+  };
+  const a = calc([], mer);
+  assert('sin estimado: usa el último de mercado', [a.l.monto_ars, a.l.es_estimado, a.r.sinPrecioEstimado], [150000, true, false]);
+  assert('sin estimado: nota con fecha', a.l.nota, 'precio de mercado del 05/12/2026 (sin estimado cargado)');
+  assert('estimado manda sobre mercado', [calc(est, mer).l.monto_ars, calc(est, mer).l.nota], [200000, null]);
+  assert('estimado en US$ sin TC también manda', calc([{ ...est[0], unidad: 'usd_tn' }], mer).l.monto_ars, null);
+  const nada = calc([], []);
+  assert('sin ninguno: aviso como hoy', [nada.l.monto_ars, nada.r.sinPrecioEstimado, nada.r.estado], [null, true, 'incompleto']);
+  assert('último en otra unidad: aviso', calc([], [...mer, { producto: 'Maíz', fecha: '2026-12-20', precio: 9, unidad: '$/kg' }]).l.monto_ars, null);
+  assert('nombres sin tildes', M.mgPrecioMercadoGrano([{ producto: 'maiz', fecha: '2026-01-01', precio: 1000, unidad: '$/tn' }], 'Maíz').precioKg, 1);
+  assert('solo los cuatro granos', M.mgPrecioMercadoGrano([{ producto: 'Sorgo', fecha: '2026-01-01', precio: 1000, unidad: '$/tn' }], 'Sorgo'), null);
+
+  // Ciclo cerrado: manda lo guardado al cerrar
+  const guardada = { id_ref: 'granos_sin_vender', cantidad: 1000, monto_ars: 90000, monto_usd: 60, precio_unitario: 90, es_estimado: true, nota: 'x' };
+  const c = M.mgLineaCerrada(calc(est, mer).l, guardada);
+  assert('cerrado: monto guardado aunque cambie el estimado', [c.monto_ars, c.monto_usd, c.precio_unitario, c.nota], [90000, 60, 90, 'x']);
+  assert('cerrado sin precio al cerrar: sigue vacío', M.mgLineaCerrada(a.l, { ...guardada, monto_ars: null, monto_usd: null }).monto_ars, null);
+  assert('cerrado con venta posterior: precio del cierre por los kg que quedan',
+    M.mgLineaCerrada({ ...a.l, cantidad: 400 }, guardada).monto_ars, 36000);
+
+  // Indiferencia y reporte usan el mismo precio
+  const costo = { tipo: 'costo', rubro: 'labores', monto_ars: 60000 };
+  const ind = M.mgIndiferenciaCiclo({ ciclo, lineas: [costo], ha: 100, kgCosecha: 0, precios: [], preciosMercado: mer });
+  assert('indiferencia en curso con precio de mercado', [ind.precioKg, ind.estimado], [150, true]);
+  const rpt = M.mgArmarReporteCiclo(ciclo, [costo], { ha: 100, kgCosecha: 0, precios: [], preciosMercado: mer });
+  assert('reporte con el mismo precio', rpt.indiferencia.rinde, '4 kg/ha');
+}
+
 console.log(`\n${passed} pasados · ${failed} fallidos`);
 if (failed) process.exit(1);

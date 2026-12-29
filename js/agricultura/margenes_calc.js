@@ -857,9 +857,52 @@ function mgIndiferencia({ lineas, ha, kgCosecha, ciclo, precioEstimadoKg }) {
   };
 }
 
-// Como mgIndiferencia, buscando el precio estimado del cultivo en margen_precios.
-function mgIndiferenciaCiclo({ ciclo, lineas, ha, kgCosecha, precios, tc }) {
-  const est = _mgBuscarPrecioEstimado(precios, ciclo && ciclo.cultivo, ciclo && ciclo.campania, tc);
+// ── Precio de grano: estimado de la campaña o, si no hay, último de mercado ──
+const MG_GRANOS_MERCADO = ['soja', 'maiz', 'trigo', 'girasol'];
+
+// preciosMercado: filas de la tabla `precios`. Manda la última por fecha; si no está en $/tn no sirve.
+function mgPrecioMercadoGrano(preciosMercado, cultivo) {
+  const grano = mgNormalizarCultivo(cultivo);
+  if (!MG_GRANOS_MERCADO.includes(grano)) return null;
+  const ultimo = (preciosMercado || [])
+    .filter(p => mgNormalizarCultivo(p.producto) === grano && Number(p.precio) > 0 && p.fecha)
+    .reduce((u, p) => !u || p.fecha > u.fecha
+      || (p.fecha === u.fecha && (p.created_at || '') > (u.created_at || '')) ? p : u, null);
+  if (!ultimo || String(ultimo.unidad || '').replace(/\s/g, '').toLowerCase() !== '$/tn') return null;
+  return { precioKg: Number(ultimo.precio) / 1000, fecha: ultimo.fecha };
+}
+
+// El estimado de margen_precios siempre manda, aunque no se pueda convertir por falta de TC.
+function mgPrecioGrano(precios, preciosMercado, cultivo, campania, tcUsd) {
+  const est = _mgBuscarPrecioEstimado(precios, cultivo, campania, tcUsd);
+  if (est) return est;
+  const hayEstimado = (precios || []).some(p => p.precio > 0
+    && mgNormalizarCultivo(p.producto || p.cultivo || p.grano || '') === mgNormalizarCultivo(cultivo)
+    && mgNormalizarCampania(p.campania) === mgNormalizarCampania(campania));
+  if (hayEstimado) return null;
+  const m = mgPrecioMercadoGrano(preciosMercado, cultivo);
+  return m ? { precioKg: m.precioKg, tcEstimado: false, mercadoFecha: m.fecha } : null;
+}
+
+// Ciclo cerrado: la línea de grano sin vender sale de lo guardado al cerrar.
+// Si después se vendió una parte, se aplica el precio del cierre a los kg que quedan
+// (usar el monto entero contaría dos veces lo vendido).
+function mgLineaCerrada(calc, guardada) {
+  if (!guardada || calc.id_ref !== 'granos_sin_vender') return calc;
+  const mismosKg = Math.round(Number(guardada.cantidad)) === Math.round(calc.cantidad);
+  const prop = guardada.cantidad > 0 ? calc.cantidad / guardada.cantidad : 0;
+  const escalar = v => v == null ? null : mismosKg ? v : v * prop;
+  return {
+    ...calc,
+    monto_ars: escalar(guardada.monto_ars), monto_usd: escalar(guardada.monto_usd),
+    precio_unitario: guardada.precio_unitario, es_estimado: guardada.es_estimado,
+    tc_estimado: guardada.tc_estimado, nota: guardada.nota, precio_mercado: null,
+  };
+}
+
+// Como mgIndiferencia, buscando el mismo precio que usan las líneas del margen.
+function mgIndiferenciaCiclo({ ciclo, lineas, ha, kgCosecha, precios, preciosMercado, tc }) {
+  const est = mgPrecioGrano(precios, preciosMercado, ciclo && ciclo.cultivo, ciclo && ciclo.campania, tc);
   return mgIndiferencia({ lineas, ha, kgCosecha, ciclo, precioEstimadoKg: est ? est.precioKg : null });
 }
 
@@ -972,7 +1015,7 @@ function mgResolverTarifaLabor(trabajo, tarifas) {
 
 // precios: registros de margen_precios (tipo='estimado', campania, cultivo, precio_ars_tn o precio_usd_tn)
 // tarifas: registros de tarifas_trabajos
-// opts: { tcUsd }
+// opts: { tcUsd, preciosMercado }  (sin preciosMercado en ciclos cerrados)
 //
 // Devuelve: { lineas, estado, kgCosecha, sinPrecioEstimado }
 //   estado: 'en_curso' | 'con_datos' | 'incompleto'
@@ -1016,7 +1059,8 @@ function mgCalcularLineasCiclo(ciclo, trabajos, liquidaciones, precios, tarifas,
     }
 
     if (kgSinVenderCiclo > 0) {
-      const precEst = _mgBuscarPrecioEstimado(precios, ciclo.cultivo, camp, tcUsd);
+      const precEst = mgPrecioGrano(precios, opts && opts.preciosMercado, ciclo.cultivo, camp, tcUsd);
+      const mercado = precEst?.mercadoFecha || null;
       const montoArs = precEst != null ? kgSinVenderCiclo * precEst.precioKg : null;
       if (precEst == null) sinPrecioEstimado = true;
       lineas.push({
@@ -1026,7 +1070,9 @@ function mgCalcularLineasCiclo(ciclo, trabajos, liquidaciones, precios, tarifas,
         ...mgMontosLinea(montoArs, null, tcUsd),
         es_estimado: true, ajustada: false, excluida: false,
         tc_estimado: precEst?.tcEstimado || false,
-        nota: precEst == null ? `Falta precio estimado de ${ciclo.cultivo} ${camp}` : null,
+        precio_mercado: mercado,
+        nota: precEst == null ? `Falta precio estimado de ${ciclo.cultivo} ${camp}`
+          : mercado ? `precio de mercado del ${mercado.slice(0, 10).split('-').reverse().join('/')} (sin estimado cargado)` : null,
       });
     }
   }
@@ -1881,7 +1927,8 @@ function mgArmarReporteCiclo(ciclo, lineas, opts) {
     pcts,
     kgCosecha,
     indiferencia: mgTextosIndiferencia(
-      mgIndiferenciaCiclo({ ciclo, lineas: todas, ha, kgCosecha, precios: opts && opts.precios, tc }),
+      mgIndiferenciaCiclo({ ciclo, lineas: todas, ha, kgCosecha, precios: opts && opts.precios,
+        preciosMercado: opts && opts.preciosMercado, tc }),
       { moneda, tc }),
   };
 }
@@ -2018,6 +2065,7 @@ if (typeof module !== 'undefined') {
     mgLineaCarne, mgAportesMargen, MG_TIPOS_POR_ROLLO,
     mgPorcentajesCiclo, mgArmarReporteCiclo,
     mgIndiferencia, mgIndiferenciaCiclo, mgTextosIndiferencia,
+    mgPrecioMercadoGrano, mgPrecioGrano, mgLineaCerrada,
     mgTotalesPorCampo, mgTotalGeneral,
     mgArmarReporteCampania, mgEstadoMargenCiclo,
   };
