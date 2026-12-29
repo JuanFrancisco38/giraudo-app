@@ -28,11 +28,32 @@ const _precioCategoria = nombre => _precioClave(nombre)
   .replace(/\b(hasta|mas de|menos de|de)\s+(?=\d)|[+<>]?\s*\d+([.,]\d+)?(\s*(-|a)\s*\d+([.,]\d+)?)?\s*(kg\b)?|\bkg\b/g, ' ')
   .replace(/\s+/g, ' ').trim();
 
+const _precioDiasAntes = (fecha, dias) => new Date(Date.parse(fecha + 'T00:00:00Z') - dias * 864e5).toISOString().slice(0, 10);
+
+// Las páginas con dos columnas repiten la categoría: el período va en la fecha, nunca en el nombre.
+const _precioSinPeriodo = s => s.replace(/\s*[([]?\s*\bsemana\s+(actual|anterior|pasada)\b\s*[)\]]?/gi, '').replace(/[\s\-–,·]+$/, '').trim();
+
+// Clave de un registro ya cargado: mismo producto, fecha y precio.
+const _precioRegistro = r => _precioClave(r.producto) + '|' + r.fecha + '|' + Number(r.precio);
+
+// Separa lo que falta guardar de lo que ya está en la base o repetido en la misma tanda.
+function sinDuplicados(pendientes, existentes) {
+  const vistos = new Set((existentes || []).map(_precioRegistro));
+  const nuevos = [], repetidos = [];
+  pendientes.forEach(p => {
+    const k = _precioRegistro(p);
+    (vistos.has(k) ? repetidos : nuevos).push(p);
+    vistos.add(k);
+  });
+  return { nuevos, repetidos };
+}
+
 // "También usar como" solo cuando una única fila coincide: ni Holando ni categorías con varios rangos de peso.
 function _precioSugerirPrincipal(filas) {
+  const actuales = filas.filter(o => o.periodo !== 'anterior');
   return filas.map(({ principal, ...f }) => {
-    const unica = principal && filas.filter(o => o.principal === principal).length === 1
-      && filas.filter(o => _precioCategoria(o.nombre) === _precioCategoria(f.nombre)).length === 1
+    const unica = f.periodo !== 'anterior' && principal && actuales.filter(o => o.principal === principal).length === 1
+      && actuales.filter(o => _precioCategoria(o.nombre) === _precioCategoria(f.nombre)).length === 1
       && !/holando/.test(_precioClave(f.nombre + ' ' + f.texto + ' ' + f.detalle));
     return { ...f, tambien: unica ? principal : '' };
   });
@@ -60,11 +81,14 @@ function armarFilasPrecios(json, hoy, opciones) {
     let nombre;
     if (opciones?.ia) nombre = principal || original;
     else {
-      nombre = texto(f.nombre) || original;
+      nombre = _precioSinPeriodo(texto(f.nombre) || original) || original;
       if (!nombre.includes('·')) nombre = 'Captura · ' + nombre;
     }
-    filas.push({ texto: original, detalle, precio: f.precio, unidad, nombre, principal, fecha, fuente,
-      tildada: opciones?.ia ? !!principal : true });
+    const periodo = ['actual', 'anterior'].find(p => p === texto(f.periodo).toLowerCase()) || null;
+    const anterior = periodo === 'anterior';
+    filas.push({ texto: original, detalle, precio: f.precio, unidad, nombre, principal, periodo, fuente,
+      fecha: anterior ? _precioDiasAntes(fecha, 7) : fecha,
+      tildada: opciones?.ia ? !!principal : !anterior });
   });
   return {
     filas: opciones?.ia ? filas.map(({ principal, ...f }) => ({ ...f, tambien: '' })) : _precioSugerirPrincipal(filas),
@@ -94,5 +118,5 @@ function haciendaPorNombre(precios, principales, ultimo) {
 }
 
 if (typeof module !== 'undefined') {
-  module.exports = { PRECIOS_CAPTURA_PRODUCTOS, PRECIOS_CAPTURA_UNIDADES, armarFilasPrecios, registrosDePrecio, haciendaPorNombre };
+  module.exports = { PRECIOS_CAPTURA_PRODUCTOS, PRECIOS_CAPTURA_UNIDADES, armarFilasPrecios, registrosDePrecio, haciendaPorNombre, sinDuplicados };
 }

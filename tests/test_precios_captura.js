@@ -1,7 +1,7 @@
 // Precios desde captura: validación de lo que devuelve la IA
 // Ejecutar: node tests/test_precios_captura.js
 'use strict';
-const { armarFilasPrecios, registrosDePrecio, haciendaPorNombre, PRECIOS_CAPTURA_PRODUCTOS } = require('../js/mercado/precios_calc.js');
+const { armarFilasPrecios, registrosDePrecio, haciendaPorNombre, sinDuplicados, PRECIOS_CAPTURA_PRODUCTOS } = require('../js/mercado/precios_calc.js');
 const { ultimoPrecio } = require('../js/contabilidad/stock_calc.js');
 let passed = 0, failed = 0;
 function assert(label, got, expected) {
@@ -58,6 +58,23 @@ const p = (producto, fecha, precio, unidad = '$/kg') => ({ producto, fecha, prec
 const tabla = haciendaPorNombre([p('Invernada · Ternero 160-180 kg', '2026-12-01', 1), p('Invernada · Ternero 160-180 kg', '2026-12-20', 2),
   p('Novillo', '2026-12-20', 3), p('Gasoil', '2026-12-20', 4, '$/lt'), p('Rosario · Sorgo', '2026-12-20', 5, '$/tn')], PRECIOS_CAPTURA_PRODUCTOS, ultimoPrecio);
 assert('tabla: último de cada categoría de hacienda', tabla.map(f => [f.grupo, f.categoria, f.precio]), [['Invernada', 'Ternero 160-180 kg', 2]]);
+
+const dos = armar([
+  fila({ periodo: 'actual', nombre: 'Invernada · Novillito +300 kg (semana actual)', producto: 'Novillo' }),
+  fila({ periodo: 'anterior', nombre: 'Invernada · Novillito +300 kg (semana anterior)', producto: 'Novillo', precio: 3100 })]).filas;
+assert('nombre sin período', dos.map(f => f.nombre), ['Invernada · Novillito +300 kg', 'Invernada · Novillito +300 kg']);
+assert('anterior sin tildar', dos.map(f => f.tildada), [true, false]);
+assert('anterior: fecha −7 días', dos.map(f => f.fecha), ['2026-12-24', '2026-12-17']);
+assert('"también" solo en la actual', dos.map(f => f.tambien), ['Novillo', '']);
+assert('−7 días cruzando el año', armarFilasPrecios({ fecha: '2027-01-03', filas: [fila({ periodo: 'anterior' })] }, '2027-01-04').filas[0].fecha, '2026-12-27');
+assert('un solo precio', armar([fila()]).filas.map(f => [f.periodo, f.tildada, f.fecha]), [[null, true, '2026-12-24']]);
+
+const reg = (producto, fecha, precio) => ({ producto, fecha, precio });
+const d = sinDuplicados([reg('Invernada · Toro', '2026-12-24', '2100'), reg('Invernada · Toro', '2026-12-17', 2100),
+  reg('Invernada · Toro', '2026-12-24', 2200), reg('Invernada · Vaca', '2026-12-24', 900), reg('Invernada · Vaca', '2026-12-24', 900)],
+  [reg('Invernada · Toro', '2026-12-24', 2100)]);
+assert('duplicado exacto salteado', [d.nuevos.length, d.repetidos.length], [3, 2]);
+assert('otra fecha u otro precio sí entra', d.nuevos.map(r => [r.fecha, Number(r.precio)]), [['2026-12-17', 2100], ['2026-12-24', 2200], ['2026-12-24', 900]]);
 
 console.log(`\n${passed} OK, ${failed} fallidos`);
 process.exit(failed ? 1 : 0);
