@@ -303,3 +303,16 @@ button.ext-celda:hover,button.ext-celda:focus-visible{outline:2px solid var(--bo
 /* ── Precios: pestañas con scroll horizontal en el celular ── */
 .precios-tabs{overflow-x:auto;overflow-y:hidden}
 .precios-tabs .tab{white-space:nowrap;flex:0 0 auto}
+
+/* ── Vista previa de precios ── */
+.precios-previa-tabla input[type=number]{width:110px}
+.precios-previa-tabla input[type=checkbox]{width:18px;height:18px}
+.precios-previa-tabla input:not([type=checkbox]),.precios-previa-tabla select{padding:5px 6px;border:1px solid var(--gris-borde);border-radius:5px;font-size:12px}
+@media (max-width:700px){
+  .precios-previa-tabla thead{display:none}
+  .precios-previa-tabla,.precios-previa-tabla tbody,.precios-previa-tabla tr,.precios-previa-tabla td{display:block;width:100%}
+  .precios-previa-tabla tr{border:1px solid var(--gris-borde);border-radius:8px;padding:6px 0;margin-bottom:8px}
+  .precios-previa-tabla td{display:flex;justify-content:space-between;align-items:center;gap:10px;border:0;padding:4px 10px;text-align:right}
+  .precios-previa-tabla td::before{content:attr(data-l);font-size:11px;color:var(--texto-suave);text-align:left;flex:0 0 auto}
+  .precios-previa-tabla td input[type=text],.precios-previa-tabla td select{min-width:0;max-width:65%}
+}

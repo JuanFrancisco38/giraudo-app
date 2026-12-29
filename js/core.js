@@ -5,7 +5,7 @@ const hoy = new Date();
 document.getElementById('fecha-top').textContent = hoy.toLocaleDateString('es-AR',{weekday:'long',day:'numeric',month:'long'});
 document.querySelectorAll('input[type="date"]:not([data-sin-default])').forEach(i=>{if(!i.value)i.value=hoy.toISOString().split('T')[0]});
 
-async function extraerDocIA(file, system, instruccion) {
+async function extraerDocIA(file, system, instruccion, maxTokens = 1200) {
   if (file.size > 3.5 * 1024 * 1024) {
     throw new Error('El archivo pesa ' + (file.size / 1048576).toFixed(1) + ' MB. Probá con uno de menos de 3.5 MB (comprimí el PDF o sacale una foto más liviana).');
   }
@@ -24,7 +24,7 @@ async function extraerDocIA(file, system, instruccion) {
     headers: await headersClaude(),
     body: JSON.stringify({
       model: 'claude-sonnet-4-6',
-      max_tokens: 1200,
+      max_tokens: maxTokens,
       temperature: 0,
       system,
       messages: [{ role: 'user', content: [block, { type: 'text', text: instruccion }] }]

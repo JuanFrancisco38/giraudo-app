@@ -58,32 +58,18 @@ async function actualizarPreciosIA() {
     if (!match) throw new Error('No JSON');
     const datos = JSON.parse(match[0]);
 
-    if (datos.precios?.length) {
-      for (const p of datos.precios) {
-        await guardarPrecioEnDB(p.producto, p.precio, p.unidad, p.fuente || 'IA web search');
-        preciosActuales[p.producto] = p.precio;
-        actualizarTarjeta(p.producto, p.precio, p.unidad, datos.fecha);
-      }
-      calcularRelaciones();
-      document.getElementById('precios-ultima-act').textContent = `Última actualización: ${fmtFecha(datos.fecha)} — IA web search`;
-      await cargarHistorialPrecios();
-      toast('✅ Precios actualizados');
-    }
+    const productos = Object.values(productosCat).flat();
+    const unidades = ['$/tn', '$/kg', '$/cab', '$/lt', '$/unidad', '$/bolsa'];
+    const r = armarFilasPrecios({ filas: (datos.precios || []).map(p => ({ ...p, texto: p.producto })) },
+      new Date().toLocaleDateString('en-CA'), { productos, unidades });
+    if (!r.filas.length) throw new Error('Sin precios');
+    abrirPreviaPrecios(r.filas, '', r.descartadas, { productos, unidades }); // no guarda hasta confirmar
+    toast('Revisá los precios y guardá los que quieras');
   } catch(e) {
     console.error(e);
     toast('❌ Error al buscar precios', 'var(--rojo)');
   }
   btn.disabled = false; btn.textContent = '🤖 Actualizar con IA';
-}
-
-async function guardarPrecioEnDB(producto, precio, unidad, fuente) {
-  await sb('POST', 'precios', {
-    fecha: new Date().toISOString().split('T')[0],
-    producto,
-    precio,
-    unidad,
-    fuente
-  });
 }
 
 async function guardarPrecioManual() {
