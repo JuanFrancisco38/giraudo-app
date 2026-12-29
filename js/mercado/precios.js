@@ -6,6 +6,24 @@ const productosCat = {
   insumos: ['Gasoil','Glifosato 48%','Semilla soja RR','Semilla maíz','Urea','Ivomec Gold']
 };
 
+// Pestañas de la sección Precios (id tabla_precios)
+let _preciosTab = 'pagados';
+function preciosTab(nombre) {
+  _preciosTab = nombre || _preciosTab;
+  ['pagados', 'mercado', 'estimados'].forEach(t => {
+    document.getElementById('ptab-' + t).style.display = t === _preciosTab ? '' : 'none';
+  });
+  document.querySelectorAll('.precios-tabs .tab').forEach(el => el.classList.toggle('active', el.dataset.ptab === _preciosTab));
+  if (_preciosTab === 'mercado') { cargarUltimosPrecios(); cargarHistorialPrecios(); }
+  if (_preciosTab === 'estimados') mgAbrirPreciosEstimados();
+}
+
+// Abre Precios en una pestaña desde otra pantalla
+function irAPrecios(pestana) {
+  _preciosTab = pestana;
+  showSection('tabla_precios', document.querySelector('.nav-item[onclick*="\'tabla_precios\'"]'));
+}
+
 function actualizarProductos() {
   const cat = document.getElementById('pm-cat').value;
   const sel = document.getElementById('pm-producto');

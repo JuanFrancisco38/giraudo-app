@@ -175,7 +175,7 @@ function showSection(id, el) {
     hoteleria:'Hotelería', alimentacion:'Alimentación',
     liq_hacienda:'Liquidaciones hacienda', trabajos_agri:'Trabajos', creditos:'Créditos', 'indices-repro':'Índices reproductivos',
     agro_dash:'Resumen agrícola',
-    lotes:'Lotes / Historia', tabla_precios:'Tabla de precios', manga:'Ganadería', liq_granos:'Liquidaciones granos',
+    lotes:'Lotes / Historia', tabla_precios:'Precios', manga:'Ganadería', liq_granos:'Liquidaciones granos',
     certificaciones:'Certificaciones', maquinaria:'Maquinaria',
     mantenimiento:'Mantenimiento', precios:'Precios relativos',
     alquileres:'Alquileres',
@@ -189,13 +189,13 @@ function showSection(id, el) {
   if (id === 'sueldos') sueldosInit();
   if (id === 'alquileres') cargarAlquileres();
   if (id === 'boletas') { bolAlEntrar(); cargarBoletas(); }
-  if (id === 'precios') { cargarUltimosPrecios(); cargarHistorialPrecios(); }
+  if (id === 'precios') cargarUltimosPrecios();
   if (id === 'trabajos_agri') { cargarTrabajos(); cargarTarifas(); }
   if (id === 'proyecciones') cargarProyecciones();
   if (id === 'creditos') cargarCreditos();
   if (id === 'indices-repro') cargarIndicesRepro();
   if (id === 'lotes') cargarMargenes();
-  if (id === 'tabla_precios') cargarTablaPrecios();
+  if (id === 'tabla_precios') { cargarTablaPrecios(); preciosTab(); }
   if (id === 'manga') cargarManga();
   if (id === 'maquinaria') cargarMaquinaria();
   if (id === 'agro_dash') cargarAgroDashboard();

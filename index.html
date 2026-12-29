@@ -219,7 +219,7 @@ tr:hover td{background:var(--gris)}
     <div class="nav-item" onclick="showSection('cheques',this)">💳 Cheques</div>
     <div class="nav-item" onclick="showSection('extractos',this)">🏛️ Extractos bancarios</div>
     <div class="nav-item" onclick="showSection('movimientos',this)">💰 Movimientos</div>
-    <div class="nav-item" onclick="showSection('tabla_precios',this)">💰 Tabla de precios</div>
+    <div class="nav-item" onclick="showSection('tabla_precios',this)">💰 Precios</div>
     <div class="nav-item" onclick="showSection('agro_dash',this)">📊 Análisis económicos</div>
     <div class="nav-item" onclick="showSection('precios',this)">📈 Precios relativos</div>
     <div class="nav-item" onclick="showSection('balance',this)">📊 Balance mensual</div>
@@ -1366,6 +1366,12 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
 
     <!-- TABLA DE PRECIOS -->
     <div id="section-tabla_precios" class="section">
+      <div class="tabs precios-tabs">
+        <div class="tab active" data-ptab="pagados" onclick="preciosTab('pagados')">Pagados</div>
+        <div class="tab" data-ptab="mercado" onclick="preciosTab('mercado')">Mercado</div>
+        <div class="tab" data-ptab="estimados" onclick="preciosTab('estimados')">Estimados por campaña</div>
+      </div>
+      <div id="ptab-pagados">
       <!-- Widget tipo de cambio -->
       <div class="card" style="margin-bottom:12px;padding:14px 20px">
         <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap">
@@ -1449,6 +1455,105 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
           </table>
         </div>
       </div>
+      </div>
+      <div id="ptab-mercado" style="display:none">
+      <div style="display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:16px">
+        <div>
+          <div style="font-size:13px;color:var(--texto-suave)" id="precios-ultima-act">Última actualización: —</div>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap">
+          <button class="btn btn-primary" onclick="actualizarPreciosIA()">🤖 Actualizar con IA</button>
+          <button class="btn btn-secondary" onclick="toggleForm('form-precio-manual')">✏️ Cargar manual</button>
+        </div>
+      </div>
+
+      <!-- Carga manual -->
+      <div id="form-precio-manual" style="display:none" class="card">
+        <div class="card-header"><h3>Cargar precio manual</h3></div>
+        <div class="card-body">
+          <div class="form-grid cols-3">
+            <div class="form-group"><label>Categoría</label>
+              <select id="pm-cat" onchange="actualizarProductos()">
+                <option value="granos">Granos</option>
+                <option value="hacienda">Hacienda</option>
+                <option value="insumos">Insumos</option>
+              </select>
+            </div>
+            <div class="form-group"><label>Producto</label>
+              <select id="pm-producto">
+                <option>Soja</option><option>Maíz</option><option>Trigo</option><option>Girasol</option>
+              </select>
+            </div>
+            <div class="form-group"><label>Unidad</label>
+              <select id="pm-unidad">
+                <option>$/tn</option><option>$/kg</option><option>$/cab</option><option>$/lt</option><option>$/unidad</option><option>$/bolsa</option>
+              </select>
+            </div>
+            <div class="form-group"><label>Precio $</label><input type="number" id="pm-precio" placeholder="Ej: 465000"></div>
+            <div class="form-group"><label>Fecha</label><input type="date" id="pm-fecha"></div>
+            <div class="form-group"><label>Fuente</label><input type="text" id="pm-fuente" placeholder="Ej: Turaglio, Rosgan, propio"></div>
+          </div>
+          <div class="form-actions">
+            <button class="btn btn-primary" onclick="guardarPrecioManual()">Guardar precio</button>
+            <button class="btn btn-secondary" onclick="toggleForm('form-precio-manual')">Cancelar</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Granos -->
+      <div class="card">
+        <div class="card-header"><h3>🌾 Granos — Precio pizarra</h3></div>
+        <div class="card-body">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px">
+            <div class="precio-card" data-producto="Soja"><div class="pc-nombre">Soja</div><div class="pc-precio">—</div><div class="pc-unidad">$/tn</div><div class="pc-var">—</div><div class="pc-fecha">—</div></div>
+            <div class="precio-card" data-producto="Maíz"><div class="pc-nombre">Maíz</div><div class="pc-precio">—</div><div class="pc-unidad">$/tn</div><div class="pc-var">—</div><div class="pc-fecha">—</div></div>
+            <div class="precio-card" data-producto="Trigo"><div class="pc-nombre">Trigo</div><div class="pc-precio">—</div><div class="pc-unidad">$/tn</div><div class="pc-var">—</div><div class="pc-fecha">—</div></div>
+            <div class="precio-card" data-producto="Girasol"><div class="pc-nombre">Girasol</div><div class="pc-precio">—</div><div class="pc-unidad">$/tn</div><div class="pc-var">—</div><div class="pc-fecha">—</div></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Hacienda -->
+      <div class="card">
+        <div class="card-header"><h3>🐄 Hacienda — Precio mercado</h3></div>
+        <div class="card-body">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px">
+            <div class="precio-card" data-producto="Ternero invernada"><div class="pc-nombre">Ternero invernada</div><div class="pc-precio">—</div><div class="pc-unidad">$/kg</div><div class="pc-var">—</div><div class="pc-fecha">—</div></div>
+            <div class="precio-card" data-producto="Ternera invernada"><div class="pc-nombre">Ternera invernada</div><div class="pc-precio">—</div><div class="pc-unidad">$/kg</div><div class="pc-var">—</div><div class="pc-fecha">—</div></div>
+            <div class="precio-card" data-producto="Novillo"><div class="pc-nombre">Novillo</div><div class="pc-precio">—</div><div class="pc-unidad">$/kg</div><div class="pc-var">—</div><div class="pc-fecha">—</div></div>
+            <div class="precio-card" data-producto="Vaca preñada"><div class="pc-nombre">Vaca preñada</div><div class="pc-precio">—</div><div class="pc-unidad">$/cab</div><div class="pc-var">—</div><div class="pc-fecha">—</div></div>
+            <div class="precio-card" data-producto="Vaquillona invernada"><div class="pc-nombre">Vaquillona invernada</div><div class="pc-precio">—</div><div class="pc-unidad">$/kg</div><div class="pc-var">—</div><div class="pc-fecha">—</div></div>
+            <div class="precio-card" data-producto="Vaca descarte"><div class="pc-nombre">Vaca descarte</div><div class="pc-precio">—</div><div class="pc-unidad">$/kg</div><div class="pc-var">—</div><div class="pc-fecha">—</div></div>
+            <div class="precio-card" data-producto="Toro"><div class="pc-nombre">Toro</div><div class="pc-precio">—</div><div class="pc-unidad">$/kg</div><div class="pc-var">—</div><div class="pc-fecha">—</div></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Insumos -->
+      <div class="card">
+        <div class="card-header"><h3>🛢️ Insumos — Precios locales</h3></div>
+        <div class="card-body">
+          <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:12px">
+            <div class="precio-card" data-producto="Gasoil"><div class="pc-nombre">Gasoil</div><div class="pc-precio">—</div><div class="pc-unidad">$/lt</div><div class="pc-var">—</div><div class="pc-fecha">—</div></div>
+            <div class="precio-card" data-producto="Glifosato 48%"><div class="pc-nombre">Glifosato 48%</div><div class="pc-precio">—</div><div class="pc-unidad">$/lt</div><div class="pc-var">—</div><div class="pc-fecha">—</div></div>
+            <div class="precio-card" data-producto="Semilla soja RR"><div class="pc-nombre">Semilla soja RR</div><div class="pc-precio">—</div><div class="pc-unidad">$/bolsa</div><div class="pc-var">—</div><div class="pc-fecha">—</div></div>
+            <div class="precio-card" data-producto="Semilla maíz"><div class="pc-nombre">Semilla maíz</div><div class="pc-precio">—</div><div class="pc-unidad">$/bolsa</div><div class="pc-var">—</div><div class="pc-fecha">—</div></div>
+            <div class="precio-card" data-producto="Urea"><div class="pc-nombre">Urea</div><div class="pc-precio">—</div><div class="pc-unidad">$/tn</div><div class="pc-var">—</div><div class="pc-fecha">—</div></div>
+            <div class="precio-card" data-producto="Ivomec Gold"><div class="pc-nombre">Ivomec Gold</div><div class="pc-precio">—</div><div class="pc-unidad">$/500ml</div><div class="pc-var">—</div><div class="pc-fecha">—</div></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Historial -->
+      <div class="card">
+        <div class="card-header"><h3>📋 Historial de precios registrados</h3></div>
+        <div class="table-wrap">
+          <table><thead><tr><th>Fecha</th><th>Categoría</th><th>Producto</th><th>Precio</th><th>Unidad</th><th>Fuente</th></tr></thead>
+          <tbody id="tabla-precios"><tr><td colspan="6"><div class="empty-state"><div class="icon">📈</div><h3>Sin precios registrados</h3><p>Hacé click en "Actualizar con IA" para cargar los precios de mercado</p></div></td></tr></tbody></table>
+        </div>
+      </div>
+      </div>
+      <div id="ptab-estimados" style="display:none"></div>
     </div>
 
     <!-- MÁRGENES POR LOTE -->
@@ -1461,7 +1566,7 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
       <!-- Gestionar lotes y tarifas (oculto por defecto) -->
       <div style="margin-top:16px">
         <button id="mg-btn-gestionar" class="btn btn-secondary" style="font-size:13px" onclick="mgToggleGestionar()">▼ Gestionar lotes y tarifas</button>
-        <button class="btn btn-secondary" style="font-size:13px;margin-left:8px" onclick="mgAbrirPreciosEstimados()">💲 Precios estimados</button>
+        <button class="btn btn-secondary" style="font-size:13px;margin-left:8px" onclick="irAPrecios('estimados')">💲 Precios estimados</button>
       </div>
       <div id="mg-gestionar-wrap" style="display:none;margin-top:12px">
         <div class="card" style="margin-bottom:14px">
@@ -1679,47 +1784,8 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
     <!-- PRECIOS RELATIVOS -->
     <div id="section-precios" class="section">
 
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:16px">
-        <div>
-          <div style="font-size:13px;color:var(--texto-suave)" id="precios-ultima-act">Última actualización: —</div>
-        </div>
-        <div style="display:flex;gap:8px">
-          <button class="btn btn-primary" onclick="actualizarPreciosIA()">🤖 Actualizar con IA</button>
-          <button class="btn btn-secondary" onclick="toggleForm('form-precio-manual')">✏️ Cargar manual</button>
-        </div>
-      </div>
-
-      <!-- Carga manual -->
-      <div id="form-precio-manual" style="display:none" class="card">
-        <div class="card-header"><h3>Cargar precio manual</h3></div>
-        <div class="card-body">
-          <div class="form-grid cols-3">
-            <div class="form-group"><label>Categoría</label>
-              <select id="pm-cat" onchange="actualizarProductos()">
-                <option value="granos">Granos</option>
-                <option value="hacienda">Hacienda</option>
-                <option value="insumos">Insumos</option>
-              </select>
-            </div>
-            <div class="form-group"><label>Producto</label>
-              <select id="pm-producto">
-                <option>Soja</option><option>Maíz</option><option>Trigo</option><option>Girasol</option>
-              </select>
-            </div>
-            <div class="form-group"><label>Unidad</label>
-              <select id="pm-unidad">
-                <option>$/tn</option><option>$/kg</option><option>$/cab</option><option>$/lt</option><option>$/unidad</option><option>$/bolsa</option>
-              </select>
-            </div>
-            <div class="form-group"><label>Precio $</label><input type="number" id="pm-precio" placeholder="Ej: 465000"></div>
-            <div class="form-group"><label>Fecha</label><input type="date" id="pm-fecha"></div>
-            <div class="form-group"><label>Fuente</label><input type="text" id="pm-fuente" placeholder="Ej: Turaglio, Rosgan, propio"></div>
-          </div>
-          <div class="form-actions">
-            <button class="btn btn-primary" onclick="guardarPrecioManual()">Guardar precio</button>
-            <button class="btn btn-secondary" onclick="toggleForm('form-precio-manual')">Cancelar</button>
-          </div>
-        </div>
+      <div style="display:flex;justify-content:flex-end;margin-bottom:16px">
+        <button class="btn btn-primary" onclick="irAPrecios('mercado')">Cargar precios →</button>
       </div>
 
       <!-- Granos -->
@@ -1805,14 +1871,6 @@ MAQUINARIA: Cambio aceite y filtros Case Puma 140, 4580 hs, costo $85000. Repara
         </div>
       </div>
 
-      <!-- Historial -->
-      <div class="card">
-        <div class="card-header"><h3>📋 Historial de precios registrados</h3></div>
-        <div class="table-wrap">
-          <table><thead><tr><th>Fecha</th><th>Categoría</th><th>Producto</th><th>Precio</th><th>Unidad</th><th>Fuente</th></tr></thead>
-          <tbody id="tabla-precios"><tr><td colspan="6"><div class="empty-state"><div class="icon">📈</div><h3>Sin precios registrados</h3><p>Hacé click en "Actualizar con IA" para cargar los precios de mercado</p></div></td></tr></tbody></table>
-        </div>
-      </div>
     </div>
 
     <!-- BOLETAS RECIBIDAS -->

@@ -2284,7 +2284,7 @@ function _mgRenderMargenContenido(mc, ciclo, lote, estado, kgCosecha, sinPrecioE
       `}
     </div>
 
-    ${sinPrecioEstimado ? `<div style="padding:8px 12px;background:#fff3cd;border-radius:6px;font-size:12px;border:1px solid #ffc107;margin-bottom:10px">⚠ Faltan precios estimados. <a href="#" onclick="mgAbrirPreciosEstimados();return false">Cargar precios</a></div>` : ''}
+    ${sinPrecioEstimado ? `<div style="padding:8px 12px;background:#fff3cd;border-radius:6px;font-size:12px;border:1px solid #ffc107;margin-bottom:10px">⚠ Faltan precios estimados. <a href="#" onclick="irAPrecios('estimados');return false">Cargar precios</a></div>` : ''}
     ${_mgMargenLineas.some(l => l.faltante && !l.excluida) ? `<div style="padding:8px 12px;background:#fde;border-radius:6px;font-size:12px;border:1px solid var(--rojo);margin-bottom:10px">⚠ Faltan datos de alquiler para algunas campañas. <a href="#" onclick="mgAbrirPanelAlquiler();return false">Ver panel</a></div>` : ''}
 
     ${tarjetasHtml}
@@ -3107,11 +3107,11 @@ let _mgPreciosData = [];
 let _mgPreciosCampSel = '';
 
 async function mgAbrirPreciosEstimados() {
-  const cont = document.getElementById('mg-main');
+  const cont = document.getElementById('ptab-estimados');
   if (!cont) return;
   cont.innerHTML = '<div style="padding:24px;text-align:center;color:var(--texto-suave)">Cargando precios…</div>';
   // sin filtro de campaña en URL — filtrar en JS
-  _mgPreciosData = await _mgGet('margen_precios', '?order=campania.desc,producto.asc');
+  _mgPreciosData = await _mgGet('margen_precios', '?tipo=eq.estimado&order=campania.desc,producto.asc');
   _mgRenderPreciosEstimados(cont);
 }
 
@@ -3139,14 +3139,13 @@ function _mgRenderPreciosEstimados(cont) {
 
   cont.innerHTML = `
     <div style="margin-bottom:14px;display:flex;gap:8px;align-items:center">
-      <button class="btn-sm" onclick="_mgRenderResumen()">← Volver</button>
       <span style="flex:1"></span>
       <button class="btn-sm btn-primary" onclick="mgNuevoPrecio()">+ Precio</button>
     </div>
     <div class="card">
       <div class="card-header" style="display:flex;justify-content:space-between;align-items:center">
         <h3>💲 Precios estimados</h3>
-        <select onchange="_mgPreciosCampSel=this.value;_mgRenderPreciosEstimados(document.getElementById('mg-main'))" style="padding:4px 8px;border:1px solid var(--gris-borde);border-radius:5px;font-size:12px">
+        <select onchange="_mgPreciosCampSel=this.value;_mgRenderPreciosEstimados(document.getElementById('ptab-estimados'))" style="padding:4px 8px;border:1px solid var(--gris-borde);border-radius:5px;font-size:12px">
           <option value="">Todas</option>${campOpts}
         </select>
       </div>
