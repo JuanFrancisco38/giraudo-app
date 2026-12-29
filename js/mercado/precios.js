@@ -61,9 +61,9 @@ async function actualizarPreciosIA() {
     const productos = Object.values(productosCat).flat();
     const unidades = ['$/tn', '$/kg', '$/cab', '$/lt', '$/unidad', '$/bolsa'];
     const r = armarFilasPrecios({ filas: (datos.precios || []).map(p => ({ ...p, texto: p.producto })) },
-      new Date().toLocaleDateString('en-CA'), { productos, unidades });
+      new Date().toLocaleDateString('en-CA'), { productos, unidades, ia: true });
     if (!r.filas.length) throw new Error('Sin precios');
-    abrirPreviaPrecios(r.filas, '', r.descartadas, { productos, unidades }); // no guarda hasta confirmar
+    abrirPreviaPrecios(r.filas, '', r, unidades); // no guarda hasta confirmar
     toast('Revisá los precios y guardá los que quieras');
   } catch(e) {
     console.error(e);
@@ -101,6 +101,7 @@ async function cargarUltimosPrecios() {
     actualizarTarjeta(producto, p.precio, p.unidad, p.fecha);
   });
   calcularRelaciones();
+  if (typeof renderHaciendaTodas === 'function') renderHaciendaTodas(precios);
 }
 
 function actualizarTarjeta(producto, precio, unidad, fecha) {

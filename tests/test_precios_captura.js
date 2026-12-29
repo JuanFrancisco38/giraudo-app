@@ -1,41 +1,63 @@
 // Precios desde captura: validación de lo que devuelve la IA
 // Ejecutar: node tests/test_precios_captura.js
 'use strict';
-const { armarFilasPrecios } = require('../js/mercado/precios_calc.js');
+const { armarFilasPrecios, registrosDePrecio, haciendaPorNombre, PRECIOS_CAPTURA_PRODUCTOS } = require('../js/mercado/precios_calc.js');
+const { ultimoPrecio } = require('../js/contabilidad/stock_calc.js');
 let passed = 0, failed = 0;
 function assert(label, got, expected) {
   if (JSON.stringify(got) === JSON.stringify(expected)) { console.log(`  ✅ ${label}`); passed++; }
   else { console.log(`  ❌ ${label} — esperado ${JSON.stringify(expected)}, obtenido ${JSON.stringify(got)}`); failed++; }
 }
 const HOY = '2026-12-28';
-const fila = (extra) => ({ texto: 'Novillos', detalle: '', precio: 3200, unidad: '$/kg', producto: 'Novillo', ...extra });
+const fila = extra => ({ nombre: 'Cañuelas · Novillo', texto: 'Novillos', detalle: '', precio: 3200, unidad: '$/kg', producto: 'Novillo', ...extra });
+const armar = (filas, extra) => armarFilasPrecios({ fecha: '2026-12-24', fuente: 'De Campo a Campo', filas, ...extra }, HOY);
 
-const canuelas = armarFilasPrecios({ fecha: '2026-12-24', fuente: 'De Campo a Campo', filas: [
-  fila({ detalle: 'mín 3000 · máx 3400', precio: 3215.5 }),
-  fila({ texto: 'Toros', producto: 'toro', precio: 2100 }),
-  fila({ texto: 'MEJ', producto: null }),
-] }, HOY);
-assert('Cañuelas: promedio y mín/máx en el detalle', [canuelas.filas[0].precio, canuelas.filas[0].detalle], [3215.5, 'mín 3000 · máx 3400']);
-assert('fecha y fuente de la captura', [canuelas.filas[0].fecha, canuelas.filas[0].fuente], ['2026-12-24', 'De Campo a Campo']);
-assert('tildadas solo las mapeadas', canuelas.filas.map(f => [f.producto, f.tildada]), [['Novillo', true], ['Toro', true], [null, false]]);
+const c = armar([fila({ detalle: 'mín 3000 · máx 3400', precio: 3215.5 }), fila({ nombre: 'Cañuelas · Toro', texto: 'Toros', producto: 'toro' }),
+  fila({ nombre: 'Cañuelas · MEJ', texto: 'MEJ', producto: null })]);
+assert('promedio y mín/máx en el detalle', [c.filas[0].precio, c.filas[0].detalle], [3215.5, 'mín 3000 · máx 3400']);
+assert('todas las válidas tildadas', c.filas.map(f => f.tildada), [true, true, true]);
+assert('pre-completa el principal', c.filas.map(f => f.tambien), ['Novillo', 'Toro', '']);
+assert('fecha creíble', [c.filas[0].fecha, c.fechaDudosa], ['2026-12-24', false]);
 
-const inv = armarFilasPrecios({ fecha: null, fuente: 'x', filas: [
-  fila({ producto: 'Ternero invernada', detalle: '160-180 kg', precio: 5200 }),
-  fila({ producto: 'Ternero invernada', detalle: '180-200 kg', precio: 5000 }),
-  fila({ producto: 'Vaca preñada', unidad: '$/cab', precio: 1500000 }),
-] }, HOY);
-assert('invernada con varios rangos: elige el usuario', inv.filas.map(f => f.tildada), [false, false, true]);
-assert('sin fecha en la captura: hoy', inv.filas[0].fecha, HOY);
-assert('fecha imposible: hoy', armarFilasPrecios({ fecha: '2026-02-31', filas: [fila()] }, HOY).filas[0].fecha, HOY);
+const fecha = f => { const r = armar([fila()], { fecha: f }); return [r.filas[0].fecha, r.fechaDudosa]; };
+assert('año equivocado: hoy y aviso', fecha('2024-12-28'), [HOY, true]);
+assert('futura: hoy y aviso', fecha('2026-12-29'), [HOY, true]);
+assert('límite de 60 días', [fecha('2026-10-29'), fecha('2026-10-28')], [['2026-10-29', false], [HOY, true]]);
+assert('sin año: hoy y aviso', fecha('28/12'), [HOY, true]);
+assert('sin fecha: hoy, sin aviso', fecha(null), [HOY, false]);
+
+const per = armar([fila({ detalle: 'machos' })], { fuente: 'Última semana 21/12 - 28/12' }).filas[0];
+assert('un período no es fuente', [per.fuente, per.detalle], ['', 'machos · Última semana 21/12 - 28/12']);
+assert('el sitio sí es fuente', armar([fila()], { fuente: 'De Campo a Campo - Invernada' }).filas[0].fuente, 'De Campo a Campo - Invernada');
+
+const nombres = armar([fila({ nombre: 'Novillo' }), fila({ nombre: '', texto: 'Terneros' }), fila()]).filas.map(f => f.nombre);
+assert('siempre con grupo: no chocan con los principales', nombres, ['Captura · Novillo', 'Captura · Terneros', 'Cañuelas · Novillo']);
+assert('ningún nombre es un producto principal', nombres.some(n => PRECIOS_CAPTURA_PRODUCTOS.includes(n)), false);
+
+const tern = (nombre, extra) => fila({ nombre, texto: 'Terneros', producto: 'Ternero invernada', ...extra });
+assert('varios rangos: no pre-completa', armar([tern('Invernada · Ternero 160-180 kg'), tern('Invernada · Ternero 180-200 kg')]).filas.map(f => f.tambien), ['', '']);
+assert('varios rangos, la IA mapeó uno solo: tampoco', armar([tern('Invernada · Ternero 160-180 kg'), tern('Invernada · Ternero +200 kg', { producto: null })]).filas.map(f => f.tambien), ['', '']);
+assert('Holando nunca', armar([tern('Invernada · Ternero Holando')]).filas[0].tambien, '');
+
+assert('doble guardado', registrosDePrecio({ nombre: 'Cañuelas · Novillo', tambien: 'Novillo' }), ['Cañuelas · Novillo', 'Novillo']);
+assert('sin "también"', registrosDePrecio({ nombre: ' Cañuelas · Novillo ', tambien: '' }), ['Cañuelas · Novillo']);
+assert('mismo nombre no duplica', registrosDePrecio({ nombre: 'Novillo', tambien: 'Novillo' }), ['Novillo']);
+
+const muchas = armar(Array.from({ length: 60 }, (_, i) => fila({ nombre: `Invernada · Cat ${i}`, producto: null })));
+assert('JSON con muchas filas', [muchas.filas.length, muchas.filas.every(f => f.tildada), muchas.descartadas], [60, true, 0]);
 
 assert('JSON roto', armarFilasPrecios('{"filas":[{', HOY), null);
 assert('sin filas', [armarFilasPrecios({}, HOY), armarFilasPrecios(null, HOY)], [null, null]);
-assert('sin precios a la vista', armarFilasPrecios({ filas: [] }, HOY), { filas: [], descartadas: 0 });
+const malas = armar([fila({ precio: '3.200' }), fila({ precio: 0 }), fila({ unidad: 'US$/tn' }), null, fila()]);
+assert('inválidas descartadas', [malas.filas.length, malas.descartadas], [1, 4]);
 
-const malas = armarFilasPrecios({ filas: [fila({ precio: '3.200' }), fila({ precio: 0 }), fila({ precio: -5 }),
-  fila({ unidad: 'US$/tn' }), null, fila({ producto: 'Sorgo' })] }, HOY);
-assert('precio en texto, no positivo u otra unidad: se descartan', [malas.filas.length, malas.descartadas], [1, 5]);
-assert('producto fuera de la lista: sin mapear', [malas.filas[0].producto, malas.filas[0].tildada], [null, false]);
+const ia = armarFilasPrecios({ filas: [{ texto: 'soja', producto: 'soja', precio: 1, unidad: '$/tn' }, { texto: 'Sorgo', producto: 'Sorgo', precio: 1, unidad: '$/tn' }] }, HOY, { ia: true });
+assert('búsqueda con IA: nombre del producto', ia.filas.map(f => [f.nombre, f.tildada, f.tambien]), [['Soja', true, ''], ['Sorgo', false, '']]);
+
+const p = (producto, fecha, precio, unidad = '$/kg') => ({ producto, fecha, precio, unidad, fuente: 'x' });
+const tabla = haciendaPorNombre([p('Invernada · Ternero 160-180 kg', '2026-12-01', 1), p('Invernada · Ternero 160-180 kg', '2026-12-20', 2),
+  p('Novillo', '2026-12-20', 3), p('Gasoil', '2026-12-20', 4, '$/lt'), p('Rosario · Sorgo', '2026-12-20', 5, '$/tn')], PRECIOS_CAPTURA_PRODUCTOS, ultimoPrecio);
+assert('tabla: último de cada categoría de hacienda', tabla.map(f => [f.grupo, f.categoria, f.precio]), [['Invernada', 'Ternero 160-180 kg', 2]]);
 
 console.log(`\n${passed} OK, ${failed} fallidos`);
 process.exit(failed ? 1 : 0);

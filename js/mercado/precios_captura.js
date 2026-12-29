@@ -1,14 +1,19 @@
 // Precios → Mercado: carga desde captura de pantalla y vista previa antes de guardar.
 
 let _previaFilas = [];
-let _previaProductos = PRECIOS_CAPTURA_PRODUCTOS;
 let _previaUnidades = PRECIOS_CAPTURA_UNIDADES;
 let _previaPrefijo = 'Captura';
 
-const PRECIOS_CAPTURA_SYSTEM = `Leés capturas de pantalla con precios agropecuarios de Argentina. Devolvé SOLO este JSON, sin texto ni backticks:
-{"fecha":"aaaa-mm-dd o null","fuente":"texto corto","filas":[{"texto":"categoría tal cual aparece","detalle":"rango de peso, sección (machos/hembras/vientres), mín/máx si hay","precio":0,"unidad":"$/kg | $/tn | $/cab","producto":"uno de la lista o null"}]}
+const preciosCapturaSystem = hoy => `Leés capturas de pantalla con precios agropecuarios de Argentina. Hoy es ${hoy}. Devolvé SOLO este JSON, sin texto ni backticks:
+{"fecha":"aaaa-mm-dd o null","fuente":"texto corto","filas":[{"nombre":"<grupo> · <categoría y rango>","texto":"categoría tal cual aparece","detalle":"rango de peso, sección (machos/hembras/vientres), mín/máx si hay","precio":0,"unidad":"$/kg | $/tn | $/cab","producto":"uno de la lista o null"}]}
 Lista de productos: ${PRECIOS_CAPTURA_PRODUCTOS.join(', ')}.
-Reglas: no inventes números ni infieras lo que no se ve. Si hay mínimo, máximo y promedio, "precio" es el promedio y los otros van en "detalle". Precios en pesos (si la imagen muestra pesos y dólares, usá pesos). "precio" es un número sin separador de miles. "producto" es null cuando no estés seguro. Si no ves precios, "filas" es [].`;
+Reglas:
+- Incluí TODAS las filas con precio. No inventes números ni infieras lo que no se ve.
+- "fecha": si no se ve el año, usá el año de hoy.
+- "fuente": el sitio o mercado según el logo, el título o la URL visibles (ej. "De Campo a Campo - Invernada"). Nunca el período: un texto como "Última semana 21/12 - 28/12" va en "detalle". Si no se ve ninguna fuente, dejala vacía.
+- "nombre": estable y distinto en cada fila, con el formato "<grupo> · <categoría y rango>", ej. "Invernada · Ternero 160-180 kg", "Invernada · Novillito +300 kg", "Invernada · Ternero Holando", "Cañuelas · Novillo". El grupo es el nombre corto de la sección o mercado y va siempre. Diferenciá machos, hembras y vientres; si el sexo no sale del rango, ponelo ("Ternero macho", "Ternera"). No mezcles semanas distintas en el mismo nombre ni pongas la semana en él.
+- Si hay mínimo, máximo y promedio, "precio" es el promedio y los otros van en "detalle". Precios en pesos (si la imagen muestra pesos y dólares, usá pesos). "precio" es un número sin separador de miles.
+- "producto" es null cuando no estés seguro. Si no ves precios, "filas" es [].`;
 
 async function cargarPreciosDesdeImagenes(archivos) {
   const imagenes = [...archivos].filter(a => a.type.startsWith('image/'));
@@ -17,13 +22,15 @@ async function cargarPreciosDesdeImagenes(archivos) {
   if (btn.disabled) return;
   btn.disabled = true; btn.textContent = '⏳ Leyendo...';
   const nuevas = [], errores = [];
-  let descartadas = 0;
+  let descartadas = 0, fechaDudosa = false;
+  const hoy = new Date().toLocaleDateString('en-CA');
   for (const img of imagenes) {
     try {
-      const json = await extraerDocIA(img, PRECIOS_CAPTURA_SYSTEM, 'Leé los precios de esta captura.', 4000);
-      const r = armarFilasPrecios(json, new Date().toLocaleDateString('en-CA'));
+      const json = await extraerDocIA(img, preciosCapturaSystem(hoy), 'Leé los precios de esta captura.', 4000);
+      const r = armarFilasPrecios(json, hoy);
       if (!r) throw new Error('La IA no devolvió los precios en el formato esperado');
       descartadas += r.descartadas;
+      fechaDudosa = fechaDudosa || r.fechaDudosa;
       if (!r.filas.length) errores.push('No se vieron precios en la imagen');
       nuevas.push(...r.filas);
     } catch (e) {
@@ -36,17 +43,17 @@ async function cargarPreciosDesdeImagenes(archivos) {
   if (!nuevas.length) return;
   // Lo que ya estaba en la vista previa se respeta, con lo que el usuario haya editado
   const anteriores = _previaPrefijo === 'Captura' ? _previaFilas : [];
-  const marcadas = marcarTildadas([...anteriores, ...nuevas]).slice(anteriores.length);
-  abrirPreviaPrecios([...anteriores, ...marcadas], 'Captura', descartadas);
+  abrirPreviaPrecios([...anteriores, ...nuevas], 'Captura', { descartadas, fechaDudosa });
 }
 
-function abrirPreviaPrecios(filas, prefijo, descartadas, opciones) {
+function abrirPreviaPrecios(filas, prefijo, avisos, unidades) {
   _previaFilas = filas;
   _previaPrefijo = prefijo;
-  _previaProductos = opciones?.productos || PRECIOS_CAPTURA_PRODUCTOS;
-  _previaUnidades = opciones?.unidades || PRECIOS_CAPTURA_UNIDADES;
-  document.getElementById('precios-previa-aviso').textContent = descartadas
-    ? `${descartadas} dato(s) descartado(s) por no tener un precio o una unidad válidos.` : '';
+  _previaUnidades = unidades || PRECIOS_CAPTURA_UNIDADES;
+  document.getElementById('precios-previa-aviso').textContent = [
+    avisos?.fechaDudosa ? 'La fecha de la captura no era clara; se usó hoy.' : '',
+    avisos?.descartadas ? `${avisos.descartadas} dato(s) descartado(s) por no tener un precio o una unidad válidos.` : '',
+  ].filter(Boolean).join(' ');
   renderPreviaPrecios();
   const caja = document.getElementById('precios-previa');
   caja.style.display = '';
@@ -59,18 +66,17 @@ function renderPreviaPrecios() {
     <tr>
       <td data-l="Guardar"><input type="checkbox" ${f.tildada ? 'checked' : ''} onchange="editarPrevia(${i},'tildada',this.checked)"></td>
       <td data-l="En la imagen"><strong>${_esc(f.texto)}</strong><div style="font-size:11px;color:var(--texto-suave)">${_esc(f.detalle)}</div></td>
+      <td data-l="Nombre a guardar"><input type="text" class="pp-nombre" value="${_esc(f.nombre)}" oninput="editarPrevia(${i},'nombre',this.value)"></td>
       <td data-l="Precio"><input type="number" step="any" value="${f.precio}" oninput="editarPrevia(${i},'precio',this.value)"></td>
       <td data-l="Unidad"><select onchange="editarPrevia(${i},'unidad',this.value)">${opciones(_previaUnidades, f.unidad)}</select></td>
-      <td data-l="Guardar como"><select onchange="editarPrevia(${i},'producto',this.value)"><option value="">No guardar</option>${opciones(_previaProductos, f.producto)}</select></td>
       <td data-l="Fecha"><input type="date" value="${f.fecha}" onchange="editarPrevia(${i},'fecha',this.value)"></td>
-      <td data-l="Fuente"><input type="text" value="${_esc(f.fuente)}" oninput="editarPrevia(${i},'fuente',this.value)"></td>
+      <td data-l="Fuente"><input type="text" class="pp-fuente" value="${_esc(f.fuente)}" oninput="editarPrevia(${i},'fuente',this.value)"></td>
+      <td data-l="También usar como"><select onchange="editarPrevia(${i},'tambien',this.value)"><option value="">—</option>${opciones(PRECIOS_CAPTURA_PRODUCTOS, f.tambien)}</select></td>
     </tr>`).join('');
 }
 
 function editarPrevia(i, campo, valor) {
-  const f = _previaFilas[i];
-  f[campo] = valor;
-  if (campo === 'producto') { f.tildada = !!valor; renderPreviaPrecios(); }
+  _previaFilas[i][campo] = valor;
 }
 
 function cerrarPreviaPrecios() {
@@ -79,28 +85,31 @@ function cerrarPreviaPrecios() {
 }
 
 async function guardarPreviaPrecios() {
-  const elegidas = _previaFilas.filter(f => f.tildada && f.producto);
-  if (!elegidas.length) { toast('Tildá al menos una fila con "Guardar como"', 'var(--tierra)'); return; }
-  const mala = elegidas.find(f => !(Number(f.precio) > 0) || !f.fecha);
-  if (mala) { toast(`Revisá el precio y la fecha de ${mala.producto}`, 'var(--tierra)'); return; }
-  const claves = elegidas.map(f => f.producto + ' ' + f.fecha);
+  const elegidas = _previaFilas.filter(f => f.tildada);
+  if (!elegidas.length) { toast('Tildá al menos una fila', 'var(--tierra)'); return; }
+  const mala = elegidas.find(f => !f.nombre.trim() || !(Number(f.precio) > 0) || !f.fecha);
+  if (mala) { toast(`Revisá el nombre, el precio y la fecha de ${mala.nombre.trim() || mala.texto}`, 'var(--tierra)'); return; }
+  // f.hechos: lo que ya se guardó de la fila en un intento anterior
+  const pendientes = elegidas.flatMap(f => registrosDePrecio(f).filter(n => !f.hechos?.includes(n)).map(producto => ({ f, producto })));
+  const claves = pendientes.map(p => p.producto + ' ' + p.f.fecha);
   const repetidas = [...new Set(claves.filter((c, i) => claves.indexOf(c) !== i))];
   if (repetidas.length && !confirm(`Hay más de un precio tildado para: ${repetidas.join(', ')}. ¿Guardarlos igual?`)) return;
 
   const btn = document.getElementById('btn-precios-previa-guardar');
   btn.disabled = true;
-  const guardadas = [], fallaron = [];
-  for (const f of elegidas) {
+  let guardados = 0;
+  const fallaron = [];
+  for (const { f, producto } of pendientes) {
     const fuente = f.fuente.trim();
-    const ok = await sb('POST', 'precios', { fecha: f.fecha, producto: f.producto, precio: Number(f.precio), unidad: f.unidad,
+    const ok = await sb('POST', 'precios', { fecha: f.fecha, producto, precio: Number(f.precio), unidad: f.unidad,
       fuente: _previaPrefijo ? _previaPrefijo + (fuente ? ': ' + fuente : '') : fuente || 'IA web search' });
-    if (ok) guardadas.push(f); else fallaron.push(f.producto);
+    if (ok) { guardados++; f.hechos = [...(f.hechos || []), producto]; } else fallaron.push(producto);
   }
   btn.disabled = false;
-  if (guardadas.length) await Promise.all([cargarUltimosPrecios(), cargarHistorialPrecios()]);
+  if (guardados) await Promise.all([cargarUltimosPrecios(), cargarHistorialPrecios()]);
   if (fallaron.length) {
-    // Lo ya guardado sale de la vista previa para no duplicarlo al reintentar
-    _previaFilas = _previaFilas.filter(f => !guardadas.includes(f));
+    // Las filas ya guardadas enteras salen de la vista previa para no duplicarlas al reintentar
+    _previaFilas = _previaFilas.filter(f => !(f.tildada && registrosDePrecio(f).every(n => f.hechos?.includes(n))));
     renderPreviaPrecios();
     toast('❌ No se pudieron guardar: ' + fallaron.join(', '), 'var(--rojo)');
     return;
@@ -108,7 +117,23 @@ async function guardarPreviaPrecios() {
   if (!_previaPrefijo) document.getElementById('precios-ultima-act').textContent =
     `Última actualización: ${fmtFecha(new Date().toLocaleDateString('en-CA'))} — IA web search`;
   cerrarPreviaPrecios();
-  toast(`✅ ${guardadas.length} precios guardados`);
+  toast(guardados === 1 ? '✅ 1 precio guardado' : `✅ ${guardados} precios guardados`);
+}
+
+// Tabla de Mercado con el último precio de las categorías que no tienen tarjeta
+function renderHaciendaTodas(precios) {
+  const tbody = document.getElementById('precios-hacienda-todas');
+  if (!tbody) return;
+  const filas = haciendaPorNombre(precios, Object.values(productosCat).flat(), ultimoPrecio);
+  tbody.innerHTML = filas.map(f => `
+    <tr>
+      <td data-l="Grupo">${_esc(f.grupo)}</td>
+      <td data-l="Categoría"><strong>${_esc(f.categoria)}</strong></td>
+      <td data-l="Precio">${fmtMonto(f.precio, 'ARS')}</td>
+      <td data-l="Unidad">${_esc(f.unidad)}</td>
+      <td data-l="Fecha"${precioDesactualizado(f.fecha, new Date()) ? ' style="color:var(--amarillo);font-weight:600" title="Más de 60 días"' : ''}>${fmtFecha(f.fecha)}</td>
+      <td data-l="Fuente" style="font-size:12px;color:var(--texto-suave)">${_esc(f.fuente)}</td>
+    </tr>`).join('') || '<tr><td colspan="6" style="color:var(--texto-suave)">Todavía no hay categorías guardadas</td></tr>';
 }
 
 // Ctrl+V con la pestaña Mercado a la vista

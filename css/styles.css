@@ -305,7 +305,10 @@ button.ext-celda:hover,button.ext-celda:focus-visible{outline:2px solid var(--bo
 .precios-tabs .tab{white-space:nowrap;flex:0 0 auto}
 
 /* ── Vista previa de precios ── */
-.precios-previa-tabla input[type=number]{width:110px}
+.precios-previa-tabla th,.precios-previa-tabla td{padding-left:6px;padding-right:6px}
+.precios-previa-tabla input[type=number]{width:90px}
+.precios-previa-tabla .pp-nombre{width:195px}
+.precios-previa-tabla .pp-fuente{width:130px}
 .precios-previa-tabla input[type=checkbox]{width:18px;height:18px}
 .precios-previa-tabla input:not([type=checkbox]),.precios-previa-tabla select{padding:5px 6px;border:1px solid var(--gris-borde);border-radius:5px;font-size:12px}
 @media (max-width:700px){
@@ -315,4 +318,5 @@ button.ext-celda:hover,button.ext-celda:focus-visible{outline:2px solid var(--bo
   .precios-previa-tabla td{display:flex;justify-content:space-between;align-items:center;gap:10px;border:0;padding:4px 10px;text-align:right}
   .precios-previa-tabla td::before{content:attr(data-l);font-size:11px;color:var(--texto-suave);text-align:left;flex:0 0 auto}
   .precios-previa-tabla td input[type=text],.precios-previa-tabla td select{min-width:0;max-width:65%}
+  .precios-previa-tabla .pp-nombre,.precios-previa-tabla .pp-fuente{width:65%}
 }
