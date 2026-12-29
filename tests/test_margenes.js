@@ -3062,5 +3062,53 @@ console.log('\n── META: funciones no atrapadas en bloque Node ──');
   assert('C3d: plurianual terminado en jun 2026 NO vivo en 26/27 (terminó antes del inicio)', mgCicloVivoEnCampania(cicloTerminado2606, '26/27'), false);
 }
 
+// ── Indiferencia y costo de producción ───────────────────────────────────────
+console.log('\n── mgIndiferencia ──');
+{
+  const M = require('../js/agricultura/margenes_calc.js');
+  const grano = (monto, kg, extra = {}) => ({ tipo: 'ingreso', rubro: 'granos', monto_ars: monto, cantidad: kg, ...extra });
+  const costo = (monto, extra = {}) => ({ tipo: 'costo', rubro: 'labores', monto_ars: monto, ...extra });
+  const base = [grano(27638828.1, 84670), costo(19530441.03)];
+  const ind = (lineas, extra = {}) => M.mgIndiferencia({ lineas, ha: 30, kgCosecha: 84670, ciclo: { cultivo: 'Trigo' }, ...extra });
+  const r = ind(base);
+  assert('indiferencia ≈ 1.994 kg/ha', Math.round(r.rindeIndiferencia), 1994);
+  assert('costo ≈ 230,67 $/kg', Math.round(r.costoKg * 100) / 100, 230.67);
+  assert('qq y tn', [Math.round(r.costoQq), Math.round(r.costoTn)], [23067, 230665]);
+  assert('rinde y colchón', [Math.round(r.rindeObtenido), Math.round(r.colchon * 100)], [2822, 42]);
+  assert('sin etiquetas', [r.estimado, r.incompleto], [false, false]);
+
+  // Comisión y flete llevan los mismos kg: 10 + 20 = 30 $/kg
+  const com = (m) => costo(m, { rubro: 'comercializacion', cantidad: 84670 });
+  const rc = ind([...base, com(846700), com(1693400)]);
+  assert('comercialización es variable', Math.round(rc.rindeIndiferencia * 100), Math.round(19530441.03 / 30 / (27638828.1 / 84670 - 30) * 100));
+  assert('costo total la incluye', Math.round(rc.costoTotal), 22070541);
+  assert('precio que no cubre la comercialización → null', ind([...base, com(84670 * 400)]).rindeIndiferencia, null);
+
+  const rx = ind([...base, costo(999999, { excluida: true }), costo(5, { _aviso_implicito: true }), grano(1, 1, { excluida: true })]);
+  assert('excluidas y avisos no cuentan', Math.round(rx.rindeIndiferencia), 1994);
+  assert('costo sin monto → incompleto', ind([...base, costo(null)]).incompleto, true);
+  assert('precio estimado', ind([grano(27638828.1, 84670, { es_estimado: true }), base[1]]).estimado, true);
+
+  const sinKg = ind([base[1]], { kgCosecha: 0, precioEstimadoKg: 326.43 });
+  assert('sin cosecha con precio estimado', [Math.round(sinKg.rindeIndiferencia), sinKg.costoKg, sinKg.estimado], [1994, null, true]);
+  assert('sin cosecha ni precio → null', ind([base[1]], { kgCosecha: 0 }), null);
+  assert('sin granos con cosecha → null', ind([base[1]], { precioEstimadoKg: 300 }), null);
+  assert('plurianual → null', ind(base, { ciclo: { cultivo: 'Alfalfa', plurianual: true } }), null);
+  assert('pastura → null', ind(base, { ciclo: { cultivo: 'Pastura' } }), null);
+  assert('ganadero → null', ind(base, { ciclo: { cultivo: 'Trigo', uso: 'pastoreo' } }), null);
+
+  const neg = ind([grano(15000000, 45000), costo(19530441.03)], { kgCosecha: 45000 });
+  assert('colchón negativo', neg.colchon < 0, true);
+  const t = M.mgTextosIndiferencia(neg, { moneda: 'ARS', tc: 1500 });
+  assert('texto negativo', [t.negativo, /\(-\d+%\)$/.test(t.lote)], [true, true]);
+  const tx = M.mgTextosIndiferencia(r, { moneda: 'ARS', tc: 1500 });
+  assert('textos', [tx.rinde, tx.rindeQq, tx.lote, tx.costo, tx.costoDetalle, tx.costoAlt],
+    ['1.994 kg/ha', '19,9 qq/ha', 'Rinde del lote: 2.822 kg/ha (+42%)', '$ 230,7 /kg', '$ 23.067 /qq · $ 230.665 /tn', '~US$ 0,154 /kg']);
+  assert('en US$', M.mgTextosIndiferencia(r, { moneda: 'USD', tc: 1500 }).costo, 'US$ 0,154 /kg');
+
+  const rpt = M.mgArmarReporteCiclo({ cultivo: 'Trigo', campania: '26/27', hectareas: 30 }, base, { ha: 30, kgCosecha: 84670, tc: 1500 });
+  assert('el reporte trae los mismos valores', [rpt.indiferencia.rinde, rpt.indiferencia.costo], ['1.994 kg/ha', '$ 230,7 /kg']);
+}
+
 console.log(`\n${passed} pasados · ${failed} fallidos`);
 if (failed) process.exit(1);

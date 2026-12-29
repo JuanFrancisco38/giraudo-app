@@ -810,6 +810,93 @@ function mgCalcularMargen(lineas, hectareas) {
   return { ingreso, costo, margen, margenHa, incompleto };
 }
 
+// ── Rendimiento de indiferencia y costo de producción ────────────────────────
+// Mismo criterio de líneas que mgCalcularMargen. No cambia ningún número del margen.
+// precioEstimadoKg: solo para ciclos sin cosecha, que todavía no tienen líneas de granos.
+// Devuelve null si no corresponde mostrarlo (plurianual, ganadero o sin granos).
+function mgIndiferencia({ lineas, ha, kgCosecha, ciclo, precioEstimadoKg }) {
+  if (ciclo && (ciclo.plurianual || ciclo.uso === 'pastoreo' ||
+      mgEsAlfalfa(ciclo.cultivo) || mgEsPasturaPermanente(ciclo.cultivo))) return null;
+
+  let costoTotal = 0, comercializacion = 0, vCom = 0, montoGranos = 0, kgGranos = 0;
+  let hayGranos = false, estimado = false, incompleto = false;
+  (lineas || []).forEach(l => {
+    if (l.excluida || l._aviso_implicito) return;
+    const esGrano = l.tipo === 'ingreso' && l.rubro === 'granos';
+    if (esGrano) { hayGranos = true; if (l.es_estimado) estimado = true; }
+    if (l.monto_ars == null) { if (l.tipo === 'costo') incompleto = true; return; }
+    if (esGrano && l.cantidad > 0) { montoGranos += l.monto_ars; kgGranos += l.cantidad; }
+    if (l.tipo !== 'costo') return;
+    costoTotal += l.monto_ars;
+    // Comisión y flete repiten los mismos kg vendidos: se suman los costos por kg de cada línea.
+    if (l.rubro === 'comercializacion' && l.cantidad > 0) {
+      comercializacion += l.monto_ars;
+      vCom += l.monto_ars / l.cantidad;
+    }
+  });
+
+  let precioKg = kgGranos > 0 ? montoGranos / kgGranos : null;
+  if (!hayGranos) {
+    if (kgCosecha > 0 || !(precioEstimadoKg > 0)) return null;
+    precioKg = precioEstimadoKg;
+    estimado = true;
+  }
+
+  const margenKg = precioKg != null ? precioKg - vCom : null;
+  const rindeIndiferencia = ha > 0 && margenKg > 0 && costoTotal > 0
+    ? (costoTotal - comercializacion) / ha / margenKg : null;
+  const rindeObtenido = ha > 0 && kgCosecha > 0 ? kgCosecha / ha : null;
+  const costoKg = kgCosecha > 0 ? costoTotal / kgCosecha : null;
+  return {
+    costoTotal, precioKg, rindeIndiferencia, rindeObtenido,
+    colchon: rindeObtenido != null && rindeIndiferencia > 0 ? rindeObtenido / rindeIndiferencia - 1 : null,
+    costoKg,
+    costoQq: costoKg != null ? costoKg * 100 : null,
+    costoTn: costoKg != null ? costoKg * 1000 : null,
+    estimado, incompleto,
+  };
+}
+
+// Como mgIndiferencia, buscando el precio estimado del cultivo en margen_precios.
+function mgIndiferenciaCiclo({ ciclo, lineas, ha, kgCosecha, precios, tc }) {
+  const est = _mgBuscarPrecioEstimado(precios, ciclo && ciclo.cultivo, ciclo && ciclo.campania, tc);
+  return mgIndiferencia({ lineas, ha, kgCosecha, ciclo, precioEstimadoKg: est ? est.precioKg : null });
+}
+
+// Textos compartidos por la ficha, el PDF y el Excel (para que muestren lo mismo).
+function mgTextosIndiferencia(ind, { moneda, tc } = {}) {
+  if (!ind) return null;
+  const n = (v, d = 0) => v.toLocaleString('es-AR', { minimumFractionDigits: d, maximumFractionDigits: d });
+  const enUsd = moneda === 'USD' && tc > 0;
+  const porUnidad = (simbolo, v, dKg, dQq) => ({
+    principal: simbolo + ' ' + n(v, dKg) + ' /kg',
+    detalle: simbolo + ' ' + n(v * 100, dQq) + ' /qq · ' + simbolo + ' ' + n(v * 1000) + ' /tn',
+  });
+  let costo = '—', costoDetalle = '', costoAlt = '';
+  if (ind.costoKg != null) {
+    const ars = porUnidad('$', ind.costoKg, 1, 0);
+    const usd = tc > 0 ? porUnidad('US$', ind.costoKg / tc, 3, 2) : null;
+    const pri = enUsd ? usd : ars, sec = enUsd ? ars : usd;
+    costo = pri.principal;
+    costoDetalle = pri.detalle;
+    costoAlt = sec ? '~' + sec.principal : '';
+  }
+  let lote = '';
+  if (ind.rindeObtenido != null) {
+    const pct = ind.colchon != null ? Math.round(ind.colchon * 100) : null;
+    lote = 'Rinde del lote: ' + n(ind.rindeObtenido) + ' kg/ha' + (pct != null ? ' (' + (pct > 0 ? '+' : '') + pct + '%)' : '');
+  }
+  return {
+    rinde: ind.rindeIndiferencia != null ? n(ind.rindeIndiferencia) + ' kg/ha' : '—',
+    rindeQq: ind.rindeIndiferencia != null ? n(ind.rindeIndiferencia / 100, 1) + ' qq/ha' : '',
+    lote,
+    negativo: ind.colchon != null && ind.colchon < 0,
+    costo, costoDetalle, costoAlt,
+    notaPrecio: ind.estimado ? 'al precio estimado' : '',
+    notaCosto: ind.incompleto ? 'con costos incompletos' : '',
+  };
+}
+
 // ── Motor de cálculo de líneas de margen ─────────────────────────────────────
 //
 // ciclo: { lote_id, cultivo, campania, hectareas, fecha_inicio, fecha_fin }
@@ -1793,6 +1880,9 @@ function mgArmarReporteCiclo(ciclo, lineas, opts) {
     todasActivas: activas,
     pcts,
     kgCosecha,
+    indiferencia: mgTextosIndiferencia(
+      mgIndiferenciaCiclo({ ciclo, lineas: todas, ha, kgCosecha, precios: opts && opts.precios, tc }),
+      { moneda, tc }),
   };
 }
 
@@ -1927,6 +2017,7 @@ if (typeof module !== 'undefined') {
     mgRollosHechos, mgLineasRollos, mgLineaPastaje,
     mgLineaCarne, mgAportesMargen, MG_TIPOS_POR_ROLLO,
     mgPorcentajesCiclo, mgArmarReporteCiclo,
+    mgIndiferencia, mgIndiferenciaCiclo, mgTextosIndiferencia,
     mgTotalesPorCampo, mgTotalGeneral,
     mgArmarReporteCampania, mgEstadoMargenCiclo,
   };

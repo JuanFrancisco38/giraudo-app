@@ -49,6 +49,7 @@ function mgReporteCiclo(formato) {
     hasta:      ocupRpt ? ocupRpt.hasta : null,
     estado,
     kgCosecha:  _mgKgCosechaActual || 0,
+    precios:    _mgPreciosCache,
     subtituloCampania,
   });
 
@@ -357,6 +358,17 @@ function _mgReporteCicloPDF(rpt) {
       ${pxTn != null ? `<span>${isUsd?'Precio (US$/tn)':'Precio ($/tn)'}: <strong>${priV(pxTn, pxTn)}</strong></span>` : ''}
       ${costoKg ? `<span>Costo/kg: <strong>${fmtArs(costoKg)}</strong></span>` : ''}
     </div>`;
+  }
+
+  // ── Indiferencia y costo de producción ────────────────────────────────────
+  const ind = rpt.indiferencia;
+  if (ind) {
+    const l1 = ['Rendimiento de indiferencia: <strong>' + ind.rinde + '</strong>' + (ind.rindeQq ? ' (' + ind.rindeQq + ')' : ''),
+      ind.lote, ind.notaPrecio, ind.notaCosto].filter(Boolean).join(' · ');
+    const l2 = ['Costo de producir: <strong>' + ind.costo + '</strong>' + (ind.costoAlt ? ' (' + ind.costoAlt + ')' : ''),
+      ind.costoDetalle, ind.notaCosto].filter(Boolean).join(' · ');
+    rendRow += `<div style="font-size:11px;color:#555;background:#f9f9f9;border:1px solid #e8e8e8;border-radius:6px;padding:7px 14px;margin-bottom:12px">
+      <div${ind.negativo ? ` style="color:${C_NEG}"` : ''}>${l1}</div><div>${l2}</div></div>`;
   }
 
   // ── Avisos ────────────────────────────────────────────────────────────────
@@ -830,6 +842,12 @@ function _mgExcelHojasCiclo(rpt, _ciclo) {
     { label: 'Días',                 v1: meta.dias,                         v2: null, fmtB: '#,##0' },
     { label: 'Estado',               v1: meta.estado,                       v2: null },
     { label: 'Moneda',               v1: meta.moneda,                       v2: null },
+    ...(rpt.indiferencia ? [
+      { label: 'Rendimiento de indiferencia', v1: [rpt.indiferencia.rinde, rpt.indiferencia.rindeQq, rpt.indiferencia.lote,
+          rpt.indiferencia.notaPrecio, rpt.indiferencia.notaCosto].filter(Boolean).join(' · '), v2: null },
+      { label: 'Costo de producir', v1: [rpt.indiferencia.costo, rpt.indiferencia.costoDetalle, rpt.indiferencia.costoAlt,
+          rpt.indiferencia.notaCosto].filter(Boolean).join(' · '), v2: null },
+    ] : []),
     { label: 'TC de referencia ($/US$)', v1: meta.tc,                      v2: null, fmtB: FMT_TC },
     { label: '',                     v1: null,                              v2: null },
     { label: '',                     v1: 'ARS',                             v2: 'USD', hdr: 'sub' },

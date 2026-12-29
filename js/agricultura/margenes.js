@@ -2010,7 +2010,29 @@ function _mgRenderMargenContenido(mc, ciclo, lote, estado, kgCosecha, sinPrecioE
     </div>`;
   }
   const margenColor = margen >= 0 ? 'color:var(--verde)' : 'color:var(--rojo)';
-  const tarjetasHtml = `<div style="margin-bottom:14px">
+  // ── Indiferencia y costo de producción (null: plurianual, ganadero o sin granos) ──
+  const ind = mgTextosIndiferencia(mgIndiferenciaCiclo({ ciclo: { ...ciclo, campania: campSel },
+    lineas: _mgMargenLineas, ha, kgCosecha, precios: _mgPreciosCache, tc: _mgTcUsd }), { moneda, tc: _mgTcUsd });
+  const chico = (texto, color) => texto ? `<div style="font-size:11px;color:${color || 'var(--texto-suave)'};margin-top:2px">${texto}</div>` : '';
+  const nota = texto => texto ? `<div style="margin-top:4px"><span class="badge badge-gris" style="font-size:10px">${texto}</span></div>` : '';
+  const indiferenciaHtml = !ind ? '' : `
+      <div style="font-size:11px;color:var(--texto-suave);margin-bottom:4px;font-weight:600">Indiferencia y costo de producción</div>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:8px;margin-bottom:8px">
+        <div class="card mg-indif" style="padding:10px 12px;text-align:center">
+          <div style="font-size:11px;color:var(--texto-suave);margin-bottom:3px">Rendimiento de indiferencia</div>
+          <div style="font-size:15px;font-weight:700${ind.negativo ? ';color:var(--rojo)' : ''}">${ind.rinde}${ind.rindeQq ? `<span style="font-size:11px;font-weight:400;color:var(--texto-suave);margin-left:6px">${ind.rindeQq}</span>` : ''}</div>
+          ${chico(ind.lote, ind.negativo ? 'var(--rojo)' : null)}
+          ${nota(ind.notaPrecio)}${nota(ind.notaCosto)}
+        </div>
+        <div class="card mg-costoprod" style="padding:10px 12px;text-align:center">
+          <div style="font-size:11px;color:var(--texto-suave);margin-bottom:3px">Costo de producir</div>
+          <div style="font-size:15px;font-weight:700">${ind.costo}${ind.costoAlt ? `<span style="font-size:10px;font-weight:400;color:var(--texto-suave);margin-left:4px">${ind.costoAlt}</span>` : ''}</div>
+          ${chico(ind.costoDetalle)}
+          ${nota(ind.notaCosto)}
+        </div>
+      </div>`;
+
+  const tarjetasHtml = `<div style="margin-bottom:14px">${indiferenciaHtml}
       <div style="font-size:11px;color:var(--texto-suave);margin-bottom:4px;font-weight:600">Por hectárea${ha ? ' ('+fmtNum(ha)+' ha)' : ''}</div>
       <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-bottom:8px">
         ${mkCard('Costo / ha', ha ? costo/ha : null, null, _pcts.costoSobreIngreso)}
