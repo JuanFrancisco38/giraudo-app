@@ -3153,5 +3153,18 @@ console.log('\n── Precio de mercado sugerido ──');
   assert('reporte con el mismo precio', rpt.indiferencia.rinde, '4 kg/ha');
 }
 
+// ── Estado "Estimado" en PDF y Excel ─────────────────────────────────────────
+console.log('\n── Estado del reporte ──');
+{
+  const M = require('../js/agricultura/margenes_calc.js');
+  const lineas = [{ tipo: 'ingreso', rubro: 'granos', monto_ars: 100, es_estimado: true }, { tipo: 'costo', rubro: 'labores', monto_ars: 40 }];
+  const estado = (ls, cerrado) => M.mgEstadoMargenCiclo(M.mgValsEstadoReporte(ls, cerrado), { fecha_fin: '2026-12-01' });
+  assert('precio estimado → Estimado', estado(lineas), 'Estimado');
+  assert('guardado y cerrado → Cerrado', estado(lineas, true), 'Cerrado');
+  assert('estimada excluida no cuenta', estado([{ ...lineas[0], excluida: true }, lineas[1]]), 'Cerrado');
+  assert('costo estimado no cuenta', estado([{ ...lineas[0], es_estimado: false }, { ...lineas[1], es_estimado: true }]), 'Cerrado');
+  assert('falta un monto → Incompleto', estado([...lineas, { tipo: 'costo', monto_ars: null }]), 'Incompleto');
+}
+
 console.log(`\n${passed} pasados · ${failed} fallidos`);
 if (failed) process.exit(1);

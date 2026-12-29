@@ -2034,6 +2034,16 @@ function mgEstadoMargenCiclo(vals, ciclo) {
 }
 
 
+// Datos de estado para el PDF y el Excel: "Estimado" con el mismo criterio que la ficha.
+function mgValsEstadoReporte(lineas, cerrado) {
+  const activas = (lineas || []).filter(l => !l.excluida);
+  return {
+    incompleto: activas.some(l => l.monto_ars == null && !l._aviso_implicito),
+    nIngresosEst: activas.filter(l => l.tipo === 'ingreso' && l.es_estimado).length,
+    origen: cerrado ? 'guardado' : 'calculado',
+  };
+}
+
 // Verifica si ya existe un ciclo con el mismo lote+cultivo+campaña (para prevenir duplicados)
 function mgCicloDuplicado(ciclos, loteId, cultivo, campania) {
   const cultN = mgNormalizarCultivo(cultivo);
@@ -2065,7 +2075,7 @@ if (typeof module !== 'undefined') {
     mgLineaCarne, mgAportesMargen, MG_TIPOS_POR_ROLLO,
     mgPorcentajesCiclo, mgArmarReporteCiclo,
     mgIndiferencia, mgIndiferenciaCiclo, mgTextosIndiferencia,
-    mgPrecioMercadoGrano, mgPrecioGrano, mgLineaCerrada,
+    mgPrecioMercadoGrano, mgPrecioGrano, mgLineaCerrada, mgValsEstadoReporte,
     mgTotalesPorCampo, mgTotalGeneral,
     mgArmarReporteCampania, mgEstadoMargenCiclo,
   };
